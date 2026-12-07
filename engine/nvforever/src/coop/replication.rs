@@ -338,6 +338,9 @@ pub(super) struct Repl {
     /// (kept through a wiped shadow, which no longer says so).
     health_held: HashMap<u8, HashSet<u32>>,
     pub vitals_at: f32,
+    /// Each NPC's attack counter as last seen and when it last changed (seconds of
+    /// `Time`): an NPC that just attacked is in a fight for its pose rate ([`fighting`]).
+    attack_seen: HashMap<u32, (u8, f32)>,
     /// Each guest's poses as last sent: when, and the pose.
     poses: HashMap<u8, HashMap<u32, SentActor>>,
     /// When the host last traced a sent pose for each reference.
@@ -1303,6 +1306,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     if sweep {
         r.last_sweep = now;
     }
+    note_attacks(&mut r.attack_seen, &r.host_npcs, now);
     let dead = |x: FormId| script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(x));
     // What the host's game has destroyed (`SetDestroyed`, a destruction stage): the guests
     // must refuse it too (module notes).
@@ -1400,9 +1404,10 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         let mut poses = Vec::new();
         let eye = [feet[0], feet[1], feet[2] + 120.0];
         for (n, left) in scoped {
+            let fights = fighting(&r.attack_seen, n, now);
             let pose = ActorPose { reference: n.reference, feet: n.feet, heading: n.heading, pitch: n.pitch, flags: n.flags, attacks: n.attacks, blocks: n.blocks }.quantised();
             let d = (n.feet[0] - feet[0]).hypot(n.feet[1] - feet[1]);
-            let hz = repl::pose_hz(d, repl::in_view(eye, yaw, n.feet));
+            let hz = repl::pose_hz_for(d, repl::in_view(eye, yaw, n.feet), fights);
             let go = match sent.get(&n.reference) {
                 None => true,
                 Some(s) => {
@@ -1452,6 +1457,32 @@ where
     let item = repl::pack_perks(&list);
     *sent = Some((now, list));
     Some(item)
+}
+
+/// How long an NPC counts as in a fight after its attack counter moves (seconds, as a
+/// guest holds its aim after an attack: `coop::AIM_AFTER_ATTACK`) [design].
+const FIGHT_HOLD: f32 = 1.5;
+
+/// Whether the host's NPC `n` is in a fight at `now`: it aims, or its attack counter moved
+/// within [`FIGHT_HOLD`] (noted in `seen`). A dead one is not.
+fn fighting(seen: &HashMap<u32, (u8, f32)>, n: &NpcState, now: f32) -> bool {
+    !n.has(npc_flag::DEAD) && (n.has(npc_flag::AIMING) || seen.get(&n.reference).is_some_and(|&(_, at)| now - at < FIGHT_HOLD))
+}
+
+/// Note which NPCs' attack counters moved at `now`.
+fn note_attacks(seen: &mut HashMap<u32, (u8, f32)>, npcs: &[NpcState], now: f32) {
+    for n in npcs {
+        match seen.get_mut(&n.reference) {
+            Some((count, at)) if *count != n.attacks => (*count, *at) = (n.attacks, now),
+            Some(_) => {}
+            // First seen: its count is the starting point, not an attack.
+            None => {
+                seen.insert(n.reference, (n.attacks, f32::NEG_INFINITY));
+            }
+        }
+    }
+    let here: BTreeSet<u32> = npcs.iter().map(|n| n.reference).collect();
+    seen.retain(|r, _| here.contains(r));
 }
 
 /// A round's snapshot lag (ms) for the perf line: the (here - host) clock difference over
@@ -2976,6 +3007,30 @@ fn set_vitals(g: &mut fnv_game::Game, actor: FormId, (health, full, dt, dr, figh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn npc(reference: u32, flags: u8, attacks: u8) -> NpcState {
+        NpcState { reference, feet: [0.0; 3], heading: 0.0, pitch: 0.0, flags, weapon: 0, attacks, blocks: 0, furniture: 0, base: 0, level: 0, all_levels: false, rolls: 0, hostile: false, space: 7 }
+    }
+
+    /// An NPC is in a fight while it aims, and for a moment after its attack counter
+    /// moves; a dead one, or a first sighting of a counter, is not (#6393).
+    #[test]
+    fn an_npc_that_aims_or_just_attacked_is_in_a_fight() {
+        let mut seen = HashMap::new();
+        let still = npc(1, 0, 3);
+        note_attacks(&mut seen, std::slice::from_ref(&still), 10.0);
+        assert!(!fighting(&seen, &still, 10.0), "a first count is no attack");
+        assert!(fighting(&seen, &npc(1, npc_flag::AIMING, 3), 10.0), "aiming");
+        assert!(!fighting(&seen, &npc(1, npc_flag::AIMING | npc_flag::DEAD, 3), 10.0), "dead");
+        // Its counter moves: in a fight for FIGHT_HOLD, then not.
+        let hit = npc(1, 0, 4);
+        note_attacks(&mut seen, std::slice::from_ref(&hit), 20.0);
+        assert!(fighting(&seen, &hit, 20.5));
+        assert!(!fighting(&seen, &hit, 20.0 + FIGHT_HOLD + 0.1));
+        // One no longer drawn is forgotten.
+        note_attacks(&mut seen, &[], 30.0);
+        assert!(seen.is_empty());
+    }
 
     #[test]
     fn an_actor_near_a_far_guest_is_in_its_area() {
