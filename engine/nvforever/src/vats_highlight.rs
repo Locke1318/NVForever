@@ -308,6 +308,14 @@ fn mesh_is_skinned(m: &Mesh) -> bool {
     m.attribute(Mesh::ATTRIBUTE_JOINT_INDEX).is_some() && m.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).is_some()
 }
 
+/// Whether the main world still holds the mesh's data. A mesh drawn only by the render
+/// world stays in `Assets<Mesh>` with its data gone, and reading an attribute of it stops
+/// the game [Bevy 0.20 `Mesh::attribute`: "Panics when the mesh data has already been
+/// extracted to `RenderWorld`"].
+fn mesh_is_held(m: &Mesh) -> bool {
+    m.try_indices_option().is_ok()
+}
+
 /// A copy of one of the target's shapes for the mask.
 struct Overlay<'a> {
     /// The shape it hangs on.
@@ -323,7 +331,7 @@ struct Overlay<'a> {
 /// Spawn a copy (the module's notes) drawn as [`copy_draw`] says; `None` when it is not.
 /// A copy that cannot use its shape's skin is told of once per mesh.
 fn put_copy(commands: &mut Commands, meshes: &mut Assets<Mesh>, warned: &mut std::collections::HashSet<AssetId<Mesh>>, o: Overlay) -> Option<Entity> {
-    let seen = meshes.get(&o.mesh).or(o.layout);
+    let seen = meshes.get(&o.mesh).filter(|m| mesh_is_held(m)).or(o.layout);
     let how = copy_draw(seen.map(mesh_is_skinned), o.skin.map(|s| s.joints.len()));
     if matches!(how, CopyDraw::Unskinned | CopyDraw::Skip) && warned.insert(o.mesh.id()) {
         warn!(
@@ -725,6 +733,24 @@ mod tests {
         assert_eq!(copy_draw(None, Some(3)), CopyDraw::Skinned);
         assert_eq!(copy_draw(None, None), CopyDraw::Rigid);
         assert_eq!(copy_draw(None, Some(COPY_MAX_JOINTS + 1)), CopyDraw::Skip);
+    }
+
+    /// A mesh the render world took is not read: the copy goes by the shape's first mesh,
+    /// or by its skin (#5257: real time lit a dog's part and the game stopped).
+    #[test]
+    fn a_mesh_the_render_world_took_is_not_read() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::mesh::PrimitiveTopology;
+        let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0_f32; 3]; 3]);
+        assert!(mesh_is_held(&m));
+        assert!(!mesh_is_skinned(&m));
+        m.take_gpu_data().expect("first taken here");
+        assert!(!mesh_is_held(&m));
+        assert!(m.try_attribute_option(Mesh::ATTRIBUTE_JOINT_INDEX).is_err(), "reading it would stop the game");
+        let mut meshes = Assets::<Mesh>::default();
+        let taken = meshes.add(m);
+        assert!(meshes.get(&taken).filter(|m| mesh_is_held(m)).is_none(), "the copy falls back to the shape's first mesh");
     }
 
     /// The copies put in the mask: a skinned mesh has its skin, an unskinned one none
