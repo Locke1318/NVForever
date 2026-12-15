@@ -1906,7 +1906,7 @@ fn hold_from_peers(coop: Res<Coop>, state: Option<Res<State<PlayState>>>, doing:
 
 /// This player's state, for the others: where it is, what it holds and wears, what it
 /// does, and its look.
-fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>, state: Option<Res<State<PlayState>>>, main_menu: Option<Res<nvf_play::main_menu::MainMenu>>, doing: Doing, mut was_lying: Local<bool>) {
+fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>, state: Option<Res<State<PlayState>>>, main_menu: Option<Res<nvf_play::main_menu::MainMenu>>, p2: Option<Res<nvf_play::split_screen::PlayerTwo>>, doing: Doing, mut was_lying: Local<bool>) {
     let (Some(link), Some(player), Some(loc)) = (coop.link.as_ref(), player, loc) else { return };
     // At the main menu there is no player in the world yet.
     if at_main_menu(main_menu.as_deref()) {
@@ -1986,7 +1986,7 @@ fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>
     // The co-op username (the Lobby menu's Username row), for the others to call this player
     // by and show over its head; split screen's player 2 sends its character's name.
     let character = rt.and_then(|rt| rt.game.player.name.as_deref()).unwrap_or_default();
-    let name = if coop.name == crate::split::P2_NAME { character } else { coop.name.as_str() };
+    let name = if p2.is_some() { character } else { coop.name.as_str() };
     link.set_look(encode_look(look, name));
 }
 

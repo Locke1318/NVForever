@@ -29,7 +29,7 @@ pub(super) fn sync_extra_games(mut coop: ResMut<Coop>, games: Option<ResMut<Extr
 /// sends its own values to the guests (`Coop::lobby_rows`) and its friendly-fire row is the
 /// session's rule; a guest's store shows what the host sent, read-only, until the session
 /// ends; join approval follows the host's own row (`nvf_coop::prefs`).
-pub(super) fn sync_lobby_settings(mut coop: ResMut<Coop>, lobby: Option<ResMut<LobbySettings>>) {
+pub(super) fn sync_lobby_settings(mut coop: ResMut<Coop>, lobby: Option<ResMut<LobbySettings>>, p2: Option<Res<nvf_play::split_screen::PlayerTwo>>) {
     let Some(mut lobby) = lobby else { return };
     let (host, guest) = (coop.is_host(), coop.is_guest());
     // The difficulty lock counts only in a session; single player is never locked.
@@ -71,7 +71,7 @@ pub(super) fn sync_lobby_settings(mut coop: ResMut<Coop>, lobby: Option<ResMut<L
     // player's head use. Taken up when no session is open (the Hello already carried the old
     // one); split screen's player 2 keeps its own name.
     nvf_coop::prefs::set_username(&lobby.own_choice("username"));
-    if !host && !guest && coop.name != crate::split::P2_NAME {
+    if !host && !guest && p2.is_none() {
         let name = nvf_coop::prefs::username();
         if coop.name != name {
             info!("co-op: username {name}");

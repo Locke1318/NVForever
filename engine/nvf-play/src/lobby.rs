@@ -3302,7 +3302,7 @@ mod tests {
 
     /// The Lobby menu's buttons never move with the cursor: on every tab, for host and guest,
     /// the pieces' places are the same whichever button is chosen; the note stands under the
-    /// grid and Back, in a slot kept when it is empty; Social is a two-by-two grid.
+    /// grid and Back, in a slot kept when it is empty.
     #[test]
     fn the_lobby_menus_buttons_keep_still_as_the_cursor_moves() {
         use crate::lobby_settings::LobbySettings;
@@ -3327,16 +3327,17 @@ mod tests {
                 }
             }
         }
-        // Social (host): Emotes, the two games options and Back, two and two; Emotes' note
+        // Social (host): Emotes, the Username box, then the games options and Back; Emotes' note
         // under them while it is chosen, the slot kept empty while a tab is.
         host.lobby_tab = LobbyTab::Social;
         let list = acts(&host, &host_state);
         host.selected = list.iter().position(|a| *a == Act::Emotes).unwrap();
         let p = pieces(&host, &host_state);
-        let grid: Vec<Slot> = slots_of(&p).into_iter().zip(&p).filter(|(_, x)| matches!(x, Piece::Button(..))).map(|(s, _)| s).collect();
-        assert_eq!(grid.len(), 4);
-        assert_eq!((grid[0].y, grid[1].y, grid[2].y, grid[3].y), (grid[0].y, grid[0].y, grid[2].y, grid[2].y), "two rows of two");
-        assert!(grid[2].y > grid[0].y);
+        let grid: Vec<Slot> = slots_of(&p).into_iter().zip(&p).filter(|(_, x)| matches!(x, Piece::Button(..) | Piece::Input(..))).map(|(s, _)| s).collect();
+        assert_eq!(grid.len(), 5);
+        assert!(grid[0].y < grid[1].y && grid[1].y < grid[2].y, "Username has its own line");
+        assert_eq!(grid[2].y, grid[3].y, "the games options share a line");
+        assert!(grid[4].y > grid[3].y, "Back is below the games options");
         assert!(matches!(p.last(), Some(Piece::Note(t, _)) if t.starts_with("Emotes:")), "{p:?}");
         assert!(!p.iter().any(|x| matches!(x, Piece::Line(t, _) if t.starts_with("Emotes:"))), "no note above the grid");
         host.selected = 0;
