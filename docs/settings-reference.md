@@ -651,6 +651,21 @@ Android-specific rows and HUD compatibility are documented in [the Android setti
   #3799).
 - Registered in `engine/nvf-play/src/menu.rs`
 
+### `restart-prompt`: Offer a restart after changes
+
+- On the page: On leaving Settings after changing a row that takes effect at the next start,
+  asks to restart NVForever now, in a game saving to a new slot first.
+- In full: Off by default (as the original, which has no such question: it keeps its
+  start-time options in its launcher). On: leaving the settings page after changing a row
+  read at the start (texture size, the UI and menu scale and the renderer's start-time rows,
+  those whose note says so) asks once whether to restart. In a game that can be saved,
+  Save to a new slot and restart writes a new manual save (`Save <n>`, never over an
+  existing one) and loads it in the restarted NVForever; Restart without saving (Restart
+  now at the main menu) starts again at the main menu; Later (Esc) does nothing and the same
+  changes do not ask again. The restart keeps the run's command line (`--data` and the
+  rest), as loading a save does (docs/design/settings-page.md §11, #5091).
+- Registered in `engine/nvf-play/src/pause/restart_prompt.rs`
+
 ## Gameplay › Bug Reports
 
 ### `send-reports`: Send reports to help fix NVForever
@@ -2964,7 +2979,10 @@ graphics preset leaves the switch off. Enhanced turns it on.
   camera looks), or While moving (only as you move).
 - In full: A list: Off, Always, While moving; Always by default. With your weapon away the
   head turns up and down to where the camera looks (Always), or only while you move (While
-  moving); with the weapon out the upper body follows the view's quick tilts instead.
+  moving), and left and right too when the camera looks off your body's heading (the
+  Detached camera, Toggle POV circling), at most 60°; with the camera come round to your
+  face the head goes back ahead (#7805). With the weapon out the upper body follows the
+  view's quick tilts instead.
   Greyed while Third-person body motion is off.
 - Registered in `engine/nvforever/src/settings.rs`
 
