@@ -17,20 +17,19 @@
 use bevy::prelude::*;
 
 /// What V starts: the settings page's "V.A.T.S. style" (`vats-style` in NVForever.ini).
-/// Real Time is the default [design: the fork owner 2026-12-11, "a settings row to pick
-/// Real-time or Classic VATS (default Real-time)"; Classic was the default from the
-/// owner's ruling of 2026-11-24 on owner-review item 31a, Dead Eye before that].
+/// Classic is the default [design: the owner's ruling of 2026-11-24 on owner-review item
+/// 31a; Dead Eye was the default until then].
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VatsStyle {
     /// The original's flow: the world stopped or slowed, a target and its parts chosen
     /// from a list (docs/design/vats-classic.md).
+    #[default]
     Classic,
     /// NVForever's own slow-time mark and fire (docs/design/vats-mode.md).
     DeadEye,
     /// Real-time V.A.T.S.: the world runs on and the player moves; the limb nearest the
     /// crosshair is lit with its chance, and the rounds the trigger sends auto-aim at it
     /// on that chance (docs/design/vats-mode.md §22) [design: the fork owner 2026-12-10].
-    #[default]
     RealTime,
 }
 
@@ -403,7 +402,7 @@ mod tests {
 
     #[test]
     fn styles_go_by_name() {
-        assert_eq!(VatsStyle::default(), VatsStyle::RealTime, "Real Time, the fork owner's answer of 2026-12-11");
+        assert_eq!(VatsStyle::default(), VatsStyle::Classic, "Classic, the owner's ruling of 2026-11-24");
         for s in VatsStyle::ALL {
             assert_eq!(VatsStyle::by_name(s.name()), Some(s));
         }

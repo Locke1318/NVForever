@@ -1306,11 +1306,11 @@ actors only.
 
 ## 22. Real time (2026-12-10; the owner's answers 2026-12-11)
 
-A third V.A.T.S. style, "Real Time" on the settings page (`vats-style = Real Time`, test aid
-`NVF_PLAY_TEST_VATS_STYLE=realtime`), and the default [design: the fork owner 2026-12-10:
-the classic limb highlight, aiming with the mouse or right stick, no marking, a percentage
-based auto aim, movement enabled; 2026-12-11: a settings row to pick Real-time or Classic,
-Real-time by default]. `nvf_play::vats_mode::realtime` holds it.
+Classic stays the default [design: the owner's ruling of 2026-11-24]. Pick "Real Time"
+on the "V.A.T.S. style" row (`vats-style = Real Time`) or set
+`NVF_PLAY_TEST_VATS_STYLE=realtime`. Real Time uses the classic limb highlight and
+percentage-based auto aim. You can move and aim with the mouse or right stick without
+marking targets [design: the fork owner 2026-12-10]. `nvf_play::vats_mode::realtime` holds it.
 
 - V with a gun or a melee weapon in hand turns it on (V with the weapon away draws it
   first); V again or B on a controller turns it off, and the controls bound to B are held
