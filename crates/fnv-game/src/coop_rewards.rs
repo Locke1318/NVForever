@@ -1387,6 +1387,23 @@ mod tests {
         assert_eq!(l.due(400 + AFTER), vec![QuestReward { quest: Q2, xp: 75.0, caps: 0 }]);
     }
 
+    /// #8656: a guest with quest sync off (design §3 takes every reward then) pays the early
+    /// part at once, the reliable full reward pays only the rest, and a re-fire pays nothing.
+    #[test]
+    fn sharing_off_guest_pays_early_then_reliable_once() {
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        g.player.quest_sync.on = Some(false);
+        let xp0 = g.player.xp;
+        let done = crate::coop::HostQuestState { stage: 100, ended: true, ..Default::default() };
+        g.coop_host_story.quests.insert(Q1, done);
+        assert_eq!(g.take_coop_early_reward(Q1, 100, 100.0, 0).unwrap(), Some(100.0));
+        assert_eq!(g.take_coop_early_reward(Q1, 100, 100.0, 0).unwrap(), None, "a second copy pays nothing");
+        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), Some(50.0), "the reliable reward pays the rest");
+        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), None, "a re-fire pays nothing");
+        assert_eq!(g.player.xp, xp0 + 150.0);
+    }
+
     /// Guest early-reward timing (#8652):
     /// - early (full or partial) then reliable full pays the full amount once;
     /// - full without early pays once;

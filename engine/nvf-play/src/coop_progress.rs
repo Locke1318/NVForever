@@ -629,7 +629,8 @@ fn take_inbox(
             let quest = FormId(r.quest);
             let name = rt.game.data.name(quest);
             let host = host_name.as_deref().unwrap_or("The host").to_string();
-            if !rt.game.coop_takes_quest((quest != fnv_game::coop_rewards::SCRIPT_XP).then_some(quest)) {
+            // Sync off still takes every reward (design §3), so the early part is paid then too.
+            if rt.game.player.quest_sync.on != Some(false) && !rt.game.coop_takes_quest((quest != fnv_game::coop_rewards::SCRIPT_XP).then_some(quest)) {
                 info!("co-op: the host's early reward for {name} ({} XP, {} caps): not taken, this player does not sync it", r.xp, r.caps);
                 continue;
             }
