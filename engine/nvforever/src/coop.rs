@@ -2975,7 +2975,10 @@ fn take_events(
             // Shared progress (`progress`).
             Event::Reliable { id, item } if nvf_coop::progress::is_progress_item(&item) => coop.progress.heard.push((id, item)),
             // Early quest completion rewards on the optional kind-32 lane (#8652, host to guest).
-            Event::RewardEarly(r) if !is_host => coop.progress.early_heard.push(r),
+            Event::RewardEarly(r) if !is_host => {
+                info!("co-op: heard the host's early reward for quest {:#010X} stage {} ({} XP, {} caps)", r.quest, r.stage, r.xp, r.caps);
+                coop.progress.early_heard.push(r);
+            }
             Event::RewardEarly(_) => {}
             // Code Mods 0.3 Pillar 1 (`coop-net`).
             Event::Reliable { id, item } if nvf_coop::codemod_net::is_codemod_item(&item) => coop.codemod.inbound_rel.push((id, item)),

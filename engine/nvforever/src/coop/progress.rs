@@ -243,7 +243,9 @@ fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
     let is_host = link.is_host();
     if is_host {
         for r in early {
-            let _ = link.send_reward_early(r);
+            let to: Vec<u8> = coop.peers.keys().copied().filter(|id| link.supports_peer(*id, nvf_coop::net::REWARD_EARLY_FEATURE)).collect();
+            let sent = link.send_reward_early(r);
+            info!("co-op: early reward for quest {:#010X} stage {} ({} XP, {} caps): sent {sent}, guests with the lane: {to:?}", r.quest, r.stage, r.xp, r.caps);
         }
     }
     for what in out.into_iter().map(net_of) {
