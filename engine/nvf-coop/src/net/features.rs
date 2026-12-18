@@ -60,6 +60,10 @@ impl Offer {
         Ok(Self { cores: self.cores, features })
     }
 
+    pub(super) fn ids(&self) -> Vec<u32> {
+        self.features.iter().map(|f| f.id).collect()
+    }
+
     pub(super) fn has(&self, id: u32) -> bool {
         self.features.iter().any(|f| f.id == id)
     }
