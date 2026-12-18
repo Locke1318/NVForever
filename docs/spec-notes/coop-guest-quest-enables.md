@@ -6,9 +6,19 @@ DisableAlt have no effect on placed references. Console commands and OnActivate
 blocks still work, including activations triggered by a quest. Host and solo
 scripts are unchanged.
 
-In FalloutNV.esm, Wild Wasteland SCPT 000ED510 toggles REFR 000ED563. When
-only the guest had the trait, its quest could make items appear for about
-0.6 seconds before the host's digest correction reversed the change.
+In FalloutNV.esm, Wild Wasteland SCPT 000ED510 (a GameMode block) enables REFR 000ED563
+while the player has the trait perk 000ED568 and disables it when the perk goes
+[observed: `fnvtool script decompile --unit "FalloutNV.esm|SCPT 0x000ED510"` over
+FalloutNV.esm]. When only the guest had the trait, its quest made 000ED563 appear on
+the guest, and the host's digest correction put it back about 2.5 seconds later: the
+fade-in alone is 2 s [observed: `guest.log` of pair run ww228b, 2026-12-13, on the
+build before the guard: "reference 0x000ED563 present" 12:02:29.126, "gone"
+12:02:31.650; an earlier note of this file said about 0.6 s, which that log does not
+show].
 
-In pair runs, granting the trait to the guest with `addperk` no longer caused
-the guest's world to diverge from the host's.
+The guard replaces the first version of this fix, which synced enables through the wire.
+On that first build, granting the trait to the guest with `addperk` no longer made the
+guest's world diverge from the host's [observed: pair runs ww228a (host has the trait)
+and ww228b (guest has the trait), build ww228-7a8d2717e, both sides reading the same
+enabler, marker, R.O.U.S. and rat state]. The guard itself is covered by the unit tests
+in this change [design]; it was not pair-run on its own.

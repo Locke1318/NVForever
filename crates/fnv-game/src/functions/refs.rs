@@ -141,7 +141,8 @@ pub(crate) fn drop_orders(g: &mut Game, r: FormId) {
     g.walk_up_greets.remove(&r);
 }
 
-/// A guest's periodic quest scripts leave placed references' enable state to the host.
+/// A guest's periodic quest scripts leave placed references' enable state to the host [design: the host owns the world's placed references,
+/// docs/spec-notes/coop-guest-quest-enables.md].
 pub(crate) fn host_controls_enable(g: &Game, r: FormId) -> bool {
     g.coop_guest && g.guest_quest_pass && g.world.placed.get(r).is_some()
 }
