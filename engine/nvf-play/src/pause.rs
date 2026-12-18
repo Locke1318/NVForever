@@ -2397,9 +2397,11 @@ impl Plugin for PausePlugin {
                 (
                     mods_native::sync_native_mcm
                         .after(crate::tiles::TilesWriteSet)
+                        .after(PlaySet::Scripts)
                         .before(PlaySet::Ui),
                     mods_native::native_mods_input_system
                         .after(mods_native::sync_native_mcm)
+                        .before(PlaySet::Ui)
                         .before(choose),
                     mods_native::draw_native_mods_overlay
                         .after(mods_native::native_mods_input_system)
