@@ -1900,6 +1900,16 @@ impl Session {
         agreed.is_some_and(|a| a.has(feature))
     }
 
+    /// The ids of the features agreed with peer `id` (the same peers as [`Self::supports_peer`]); for logs.
+    pub fn agreed_features(&self, id: u8) -> Vec<u32> {
+        match &self.role {
+            Role::Host if id == 0 => self.offer.ids(),
+            Role::Host => self.peers.iter().find(|p| p.id == id).and_then(|p| p.agreed.as_ref()).map(|a| a.ids()).unwrap_or_default(),
+            Role::Guest { .. } if id == 0 => self.host_agreement.as_ref().map(|a| a.ids()).unwrap_or_default(),
+            Role::Guest { .. } => Vec::new(),
+        }
+    }
+
     /// Whether optional `feature` is active with peer `id`:
     /// - Host: `id == 0` checks the host's own offer; guest `id` checks that guest's agreement.
     /// - Guest: `id == 0` checks the host's agreement; other peer ids return `false`.
@@ -2776,6 +2786,11 @@ impl Link {
     /// [`Session::supports_peer`].
     pub fn supports_peer(&self, id: u8, feature: u32) -> bool {
         self.with(|s| s.supports_peer(id, feature))
+    }
+
+    /// [`Session::agreed_features`].
+    pub fn agreed_features(&self, id: u8) -> Vec<u32> {
+        self.with(|s| s.agreed_features(id))
     }
 
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
