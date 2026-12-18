@@ -1197,8 +1197,8 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
         info!("co-op: {} {}: to the guests", rt.game.data.name(q), if failed { "failed" } else { "completed" });
         p.outbox.push(Shared::QuestEnded { quest: q.0, failed });
     }
-    // Immediate script XP (#8656): a guest with Quest Sync off refuses both quest rewards
-    // and questless SCRIPT_XP, so sending early does not mis-route for it; a guest with
+    // Immediate script XP (#8656): a guest with Quest Sync off still takes both quest
+    // rewards and questless SCRIPT_XP (#8636), so sending early does not mis-route for it; a guest with
     // sync on that sits out a questline refuses that line's quests but still takes
     // SCRIPT_XP, so keep the hold windows while any present sharing guest sits a line out.
     let any_sat_out = p.joint_peers.iter().any(|(id, &(_, on))| on && p.joint_sat_out.get(id).copied().unwrap_or(0) != 0);

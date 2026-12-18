@@ -147,9 +147,9 @@ was already sent per `recent` / `held` gain so that when a later completion clai
 its `early()` and `due()` amounts exclude the already-sent XP (totals stay equal: sent early +
 completion remainder = host gain) and expired unclaimed loose gains are never sent twice. Caps
 still wait for a completion (a script's caps may be a sale). With Quest Sync off a guest
-refuses both quest completion rewards and quest-0 `SCRIPT_XP` (`coop-quest-sync.md` §3), so
-sending at once does not mis-route for it; when any present sharing guest sits out a questline
-(which refuses that line's quests while still taking quest-0 `SCRIPT_XP`), the host turns
+still takes quest completion rewards and quest-0 `SCRIPT_XP` (`coop-quest-sync.md` §3, with
+#8636), so sending at once does not mis-route for it; when any present sharing guest sits out
+a questline (which refuses that line's quests while still taking quest-0 `SCRIPT_XP`), the host turns
 `RewardLedger::send_loose_now` off in `coop_progress::rewards` to keep the `BEFORE` / `WAIT`
 hold windows so a sat-out quest's XP is not mis-routed as `SCRIPT_XP`.
 
