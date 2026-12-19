@@ -14,7 +14,7 @@
 //!   references it has made in its area; the host compares with its own, logs each one
 //!   that differs (`replication desync:`) and sends it whole again. That also takes
 //!   back what the guest's own save had changed there.
-//! - **Looks (phase 1).** For every actor the host draws: its base, the level and rolls of
+//! - **Looks (phase 1).** For each actor in the guest's area: its base, the level and rolls of
 //!   its leveled picks, and the items it wears and holds (`World::wear_as` on the guest).
 //!   Worn items come from the actor's inventory, rolled with the world's sequential
 //!   random numbers, so two games disagree on them; they are sent.
@@ -57,12 +57,20 @@
 //!   revive of another guest reach the host alone; the host passes each on
 //!   (`Link::relay_door`, `relay_unlock`, `relay_revive`) once its check passes
 //!   (`super::take_events`).
+//! - **Destroyed references are the host's [design].** A door or activator the host's game
+//!   destroyed (`SetDestroyed 1`, or a destruction stage with the Destroy flag) cannot be
+//!   activated ([`Value::Destroyed`]). A guest's quest scripts do not destroy references,
+//!   so without this the guest's copy stayed usable: after the Hoover Dam battle the
+//!   tower door the host's story destroyed still let the guest through [observed: a co-op
+//!   play session on 2026-12-06]. Every destroyed reference goes to every guest whatever
+//!   its place ([`destroyed_changes`]), so a guest that joins, or comes back, has them all;
+//!   one the host makes whole again goes as not destroyed.
 //! - **Perf.** Every [`PERF_EVERY`] a `replication perf:` line on each side.
 //!
 //! Solo: every system returns at once without a lobby (R1).
 
 use super::*;
-use nvf_coop::repl::{self, comp, ActorPose, Blast, Change, Digest, Effect, ItemData, Loose, PoseBone, Shadow, Shot, ShotGate, Value};
+use nvf_coop::repl::{self, comp, ActorPose, Blast, Change, Digest, Effect, Impact, ItemData, Loose, PoseBone, Shadow, Shot, ShotGate, Value};
 use std::collections::BTreeSet;
 use std::time::Instant;
 use bevy::text::FontSize;
@@ -74,6 +82,18 @@ const SUMMON_NEAR: f32 = 64.0;
 /// How long a guest that was summoned counts as being at the summon's place, though it
 /// still reports the old one while it loads (`settled_guests`) [design].
 const SUMMON_SETTLE: f32 = 15.0;
+
+/// What the guests are told of shared faction standing (`Effect::Standing`,
+/// `fnv_game::coop_standing`): whether it is on, and the host's real reputations
+/// (infamy, fame) by reputation form; off, nothing.
+type Standing = (bool, Vec<(u32, [f32; 2])>);
+
+fn standing_of(g: &fnv_game::game::Game) -> Standing {
+    if !g.coop_standing.on {
+        return (false, Vec::new());
+    }
+    (true, g.standing_to_share().into_iter().map(|(rep, [infamy, fame])| (rep.0, [infamy as f32, fame as f32])).collect())
+}
 
 /// Whether two summons go to the same place.
 fn same_summon(a: &Effect, b: &Effect) -> bool {
@@ -101,9 +121,8 @@ const DIGEST_EVERY: f32 = 3.0;
 const SETTLE: f32 = 2.0 * DIGEST_EVERY;
 /// How often each side writes its perf line.
 const PERF_EVERY: f32 = 5.0;
-/// A guest's area: its interior cell, or this far around it outdoors (game units). The
-/// leash keeps it within 6000 of the host.
-const REACH: f32 = 9000.0;
+/// A guest's area: its interior cell, or this far around it outdoors (game units).
+pub(super) const REACH: f32 = 9000.0;
 /// A standing actor's pose goes again this often, so the guest keeps it.
 const KEEP_ALIVE: f32 = 1.0;
 /// How often a guest sends the pose of what it carries (seconds).
@@ -118,7 +137,7 @@ pub const HUD_ENV: &str = "NVF_REPLICATION_HUD";
 /// host's numbers are compared with. Without it solo runs none of this module.
 pub const PERF_ENV: &str = "NVF_REPLICATION_PERF";
 
-fn solo_perf() -> bool {
+pub(super) fn solo_perf() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var(PERF_ENV).is_ok_and(|v| v == "1"))
 }
@@ -128,6 +147,12 @@ impl Repl {
     /// the same stream, so what its own save changed in its area is sent back first).
     pub(super) fn digest_now(&mut self) {
         self.last_digest = f32::MIN;
+    }
+
+    fn refresh_actor_area(&mut self, id: u8, place: Place, feet: [f32; 3]) {
+        if area_changed(self.actor_area.insert(id, (place, feet)), place, feet) {
+            self.poses.remove(&id);
+        }
     }
 }
 
@@ -142,6 +167,8 @@ pub(super) struct Repl {
     games_sent: Option<bool>,
     /// The lobby settings last sent to the guests (`games::sync_lobby_settings`).
     lobby_sent: Option<Vec<(String, String)>>,
+    /// The shared faction standing last sent to the guests (`fnv_game::coop_standing`).
+    standing_sent: Option<Standing>,
     /// The host's: each guest's perks as its game last told them, until the guest's actor
     /// holds them (`fnv_game::Game::set_coop_perks`).
     perks_in: HashMap<u8, Vec<u32>>,
@@ -167,6 +194,11 @@ pub(super) struct Repl {
     blasts: Vec<(Option<u8>, Option<u8>, Blast)>,
     /// Explosions the other players' games sent, to show and sound here ([`blasts_in`]).
     blasts_in: Vec<Blast>,
+    /// The host's: impacts to send on, with the guest each came from (None: this game's
+    /// own) so it is not sent back; a guest's: none ([`impacts_out`] sends at once).
+    impacts: Vec<(Option<u8>, Impact)>,
+    /// Impacts the other players' games sent, to show and sound here ([`impacts_in`]).
+    impacts_in: Vec<Impact>,
     /// Mine messages the other side sent (the sender's id: a guest's on the host, 0 on a
     /// guest), with where the sender stood, to act on once the game's checks pass
     /// ([`super::traps::traps`]).
@@ -216,7 +248,11 @@ pub(super) struct Repl {
     /// The NPCs `share_npcs` found this frame, for the actor stream.
     pub host_npcs: Vec<NpcState>,
     /// Each guest's poses as last sent: when, and the pose.
-    poses: HashMap<u8, HashMap<u32, (f32, ActorPose)>>,
+    poses: HashMap<u8, HashMap<u32, SentActor>>,
+    /// When the host last traced a sent pose for each reference.
+    pose_traced_at: HashMap<u32, f32>,
+    /// Where each guest stood at its last actor tick.
+    actor_area: HashMap<u8, (Place, [f32; 3])>,
     /// What each guest's area held at the last sweep.
     interest: HashMap<u8, usize>,
     changes_sent: HashMap<u8, u64>,
@@ -286,7 +322,13 @@ pub(super) struct Repl {
     perf: Perf,
 }
 
-#[derive(Default, Clone)]
+struct SentActor {
+    at: f32,
+    pose: ActorPose,
+    left: Option<f32>,
+}
+
+#[derive(Default)]
 struct Slow {
     base: u32,
     level: u16,
@@ -445,6 +487,29 @@ fn in_area(world: &fnv_sim::World, r: FormId, place: Place, feet: [f32; 3]) -> b
     }
 }
 
+/// The host's destroyed references as a guest must hold them: each one destroyed that the
+/// guest was not sent (a guest that joins, or comes back, was sent none: all of them go), and
+/// each one sent as destroyed that is not any more (`SetDestroyed 0`). Not by area: the set
+/// is small, and a door destroyed on the far side of a load door must be dead on this side
+/// of it too when the guest gets there.
+fn destroyed_changes(shadow: &mut Shadow, destroyed: &BTreeSet<u32>) -> Vec<Change> {
+    let mut changes = Vec::new();
+    let restored: Vec<u32> = shadow.holding(comp::DESTROYED).filter(|(r, v)| **v == Value::Destroyed(true) && !destroyed.contains(r)).map(|(r, _)| r).collect();
+    for reference in restored {
+        let value = Value::Destroyed(false);
+        if shadow.take(reference, &value) {
+            changes.push(Change { reference, value });
+        }
+    }
+    for &reference in destroyed {
+        let value = Value::Destroyed(true);
+        if shadow.take(reference, &value) {
+            changes.push(Change { reference, value });
+        }
+    }
+    changes
+}
+
 /// Whether reference `r` belongs to the area of a player at `place`, `feet`: it is in it,
 /// or it is the enable parent (or a parent's parent) of a reference that is
 /// (`children`: `coop::enable_children`). Whether a reference is there follows its
@@ -455,6 +520,20 @@ fn in_area(world: &fnv_sim::World, r: FormId, place: Place, feet: [f32; 3]) -> b
 /// host's Wild Wasteland items disabled (issue #7743).
 fn in_area_or_enabling(world: &fnv_sim::World, children: &HashMap<FormId, Vec<FormId>>, r: FormId, place: Place, feet: [f32; 3]) -> bool {
     in_area(world, r, place, feet) || super::enables_near(children, r, |c| in_area(world, c, place, feet))
+}
+
+/// The walker may be in a different cell than its stored placement.
+fn actor_in_area(space: u32, pos: [f32; 3], place: Place, feet: [f32; 3]) -> bool {
+    space == super::space_of(place)
+        && (matches!(place, Place::Interior(_)) || (pos[0] - feet[0]).hypot(pos[1] - feet[1]) <= REACH)
+}
+
+fn area_changed(last: Option<(Place, [f32; 3])>, place: Place, feet: [f32; 3]) -> bool {
+    last.is_none_or(|(old, was)| {
+        old != place
+            || (matches!(place, Place::Exterior(_)) && fnv_world::cell_of(was[0], was[1]) != fnv_world::cell_of(feet[0], feet[1]))
+            || (0..3).map(|i| (was[i] - feet[i]).powi(2)).sum::<f32>() > HIT_LEAD_TELEPORT.powi(2)
+    })
 }
 
 /// One guest's changes this tick: each reference of `area` (on a sweep, the host's
@@ -746,6 +825,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     let r = &mut coop.repl;
     let host_checks = &mut coop.checks;
     let guests: Vec<(u8, Place, [f32; 3], f32)> = coop.peers.iter().filter(|(_, p)| !p.lost).filter_map(|(&id, p)| p.samples.back().map(|(_, s)| (id, s.place, s.feet, s.yaw))).collect();
+    r.actor_area.retain(|id, _| guests.iter().any(|g| g.0 == *id));
     // For a script's move of the host: where each guest is, or is going.
     for g in &guests {
         if r.summoned.get(&g.0).is_some_and(|(_, summon)| has_arrived(summon, g.1, g.2)) {
@@ -759,6 +839,8 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         r.dirty.clear();
         r.blasts.clear();
         r.blasts_in.clear();
+        r.impacts.clear();
+        r.impacts_in.clear();
         r.traps_in.clear();
         r.shots.clear();
         if let Some(g) = game {
@@ -855,6 +937,15 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             info!("replication: the lobby settings go to the guests: {} row(s)", coop.lobby_rows.len());
             effects.push(Effect::Lobby { rows: coop.lobby_rows.clone() });
         }
+        // Shared faction standing: the host's real reputations, for the guests' Pip-Boys.
+        let standing = standing_of(g);
+        if r.standing_sent.as_ref() != Some(&standing) {
+            if r.standing_sent.as_ref().is_none_or(|(was, _)| *was != standing.0) {
+                info!("replication: shared faction standing goes to the guests: {}", if standing.0 { "on" } else { "off" });
+            }
+            effects.push(Effect::Standing { shared: standing.0, reps: standing.1.clone() });
+            r.standing_sent = Some(standing);
+        }
         // The body parts gone on the host.
         effects.append(&mut r.dismembered);
         if !effects.is_empty() {
@@ -935,6 +1026,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 r.rules_sent = None;
                 r.games_sent = None;
                 r.lobby_sent = None;
+                r.standing_sent = None;
                 if !r.anims_for.contains(&id) {
                     r.anims_for.push(id);
                 }
@@ -1005,6 +1097,14 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                         r.blasts_in.push(b);
                     }
                     r.blasts.push((Some(id), None, b));
+                } else if let Some(i) = repl::unpack_impact(&item) {
+                    // A guest's impact: as its explosion, to the other guests in sight of
+                    // it, and shown here when the host is (its damage came as hits).
+                    let from = guests.iter().find(|g| g.0 == id).map(|g| g.1);
+                    if from.zip(r.host_was).is_some_and(|(at, (here, feet))| at == here && near_point(i.pos, feet)) {
+                        r.impacts_in.push(i);
+                    }
+                    r.impacts.push((Some(id), i));
                 } else if let Some(perks) = repl::unpack_perks(&item) {
                     // The perks and traits of a guest's character: the newest list is the
                     // guest's (its actor takes them once it is in this world).
@@ -1014,6 +1114,11 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                     // at a sweep now, and then the answer.
                     for e in effects {
                         if let Effect::Sync { serial, done: false } = e {
+                            if serial == 0 {
+                                // A guest has finished travel without a syncing screen.
+                                r.poses.remove(&id);
+                                continue;
+                            }
                             info!("replication: player {} asks to be synced ({serial}): its whole area goes again", id + 1);
                             r.shadows.remove(&id);
                             r.sent_at.remove(&id);
@@ -1045,6 +1150,19 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             let _ = link.send_reliable(Some(id), item.clone());
         }
     }
+    // The impacts of this game and of the guests, the same way.
+    for (from, i) in std::mem::take(&mut r.impacts) {
+        let at = blast_place(from, None, r.host_was.map(|(p, _)| p), &guests);
+        let to = impact_audience(i.pos, from, at, &guests);
+        if to.is_empty() {
+            continue;
+        }
+        let item = repl::pack_impact(&i);
+        r.effects_sent += to.len() as u64;
+        for id in to {
+            let _ = link.send_reliable(Some(id), item.clone());
+        }
+    }
     // The shots of this game that left, to the guests in sight of them (their flights are
     // drawn there for show; the damage is this world's).
     let shot_at = r.host_was.map(|(p, _)| p);
@@ -1070,11 +1188,29 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         r.last_sweep = now;
     }
     let dead = |x: FormId| script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(x));
+    // What the host's game has destroyed (`SetDestroyed`, a destruction stage): the guests
+    // must refuse it too (module notes).
+    let destroyed: BTreeSet<u32> = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.destroyed_refs().into_iter().map(|r| r.0).collect()).unwrap_or_default();
     let rolls = aw.and_then(|w| w.rolls.lock().ok().map(|m| m.clone())).unwrap_or_default();
     let children = super::enable_children(sim.world.placed);
     for &(id, place, feet, yaw) in &guests {
+        r.refresh_actor_area(id, place, feet);
         let shadow = r.shadows.entry(id).or_default();
-        let forced = r.forced.remove(&id).unwrap_or_default();
+        let mut forced = r.forced.remove(&id).unwrap_or_default();
+        let sent = r.poses.entry(id).or_default();
+        let mut scoped = Vec::new();
+        for n in &r.host_npcs {
+            if actor_in_area(n.space, n.feet, place, feet) {
+                if sent.get(&n.reference).is_none_or(|s| s.left.is_some()) {
+                    sent.remove(&n.reference);
+                    forced.insert(n.reference);
+                }
+                scoped.push((n, None));
+            } else if let Some(s) = sent.get(&n.reference) {
+                // Repeat a departure briefly so a dropped pose cannot leave it at the door.
+                scoped.push((n, Some(s.left.unwrap_or(now))));
+            }
+        }
         let area: Vec<FormId> = if sweep {
             let refs: Vec<FormId> = sim.world.changed().map(|(k, _)| k).filter(|&k| k != FormId::PLAYER_REF && in_area_or_enabling(&sim.world, &children, k, place, feet)).collect();
             r.interest.insert(id, refs.len());
@@ -1083,11 +1219,12 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             r.dirty.iter().copied().filter(|&k| k != FormId::PLAYER_REF && in_area_or_enabling(&sim.world, &children, k, place, feet)).collect()
         };
         let mut changes = guest_changes(shadow, &area, &forced, |rf| world_values(&sim.world, rf), |rf, v| is_authored(&sim.world, rf, v));
-        // The actors the host draws: Life and Anim each tick, Look on a sweep.
-        for n in &r.host_npcs {
+        changes.extend(destroyed_changes(shadow, &destroyed));
+        // Life and Anim each tick, Look on a sweep or on entry.
+        for &(n, _) in &scoped {
             let rf = FormId(n.reference);
             let mut vals = vec![Value::Life { dead: n.has(npc_flag::DEAD) || dead(rf) }, Value::Anim { furniture: n.furniture, weapon: n.weapon, hostile: n.hostile, space: n.space }];
-            if sweep || shadow.of(n.reference).all(|s| s.comp() != comp::LOOK) {
+            if sweep || forced.contains(&n.reference) || shadow.of(n.reference).all(|s| s.comp() != comp::LOOK) {
                 let worn = sim.world.equipment(rf).unwrap_or_default().into_iter().map(|w| w.0).collect();
                 let level = aw.map_or(fnv_sim::zones::LevelAt::plain(0), |w| w.level(n.reference));
                 vals.push(Value::Look { base: n.base, level: level.level, all_levels: level.all_levels, rolls: rolls.get(&n.reference).copied().unwrap_or(0).min(127) as u8, worn });
@@ -1097,7 +1234,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 vals.push(p.clone());
             }
             for v in vals {
-                if shadow.take(n.reference, &v) {
+                if shadow.take(n.reference, &v) || forced.contains(&n.reference) {
                     changes.push(Change { reference: n.reference, value: v });
                 }
             }
@@ -1126,26 +1263,29 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             }
         }
         // The compact actor stream.
-        let sent = r.poses.entry(id).or_default();
         let mut poses = Vec::new();
         let eye = [feet[0], feet[1], feet[2] + 120.0];
-        for n in &r.host_npcs {
+        for (n, left) in scoped {
             let pose = ActorPose { reference: n.reference, feet: n.feet, heading: n.heading, pitch: n.pitch, flags: n.flags, attacks: n.attacks, blocks: n.blocks }.quantised();
             let d = (n.feet[0] - feet[0]).hypot(n.feet[1] - feet[1]);
             let hz = repl::pose_hz(d, repl::in_view(eye, yaw, n.feet));
             let go = match sent.get(&n.reference) {
                 None => true,
-                Some((at, last)) => {
-                    let age = now - at;
-                    (age + 1e-3 >= 1.0 / hz && *last != pose) || age >= KEEP_ALIVE
+                Some(s) => {
+                    let age = now - s.at;
+                    (left.is_some() && s.left.is_none()) || (age + 1e-3 >= 1.0 / hz && s.pose != pose) || age >= KEEP_ALIVE
                 }
             };
             if go {
-                sent.insert(n.reference, (now, pose));
+                sent.insert(n.reference, SentActor { at: now, pose, left });
                 poses.push(pose);
+                if super::traced(n.reference) && r.pose_traced_at.get(&n.reference).is_none_or(|at| now - at >= 1.0) {
+                    r.pose_traced_at.insert(n.reference, now);
+                    info!("co-op trace: {:08X} host sends to player {} at {now:.3}: ({:.0}, {:.0}, {:.0}) in {:08X}", n.reference, id + 1, n.feet[0], n.feet[1], n.feet[2], n.space);
+                }
             }
         }
-        sent.retain(|_, (at, _)| now - *at < 10.0);
+        sent.retain(|_, s| now - s.at < 10.0 && s.left.is_none_or(|at| now - at < NPC_LINGER));
         if !poses.is_empty() {
             link.send_actors(id, &poses);
         }
@@ -1232,6 +1372,14 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         if let Value::Pose { bones } = &c.value {
                             r.poses_in.push((c.reference, bones.clone()));
                         }
+                        // The host's destroyed door or activator stays unusable here too.
+                        if let (Value::Destroyed(on), Some(g)) = (&c.value, script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game)) {
+                            if g.follow_host_destroyed(FormId(c.reference), *on) {
+                                r.corrections += 1;
+                                *r.corrected.entry((c.reference, comp::DESTROYED)).or_default() += 1;
+                                info!("replication: {:#010X} is {} in the host's world: here too", c.reference, if *on { "destroyed" } else { "not destroyed" });
+                            }
+                        }
                         // This player's own pickup of the item, in this very frame, before the
                         // host's word that it took it: both took it, and the host's player has
                         // it. The pickup is asked of the host like any other (and refused).
@@ -1253,9 +1401,10 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                             }
                         }
                         // The host's verdict on whether it is hostile to the players,
-                        // for this game's compass.
+                        // this game's view of it (`Game::would_attack_player_in_view`).
                         if let (Value::Anim { hostile, .. }, Some(g)) = (&c.value, script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game)) {
                             let rf = FormId(c.reference);
+                            g.coop_verdicts.insert(rf);
                             if *hostile {
                                 g.coop_hostile.insert(rf);
                             } else {
@@ -1297,6 +1446,8 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                     guest_loose(link, r, sim, l, &mut moved);
                 } else if let Some(b) = repl::unpack_blast(&item) {
                     r.blasts_in.push(b);
+                } else if let Some(i) = repl::unpack_impact(&item) {
+                    r.impacts_in.push(i);
                 } else if let Some(t) = repl::unpack_trap(&item) {
                     // A thrown mine the host gave back, or a mine's fuse.
                     r.traps_in.push((0, t, None));
@@ -1345,6 +1496,13 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                     }
                                     coop.host_extra = Some(extra);
                                 }
+                                Effect::Standing { shared, reps } => {
+                                    let heard: Option<std::collections::BTreeMap<FormId, [f64; 2]>> = shared.then(|| reps.iter().map(|&(rep, [infamy, fame])| (FormId(rep), [f64::from(infamy), f64::from(fame)])).collect());
+                                    if g.coop_standing.host_reputation.is_some() != heard.is_some() {
+                                        info!("replication: the host's faction standing: {}", if shared { "shared" } else { "this player's own" });
+                                    }
+                                    g.coop_standing.host_reputation = heard;
+                                }
                                 Effect::Lobby { rows } => {
                                     if coop.host_lobby.as_ref() != Some(&rows) {
                                         info!("replication: the host's lobby settings: {} row(s)", rows.len());
@@ -1370,7 +1528,10 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                 r.lag.push(snapshot_lag(&mut r.lag_floor, here_ms, ms));
                 r.poses_heard += poses.len() as u64;
                 for p in poses {
-                    let s = r.slow.get(&p.reference).cloned().unwrap_or_default();
+                    if coop.host_disabled.contains(&p.reference) {
+                        continue;
+                    }
+                    let Some(s) = r.slow.get(&p.reference).filter(|s| s.space != 0) else { continue };
                     let flags = p.flags | if s.dead { npc_flag::DEAD } else { 0 };
                     let n = NpcState {
                         reference: p.reference,
@@ -1393,10 +1554,14 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         info!("co-op trace: {:08X} pose heard at {now:.3}: ({:.0}, {:.0}, {:.0})", p.reference, n.feet[0], n.feet[1], n.feet[2]);
                     }
                     let t = coop.npcs.entry(p.reference).or_default();
-                    t.samples.push_back((now, n));
-                    while t.samples.len() > 8 {
-                        t.samples.pop_front();
+                    if t.samples.back().is_some_and(|(at, was)| {
+                        was.space != n.space
+                            || (now - *at > NPC_GAP && Vec3::from_array(was.feet).distance(Vec3::from_array(n.feet)) > NPC_JUMP)
+                    }) {
+                        t.samples.clear();
+                        t.delay = 0.0;
                     }
+                    t.heard(now, n);
                 }
             }
             _ => {}
@@ -1554,9 +1719,15 @@ fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &C
         }
         // Laid down by [`corpses_in`].
         Value::Pose { .. } => false,
+        // Taken into the game's own state by [`guest_side`].
+        Value::Destroyed(_) => false,
         Value::Look { base, level, all_levels, rolls, worn } => {
             let s = slow.entry(c.reference).or_default();
             (s.base, s.level, s.all_levels, s.rolls) = (*base, *level, *all_levels, *rolls);
+            // The body's inventory is this player's own loot, not the host's.
+            if s.dead {
+                return false;
+            }
             let items: Vec<FormId> = worn.iter().map(|&i| FormId(i)).collect();
             let dressed = w.wear_as(rf, &items).unwrap_or(false);
             if dressed {
@@ -2112,6 +2283,80 @@ fn blast_goes(host: bool, gore: bool, remote: bool, shared: bool, own: bool) -> 
     shared && !gore && !remote && (host || own)
 }
 
+/// The impacts this game showed ([`nvf_play::combat::CombatStats::shared_impacts`]) go to the
+/// other players' games, which show and sound them where they struck. Each game decides its
+/// own shots, so an impact has one source and nothing is shown twice [design]: the host
+/// sends those it showed of its player's and its NPCs' shots, but not where a flight it sends
+/// whole landed ([`shots_out`]: the guests draw that landing themselves) nor a guest's
+/// stand-in's (that guest showed its own, and sends it); a guest sends those its own player's
+/// shots made, to the host, which shows them and passes them on to the other guests in sight
+/// of them, never back to the sender ([`impact_goes`]). Their damage already reaches the host as hits, so only
+/// the spark, decal, blood and sound go. The queue is kept only in a session that has
+/// someone to send to, and is bounded.
+pub(super) fn impacts_out(mut coop: ResMut<Coop>, mut stats: ResMut<nvf_play::combat::CombatStats>) {
+    let host = coop.link.as_ref().map(|l| l.is_host());
+    let sharing = match host {
+        Some(true) => coop.peers.values().any(|p| !p.lost),
+        Some(false) => true,
+        None => false,
+    };
+    if !sharing {
+        stats.shared_impacts = None;
+        return;
+    }
+    if stats.shared_impacts.is_none() {
+        stats.shared_impacts = Some(Vec::new());
+    }
+    let host = host == Some(true);
+    let theirs: Vec<u32> = if host { coop.peers.values().filter_map(|p| p.actor.map(|a| a.0)).collect() } else { Vec::new() };
+    let shared = stats.take_shared_impacts();
+    for i in shared.into_iter().filter(|s| impact_goes(host, s.fx.shooter.0, s.flown, &theirs)).filter_map(|s| wire_impact(s.fx)) {
+        if host {
+            coop.repl.impacts.push((None, i));
+        } else if let Some(link) = coop.link.as_ref() {
+            let _ = link.send_reliable(None, repl::pack_impact(&i));
+        }
+    }
+}
+
+/// Whether this game sends on an impact of `shooter`'s shot (see [`impacts_out`]); `flown`:
+/// it is where a flight sent whole landed ([`nvf_play::combat::SharedImpact::flown`]);
+/// `theirs`: the guests' stand-ins' references (the host's).
+fn impact_goes(host: bool, shooter: u32, flown: bool, theirs: &[u32]) -> bool {
+    if host {
+        !flown && !theirs.contains(&shooter)
+    } else {
+        shooter == FormId::PLAYER_REF.0
+    }
+}
+
+/// An impact as the item carries it (None: its place or its normal is not one the wire
+/// takes).
+fn wire_impact(fx: nvf_play::combat::ImpactFx) -> Option<Impact> {
+    let len = fx.normal.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if !fx.point.iter().all(|v| v.is_finite()) || !(0.9..=1.1).contains(&len) {
+        return None;
+    }
+    let flags = if fx.no_spray { Impact::NO_SPRAY } else { 0 } | if fx.no_decal { Impact::NO_DECAL } else { 0 };
+    Some(Impact { ipct: fx.impact.0, pos: fx.point, normal: fx.normal, actor: fx.actor.unwrap_or(0), flags })
+}
+
+/// The impacts the other players' games sent: shown and sounded as this game's own are, with
+/// no shooter (nobody here fired, so no detection event). Not stored: they go on while the
+/// game is in play and are dropped with their message otherwise.
+pub(super) fn impacts_in(mut coop: ResMut<Coop>, mut shown: MessageWriter<nvf_play::combat::RemoteImpact>) {
+    for i in std::mem::take(&mut coop.repl.impacts_in) {
+        shown.write(nvf_play::combat::RemoteImpact {
+            impact: FormId(i.ipct),
+            point: i.pos,
+            normal: i.normal,
+            actor: Some(i.actor).filter(|a| *a != 0),
+            no_spray: i.flags & Impact::NO_SPRAY != 0,
+            no_decal: i.flags & Impact::NO_DECAL != 0,
+        });
+    }
+}
+
 /// How an explosion is drawn, as the item carries it (every look goes, the water's thrown-up
 /// surface as any other).
 fn wire_look(look: nvf_play::combat::ExplosionLook) -> u8 {
@@ -2316,6 +2561,7 @@ fn comp_name(c: u8) -> &'static str {
         comp::EXISTS => "exists",
         comp::ANIM => "anim",
         comp::ITEM => "item",
+        comp::DESTROYED => "destroyed",
         _ => "?",
     }
 }
@@ -2325,7 +2571,12 @@ const BLAST_SIGHT: f32 = REACH;
 
 /// Whether `b` went off within [`BLAST_SIGHT`] of `feet`.
 fn near_blast(b: &Blast, feet: [f32; 3]) -> bool {
-    (0..3).map(|i| (b.pos[i] - feet[i]).powi(2)).sum::<f32>() <= BLAST_SIGHT * BLAST_SIGHT
+    near_point(b.pos, feet)
+}
+
+/// Whether `pos` is within [`BLAST_SIGHT`] of `feet`.
+fn near_point(pos: [f32; 3], feet: [f32; 3]) -> bool {
+    (0..3).map(|i| (pos[i] - feet[i]).powi(2)).sum::<f32>() <= BLAST_SIGHT * BLAST_SIGHT
 }
 
 /// The place a blast went off in, for [`blast_audience`]: its sender's (`from`, a guest),
@@ -2344,8 +2595,13 @@ fn blast_place(from: Option<u8>, by: Option<u8>, host_at: Option<Place>, guests:
 /// sender's, not the blast's own cell: a blast far from the host's player in another cell
 /// is taken to be in the host's [design].
 fn blast_audience(b: &Blast, from: Option<u8>, at: Option<Place>, guests: &[GuestAt]) -> Vec<u8> {
+    impact_audience(b.pos, from, at, guests)
+}
+
+/// The same for anything that took place at `pos` (a blast, an impact).
+fn impact_audience(pos: [f32; 3], from: Option<u8>, at: Option<Place>, guests: &[GuestAt]) -> Vec<u8> {
     let Some(at) = at else { return Vec::new() };
-    guests.iter().filter(|g| Some(g.0) != from && g.1 == at && near_blast(b, g.2)).map(|g| g.0).collect()
+    guests.iter().filter(|g| Some(g.0) != from && g.1 == at && near_point(pos, g.2)).map(|g| g.0).collect()
 }
 
 /// The guests a shot that left the host's game in `at` (None: not known, so to nobody) is
@@ -2439,6 +2695,35 @@ fn no_way(graph: &fnv_nav::NavGraph, world: &fnv_sim::World, from: fnv_nav::Plac
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_actor_near_a_far_guest_is_in_its_area() {
+        let place = Place::Exterior(1);
+        let pos = [80_100.0, 0.0, 0.0];
+        assert!(actor_in_area(1, pos, place, [80_000.0, 0.0, 0.0]));
+        assert!(!actor_in_area(1, pos, place, [0.0; 3]));
+        assert!(!actor_in_area(1, pos, Place::Interior(2), pos));
+    }
+
+    #[test]
+    fn a_guest_that_teleports_gets_its_new_area_again() {
+        let mut r = Repl::default();
+        let place = Place::Exterior(1);
+        r.refresh_actor_area(1, place, [100.0, 100.0, 0.0]);
+        r.poses.entry(1).or_default().insert(9, SentActor {
+            at: 0.0,
+            pose: ActorPose { reference: 9, feet: [500.0, 100.0, 0.0], heading: 0.0, pitch: 0.0, flags: 0, attacks: 0, blocks: 0 },
+            left: None,
+        });
+        r.refresh_actor_area(1, place, [110.0, 100.0, 0.0]);
+        assert!(r.poses[&1].contains_key(&9));
+        r.refresh_actor_area(1, place, [800.0, 100.0, 0.0]);
+        assert!(!r.poses.contains_key(&1));
+        assert!(actor_in_area(1, [500.0, 100.0, 0.0], place, [800.0, 100.0, 0.0]));
+        let last = Some((place, [100.0, 100.0, 0.0]));
+        assert!(area_changed(last, Place::Interior(2), [100.0, 100.0, 0.0]));
+        assert!(area_changed(last, place, [100.0, -1.0, 0.0]));
+    }
+
     fn placed_in(id: u32, cell: u32, disabled: bool, parent: Option<u32>) -> fnv_sim::refs::PlacedRef {
         fnv_sim::refs::PlacedRef {
             id: FormId(id), sig: *b"REFR", edid: None, base: FormId(0x1F), cell: Some(FormId(cell)), stored_in: None, plugin: 0,
@@ -2527,7 +2812,7 @@ mod tests {
     fn two_worlds() -> (nvf_play::sim::SimState, nvf_play::sim::SimState) {
         use fnv_sim::forms::{BaseData, BaseForm, Item, ItemKind};
         let base = |id: u32, data: BaseData| BaseForm { id: FormId(id), sig: *b"MISC", edid: Some(format!("Edid{id:X}")), name: Some(format!("Name{id:X}")), script: None, prompt: None, voice_filter: false, data };
-        let item = BaseData::Item(Item { kind: ItemKind::Weapon, value: Some(1), money: None, weight: Some(0.5), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None });
+        let item = BaseData::Item(Item { kind: ItemKind::Weapon, value: Some(1), money: None, auto_worth: None, weight: Some(0.5), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None });
         let mut forms = fnv_sim::FormStore::default();
         for b in [base(0x433C, item), base(0x4300, BaseData::Projectile { item: Some(FormId(0x433C)), can_be_disabled: true })] {
             forms.sigs.insert(b.id, b.sig);
@@ -2638,6 +2923,26 @@ mod tests {
     }
 
     #[test]
+    fn an_impact_goes_to_the_guests_in_its_place_and_in_sight_not_back_to_its_sender() {
+        let here = Place::Exterior(0xDA726);
+        let guests: Vec<GuestAt> = vec![(0, here, [100.0, 0.0, 0.0], 0.0), (1, here, [REACH + 1.0, 0.0, 0.0], 0.0), (2, Place::Interior(0x1555FD), [100.0, 0.0, 0.0], 0.0), (3, here, [0.0, -2000.0, 0.0], 0.0)];
+        assert_eq!(impact_audience([0.0; 3], None, Some(here), &guests), vec![0, 3], "the host's: in place and in sight");
+        assert_eq!(impact_audience([0.0; 3], Some(0), Some(here), &guests), vec![3], "a guest's: not itself");
+        assert!(impact_audience([0.0; 3], None, None, &guests).is_empty(), "no place known: nobody");
+    }
+
+    #[test]
+    fn an_impact_goes_on_the_wire_only_as_one_the_wire_takes() {
+        use nvf_play::combat::ImpactFx;
+        let fx = ImpactFx { impact: FormId(0x1234), shooter: FormId::PLAYER_REF, point: [1.0, 2.0, 3.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: Some(0x10_2030), no_spray: true, no_decal: false, splatter: false, shot: None };
+        let i = wire_impact(fx).unwrap();
+        assert_eq!((i.ipct, i.actor, i.flags), (0x1234, 0x10_2030, Impact::NO_SPRAY));
+        assert_eq!(wire_impact(ImpactFx { actor: None, no_decal: true, ..fx }).map(|i| (i.actor, i.flags)), Some((0, Impact::NO_SPRAY | Impact::NO_DECAL)));
+        assert!(wire_impact(ImpactFx { normal: [0.0; 3], ..fx }).is_none(), "no normal");
+        assert!(wire_impact(ImpactFx { point: [f32::NAN, 0.0, 0.0], ..fx }).is_none(), "not finite");
+    }
+
+    #[test]
     fn a_guests_meltdown_follows_the_guests_place_and_reaches_the_guest_itself() {
         let b = Blast { explosion: 0x0001_540D, pos: [0.0, 0.0, 0.0], look: Blast::OWN };
         let (hosts, elsewhere) = (Place::Exterior(0xDA726), Place::Interior(0x1555FD));
@@ -2652,6 +2957,19 @@ mod tests {
         assert_eq!(blast_place(None, None, Some(hosts), &guests), Some(hosts), "the host's own: the host's place");
         assert_eq!(blast_place(Some(2), None, Some(hosts), &guests), Some(elsewhere), "a guest's own: its place");
         assert_eq!(blast_place(None, Some(9), Some(hosts), &guests), None, "a guest gone: nobody");
+    }
+
+    #[test]
+    fn an_impact_goes_on_once_where_no_other_game_draws_it() {
+        let npc = 0x0010_0A01;
+        let stand_in = 0xFF00_0801;
+        let theirs = [stand_in];
+        assert!(impact_goes(true, FormId::PLAYER_REF.0, false, &theirs) && impact_goes(true, npc, false, &theirs), "the host sends its player's and its NPCs' bullets'");
+        assert!(!impact_goes(true, npc, true, &theirs), "...not where a flame, beam or missile it sends whole landed: the guests draw that landing");
+        assert!(!impact_goes(true, FormId::PLAYER_REF.0, true, &theirs), "its player's flight neither");
+        assert!(!impact_goes(true, stand_in, false, &theirs), "...nor a guest's stand-in's: that guest showed its own and sends it");
+        assert!(impact_goes(false, FormId::PLAYER_REF.0, false, &[]) && impact_goes(false, FormId::PLAYER_REF.0, true, &[]), "a guest sends its own player's, a flight's too (the host sends no stand-in's shot)");
+        assert!(!impact_goes(false, npc, false, &[]), "...and not another actor's");
     }
 
     #[test]
@@ -2682,7 +3000,7 @@ mod tests {
     fn gun_world() -> nvf_play::sim::SimState {
         use fnv_sim::forms::{ActorBase, BaseData, BaseForm, Item, ItemKind, WeaponTraits};
         let item = |kind, traits| {
-            BaseData::Item(Item { kind, value: Some(100), money: None, weight: Some(3.0), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: traits })
+            BaseData::Item(Item { kind, value: Some(100), money: None, auto_worth: None, weight: Some(3.0), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: traits })
         };
         let mut forms = fnv_sim::forms::FormStore::default();
         let traits = WeaponTraits { mods: [Some(FormId(GUN_MOD)), None, None], ..Default::default() };
@@ -3218,7 +3536,7 @@ mod tests {
         let mut forms = fnv_sim::forms::FormStore::default();
         let base = FormId(0x0001_3DEA);
         let item = Item {
-            kind: ItemKind::Weapon, value: None, money: None, weight: None, slots: None, projectile: None, health: None, non_playable: false, cant_drop: false,
+            kind: ItemKind::Weapon, value: None, money: None, auto_worth: None, weight: None, slots: None, projectile: None, health: None, non_playable: false, cant_drop: false,
             armor_class: ArmorClass::Light, power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false,
             not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None,
         };
@@ -3289,7 +3607,7 @@ mod tests {
         let mut forms = fnv_sim::forms::FormStore::default();
         let (weapon, proj) = (FormId(0x0000_4001), FormId(0x0000_4002));
         let item = Item {
-            kind: ItemKind::Weapon, value: None, money: None, weight: None, slots: None, projectile: None, health: None, non_playable: false, cant_drop: false,
+            kind: ItemKind::Weapon, value: None, money: None, auto_worth: None, weight: None, slots: None, projectile: None, health: None, non_playable: false, cant_drop: false,
             armor_class: ArmorClass::Light, power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false,
             not_for_npcs: false, thrown: true, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None,
         };
@@ -3352,7 +3670,7 @@ mod tests {
         let mut forms = fnv_sim::forms::FormStore::default();
         let base = FormId(0x0001_3DEA);
         let item = Item {
-            kind: ItemKind::Weapon, value: None, money: None, weight: None, slots: None, projectile: None, health: None, non_playable: false, cant_drop: false,
+            kind: ItemKind::Weapon, value: None, money: None, auto_worth: None, weight: None, slots: None, projectile: None, health: None, non_playable: false, cant_drop: false,
             armor_class: ArmorClass::Light, power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false,
             not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None,
         };
@@ -3691,6 +4009,32 @@ mod tests {
         }
     }
 
+    /// The host's destroyed references reach a guest once, and every one of them reaches
+    /// a guest that joins (an empty shadow); one made whole goes as not destroyed.
+    #[test]
+    fn destroyed_references_reach_every_guest_once_and_a_late_one_whole() {
+        let mut early = Shadow::default();
+        let mut now: BTreeSet<u32> = [0x0013_3881].into_iter().collect();
+        assert_eq!(destroyed_changes(&mut early, &now), vec![Change { reference: 0x0013_3881, value: Value::Destroyed(true) }]);
+        assert!(destroyed_changes(&mut early, &now).is_empty(), "sent once");
+        now.insert(0x0013_3899);
+        assert_eq!(destroyed_changes(&mut early, &now), vec![Change { reference: 0x0013_3899, value: Value::Destroyed(true) }]);
+        // A guest that joins now holds nothing yet: both go.
+        let mut late = Shadow::default();
+        let mut both: Vec<u32> = destroyed_changes(&mut late, &now).iter().map(|c| c.reference).collect();
+        both.sort_unstable();
+        assert_eq!(both, vec![0x0013_3881, 0x0013_3899]);
+        // The host's game has one whole again.
+        now.remove(&0x0013_3881);
+        for shadow in [&mut early, &mut late] {
+            assert_eq!(destroyed_changes(shadow, &now), vec![Change { reference: 0x0013_3881, value: Value::Destroyed(false) }]);
+            assert!(destroyed_changes(shadow, &now).is_empty());
+        }
+        // Destroyed again: it goes again.
+        now.insert(0x0013_3881);
+        assert_eq!(destroyed_changes(&mut early, &now), vec![Change { reference: 0x0013_3881, value: Value::Destroyed(true) }]);
+    }
+
     /// A guest tells the host its perks when they change, when the stream starts again
     /// and now and then; not on every tick.
     #[test]
@@ -3707,5 +4051,60 @@ mod tests {
         // The stream started again: nothing sent yet.
         sent = None;
         assert!(perks_due(&mut sent, std::iter::empty(), 18.0).is_some(), "a character with none says so");
+    }
+
+    /// A dead actor's inventory is this player's own loot: a `Value::Look` from the host
+    /// keeps its base/level/rolls in `slow` but must not re-add or equip looted gear. A
+    /// living actor's `Value::Look` still dresses it as the host's copy.
+    #[test]
+    fn a_hosts_look_does_not_redress_a_dead_actor() {
+        use fnv_sim::forms::{ActorBase, ArmorClass, BaseData, BaseForm, Entry, Item, ItemKind};
+        let (armor, npc_base, bare_base) = (FormId(0x0001_5001), FormId(0x0001_5002), FormId(0x0001_5003));
+        let mut forms = fnv_sim::forms::FormStore::default();
+        let armor_item = Item {
+            kind: ItemKind::Armor, value: Some(50), money: None, auto_worth: None, weight: Some(5.0), slots: Some(1 << 2), projectile: None, health: Some(100), non_playable: false, cant_drop: false,
+            armor_class: ArmorClass::Light, power_armor: false, armor_dr: None, armor_dt: Some(6.0), weapon_damage: None, weight_mods: [0.0; 3], drawable: false,
+            not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None,
+        };
+        for (id, sig, data) in [
+            (armor, *b"ARMO", BaseData::Item(armor_item)),
+            (npc_base, *b"NPC_", BaseData::Actor(ActorBase { entries: vec![Entry::new(armor, 1)], attributes: None })),
+            (bare_base, *b"NPC_", BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None })),
+        ] {
+            forms.bases.insert(id, BaseForm { id, sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data });
+            forms.sigs.insert(id, sig);
+        }
+        let forms = Box::leak(Box::new(forms));
+        let refs = Box::leak(Box::new(fnv_sim::RefTable::default()));
+        let mut guest = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) };
+        let (corpse, alive) = (FormId(0xFF00_0001), FormId(0xFF00_0002));
+        guest.world.place_as(corpse, npc_base, None, [0.0; 3], [0.0; 3]).unwrap();
+        guest.world.place_as(alive, bare_base, None, [10.0, 0.0, 0.0], [0.0; 3]).unwrap();
+        assert_eq!(guest.world.equipment(corpse), Some(vec![armor]), "starts wearing the armor");
+        assert_eq!(guest.world.item_count(corpse, armor).unwrap(), 1);
+
+        let (mut queue, bevy_world) = (bevy::ecs::world::CommandQueue::default(), bevy::ecs::world::World::default());
+        let mut commands = Commands::new(&mut queue, &bevy_world);
+        let mut slow = HashMap::new();
+
+        // The actor is dead; this guest loots its armor.
+        assert!(super::apply(&mut guest, &mut slow, &Change { reference: corpse.0, value: Value::Life { dead: true } }, None, &mut commands));
+        assert_eq!(guest.world.remove_item(corpse, armor, 1).unwrap(), 1);
+        assert_eq!(guest.world.item_count(corpse, armor).unwrap(), 0);
+
+        // The host's Look still lists the armor (on a rejoin, sweep, or resend): base/level/rolls
+        // are recorded, but the corpse's inventory is untouched.
+        let look = Change { reference: corpse.0, value: Value::Look { base: npc_base.0, level: 7, all_levels: true, rolls: 3, worn: vec![armor.0] } };
+        assert!(!super::apply(&mut guest, &mut slow, &look, None, &mut commands));
+        assert_eq!(guest.world.item_count(corpse, armor).unwrap(), 0, "looted armor must not come back");
+        let s = &slow[&corpse.0];
+        assert_eq!((s.base, s.level, s.all_levels, s.rolls), (npc_base.0, 7, true, 3));
+
+        // A living actor's Look still adds and equips the worn item.
+        assert_eq!(guest.world.item_count(alive, armor).unwrap(), 0);
+        let live_look = Change { reference: alive.0, value: Value::Look { base: bare_base.0, level: 5, all_levels: false, rolls: 1, worn: vec![armor.0] } };
+        assert!(super::apply(&mut guest, &mut slow, &live_look, None, &mut commands));
+        assert_eq!(guest.world.item_count(alive, armor).unwrap(), 1);
+        assert_eq!(guest.world.equipment(alive), Some(vec![armor]));
     }
 }

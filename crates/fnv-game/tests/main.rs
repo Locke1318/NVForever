@@ -9,6 +9,8 @@
 //! `[[test]]`; `every_test_file_is_built` fails until it is in one of them.
 
 mod common;
+mod coop_guest_hostile;
+mod far_fight_sneak;
 mod string_settings;
 #[path = "common/digest.rs"]
 mod digest;
@@ -135,6 +137,7 @@ mod nvse_stubs_batch1;
 mod nvse_stubs_batch3;
 mod nvsescript;
 mod one111;
+mod observe_job;
 mod package_choice;
 mod packages;
 mod perk_combat;
@@ -265,10 +268,13 @@ mod coop_companion_offers_data;
 mod coop_guest_doctor_data;
 mod coop_guest_panel_data;
 mod coop_guest_panel_travel;
+mod coop_guest_services;
+mod coop_guest_story_xp_data;
 mod coop_guest_trade_data;
 mod coop_host_story;
 mod coop_joint;
 mod coop_party;
+mod coop_party_menu;
 mod coop_prereqs_data;
 mod coop_quest_items_data;
 mod coop_companions_reach;
@@ -276,5 +282,8 @@ mod coop_story_gate;
 mod coop_uniques;
 mod stand_in_on_death;
 mod story_guards;
+mod talked_to_pc_param;
 mod menu_world_runs;
 mod quest_self_cast_order;
+mod scda_fallback_udf;
+mod udf_cleared_enabled_flag;
