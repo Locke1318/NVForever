@@ -1115,9 +1115,9 @@ impl Game<'_> {
             if !self.data.reputations.contains_key(&r) {
                 continue;
             }
-            for axis in 0..2 {
-                if d[axis].is_finite() && d[axis] != 0.0 {
-                    crate::functions::reputation::change(self, r, axis, d[axis].clamp(-REP_LIMIT, REP_LIMIT));
+            for (axis, v) in d.into_iter().enumerate() {
+                if v.is_finite() && v != 0.0 {
+                    crate::functions::reputation::change(self, r, axis, v.clamp(-REP_LIMIT, REP_LIMIT));
                 }
             }
         }
