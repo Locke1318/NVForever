@@ -1084,23 +1084,33 @@ impl Game<'_> {
         };
         let _ = topic;
         let data = self.data;
+        let mut leaves = false;
         if let Some(def) = data.infos.get(&info) {
+            leaves = def.has(crate::data::info_flag::GOODBYE);
             if !def.has(crate::data::info_flag::RUN_IMMEDIATELY) {
                 self.run_line_result(actor, def, info, true);
             }
+        }
+        if let Some(t) = self.party.guest.as_mut() {
+            t.local = None;
+        }
+        // A Goodbye line (a vendor's trade usually is one) ends the talk once its result ran,
+        // as it does without Party mode; any other brings the choices back.
+        if leaves {
+            self.party.closing = true;
+            self.end_dialogue_as(ended::GOODBYE);
+            self.party.closing = false;
+            return;
         }
         if let Some(c) = self.dialogue.as_mut().filter(|c| c.actor == actor) {
             c.choices = choices;
             c.ending = false;
         }
-        if let Some(t) = self.party.guest.as_mut() {
-            t.local = None;
-        }
         self.dialogue_transition();
     }
 
     /// The player picks entry `index` in a talk the host runs: a line of this game's own
-    /// (trade, Caravan, chips; not a Goodbye) is said here and its choices come back after;
+    /// (trade, Caravan, chips, a Goodbye one too) is said here and its choices come back after;
     /// any other is asked of the host.
     pub(crate) fn party_choose(&mut self, index: usize) -> Result<FormId, String> {
         let c = self.dialogue.as_ref().ok_or("no conversation is running")?;
@@ -1126,7 +1136,7 @@ impl Game<'_> {
             self.end_dialogue_as(ended::GOODBYE);
             return Ok(choice.info);
         }
-        if !choice.goodbye && self.guest_lines().contains(&choice.info) {
+        if self.guest_lines().contains(&choice.info) {
             if let Some(t) = self.party.guest.as_mut() {
                 t.local = Some(all);
             }
