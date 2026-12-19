@@ -230,6 +230,8 @@ const ALONE_NEAR: f32 = 8192.0;
 const KNOCK_GETUP_SECS: f32 = 6.0;
 /// A puppet holds its aim this long after an attack, aimed or not (seconds).
 const AIM_AFTER_ATTACK: f32 = 1.5;
+/// [design] Seconds to keep a player's puppet raised for a reload clip, which lasts a few seconds.
+const RELOAD_HOLD: f32 = 3.0;
 /// Env var: a guest's game a load restarts goes to its host again (`rejoin`).
 pub const REJOIN_ENV: &str = "NVF_COOP_REJOIN_HOST";
 /// Env var: a guest's game a load restarts shows the syncing screen until the host's
@@ -1850,6 +1852,8 @@ struct Peer {
     blocked: Option<u8>,
     /// When its last attack was played (seconds of `Time`).
     attacked_at: Option<f32>,
+    /// When its last non-melee reload started (seconds of `Time`).
+    reloaded_at: Option<f32>,
     /// Its look, once heard: `Some(None)` for the player record's own (no character
     /// creator look).
     look: Option<Option<Look>>,
@@ -1884,6 +1888,22 @@ struct Peer {
 }
 
 impl Peer {
+    /// Play at most one of each new action. The first state only establishes the counters.
+    fn new_actions(&mut self, attacks: u16, reloads: u16, melee: bool, now: f32) -> (bool, bool) {
+        let Some((a, r)) = self.played.replace((attacks, reloads)) else {
+            return (false, false);
+        };
+        let attacked = attacks != a;
+        let reloaded = reloads != r && !melee;
+        if attacked {
+            self.attacked_at = Some(now);
+        }
+        if reloaded {
+            self.reloaded_at = Some(now);
+        }
+        (attacked, reloaded)
+    }
+
     /// The reference its puppet is drawn with: its actor's on the host, else
     /// [`PUPPET_REF`] + its id.
     fn reference(&self, id: u8) -> u32 {
@@ -5321,6 +5341,12 @@ fn shot_ray(feet: [f32; 3], heading: f32, pitch: f32) -> ([f32; 3], [f32; 3]) {
     ([feet[0], feet[1], feet[2] + 100.0], [sy * cp, cy * cp, sp])
 }
 
+fn puppet_fights(drawn: bool, aiming: bool, blocking: bool, attacked: bool, since_attack: Option<f32>, since_reload: Option<f32>) -> bool {
+    drawn && (aiming || blocking || attacked
+        || since_attack.is_some_and(|dt| dt < AIM_AFTER_ATTACK)
+        || since_reload.is_some_and(|dt| dt < RELOAD_HOLD))
+}
+
 /// Make a drawn puppet do what its player's newest state says (module notes). A new
 /// attack with a gun gives the gun, for the shot to be heard.
 #[allow(clippy::too_many_arguments)]
@@ -5359,26 +5385,21 @@ fn act(
     if let Ok((_, Some(mut lo))) = actors.get_mut(e) {
         lo.set_sneaking(sneaking);
     }
-    // New attacks and reloads: one each for whatever the counters went up by.
-    let (attacked, reloaded) = match p.played {
-        Some((a, r)) => (s.attacks != a, s.reloads != r),
-        None => (false, false),
-    };
-    p.played = Some((s.attacks, s.reloads));
-    if attacked {
-        p.attacked_at = Some(now);
-    }
+    let melee = is_melee(world, weapon);
+    let (attacked, reloaded) = p.new_actions(s.attacks, s.reloads, melee, now);
     // Its block took a blow since the last state (none played for those before the first).
     let block_hit = block_pulse(&mut p.blocked, s.blocks, u8::MAX);
     let blocking = drawn && s.more & net::more_flag::BLOCKING != 0;
-    let fighting = drawn && (s.has(flag::AIMING) || blocking || attacked || p.attacked_at.is_some_and(|t| now - t < AIM_AFTER_ATTACK));
+    let fighting = puppet_fights(
+        drawn, s.has(flag::AIMING), blocking, attacked,
+        p.attacked_at.map(|t| now - t), p.reloaded_at.map(|t| now - t),
+    );
     let sights = s.has(flag::SIGHTS);
     // The attack clips play only on an actor with an aim (attack_anims::start).
     fighters.set_puppet(reference, fighting.then_some(PuppetPose { pitch: s.pitch, weapon, sights, crouched: sneaking, blocking }));
     if !fighting {
         return None;
     }
-    let melee = is_melee(world, weapon);
     if block_hit && blocking {
         attacks.write(PlayAttack { actor: reference, weapon, melee: true, sights: false, kind: Move::BlockHit, power: None, swing: None });
     }
@@ -5394,7 +5415,7 @@ fn act(
         let swing = (melee && power.is_none()).then(SwingPick::default);
         attacks.write(PlayAttack { actor: reference, weapon, melee, sights: sights && !melee, kind: Move::Attack, power: power.filter(|_| melee), swing });
     }
-    if reloaded && !melee {
+    if reloaded {
         attacks.write(PlayAttack { actor: reference, weapon, melee: false, sights: false, kind: Move::Reload, power: None, swing: None });
     }
     weapon.filter(|_| attacked && !melee)
@@ -5419,6 +5440,38 @@ fn state_line(id: u8, s: &PlayerState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hip_reload_holds_the_pose_only_for_the_clip() {
+        let mut p = Peer::default();
+        assert_eq!(p.new_actions(2, 4, false, 0.0), (false, false));
+        assert_eq!(p.reloaded_at, None);
+        assert_eq!(p.new_actions(2, 5, false, 1.0), (false, true));
+        assert_eq!(p.new_actions(2, 5, false, 2.0), (false, false));
+        let raised = |now: f32| puppet_fights(true, false, false, false, None, p.reloaded_at.map(|t| now - t));
+        assert!(raised(1.0));
+        assert!(raised(1.0 + RELOAD_HOLD - 0.01));
+        assert!(!raised(1.0 + RELOAD_HOLD));
+    }
+
+    #[test]
+    fn melee_reload_does_not_hold_the_pose() {
+        let mut p = Peer::default();
+        p.new_actions(0, 0, true, 0.0);
+        assert_eq!(p.new_actions(0, 1, true, 1.0), (false, false));
+        assert_eq!(p.reloaded_at, None);
+        assert_eq!(p.new_actions(0, 1, false, 2.0), (false, false));
+    }
+
+    #[test]
+    fn puppet_fights_only_when_drawn() {
+        assert!(!puppet_fights(false, true, true, true, Some(0.0), Some(0.0)));
+        assert!(puppet_fights(true, true, false, false, None, None));
+        assert!(puppet_fights(true, false, true, false, None, None));
+        assert!(puppet_fights(true, false, false, true, None, None));
+        assert!(puppet_fights(true, false, false, false, Some(0.0), None));
+        assert!(!puppet_fights(true, false, false, false, Some(AIM_AFTER_ATTACK), None));
+    }
 
     /// #6070: one body per other player. A rig of `reference`, as `actors::spawn_body`
     /// puts on a body's root.
