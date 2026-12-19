@@ -324,7 +324,7 @@ pub(super) fn frame(
         return leave(v, why, &mut sounds);
     }
     // The part lit: Mark and Fire's preview of the actor at the crosshair, one part of it.
-    preview(v, &combat, &parts, None, script.as_deref_mut(), &mut sim, &mut phys, &player, &control, None);
+    preview(v, &combat, &parts, None, None, script.as_deref_mut(), &mut sim, &mut phys, &player, &control, None);
     let mate = |actor: u32| mates.as_deref().is_some_and(|m| m.mates.iter().any(|x| x.reference == actor));
     if v.preview.target.and_then(ClassicTarget::actor).is_some_and(mate) {
         v.preview = Preview::default();
