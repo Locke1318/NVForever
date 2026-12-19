@@ -1094,6 +1094,12 @@ impl Game<'_> {
         self.coop_actors.contains_key(&r)
     }
 
+    pub(crate) fn living_players(&self) -> impl Iterator<Item = FormId> + '_ {
+        std::iter::once(FormId::PLAYER_REF)
+            .chain(self.coop_actors.keys().copied().filter(move |&r| self.present(r)))
+            .filter(move |&r| !self.is_dead(r))
+    }
+
     /// `r`, or the player for another player's actor: whom the world's actors take it
     /// for in friendship and enmity [design: the players are one side].
     pub fn as_player(&self, r: FormId) -> FormId {
