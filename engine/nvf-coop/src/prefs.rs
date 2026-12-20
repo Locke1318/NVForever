@@ -42,28 +42,20 @@ static ASK_BEFORE_JOIN: AtomicBool = AtomicBool::new(true);
 static HOSTED_RELAY: Mutex<Option<SocketAddr>> = Mutex::new(None);
 static USERNAME: Mutex<String> = Mutex::new(String::new());
 
-/// What this player is called in co-op (the Lobby menu's Username row): the name the host
-/// sees in a join request, the lobby's player list and the name over this player's head,
-/// whatever the character is called (a guest joins before its save loads, so it has no
-/// character name yet). Empty: the computer's user name (`USERNAME`, `USER`), else "Player".
-/// At most [`crate::net::NAME_MAX`] bytes, cut on a character boundary.
+/// Join requests and the player list use Courier when no username is set.
 pub fn username() -> String {
-    let set = USERNAME.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    username_or(&set, || std::env::var("USERNAME").or_else(|_| std::env::var("USER")).ok())
+    username_set().unwrap_or_else(|| "Courier".into())
+}
+
+/// The custom overhead name, if any. A character can itself be called Courier.
+pub fn username_set() -> Option<String> {
+    let name = USERNAME.lock().unwrap_or_else(|e| e.into_inner());
+    (!name.is_empty()).then(|| name.clone())
 }
 
 pub fn set_username(name: &str) {
-    *USERNAME.lock().unwrap_or_else(|e| e.into_inner()) = name.to_string();
-}
-
-/// `set` cleaned and cut (module notes), else the OS user name from `os`, else "Player".
-fn username_or(set: &str, os: impl FnOnce() -> Option<String>) -> String {
-    let clean = |s: &str| fit_name(s.chars().filter(|c| !c.is_control()).collect::<String>().trim());
-    let set = clean(set);
-    if !set.is_empty() {
-        return set;
-    }
-    os().map(|n| clean(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Player".to_string())
+    let clean: String = name.chars().filter(|c| !c.is_control()).collect();
+    *USERNAME.lock().unwrap_or_else(|e| e.into_inner()) = fit_name(clean.trim());
 }
 
 /// `name` cut to [`crate::net::NAME_MAX`] bytes on a character boundary.
@@ -146,23 +138,31 @@ mod tests {
     }
 
     #[test]
-    fn username_falls_back_to_the_os_name_then_player() {
-        assert_eq!(username_or("  Six  ", || Some("os".into())), "Six");
-        assert_eq!(username_or("", || Some("cody".into())), "cody");
-        assert_eq!(username_or(" \t", || Some("cody".into())), "cody");
-        assert_eq!(username_or("", || None), "Player");
-        assert_eq!(username_or("", || Some(" ".into())), "Player");
+    fn username_is_neutral_regardless_of_username_or_user_environment_variables() {
+        for empty in ["", " \t", "\n\u{7} "] {
+            set_username(empty);
+            assert_eq!(username_set(), None);
+            assert_eq!(username(), "Courier");
+        }
+        set_username("  S\u{7}ix  ");
+        assert_eq!(username_set().as_deref(), Some("Six"));
+        assert_eq!(username(), "Six");
+        set_username(&"x".repeat(50));
+        assert_eq!(username_set().unwrap().len(), crate::net::NAME_MAX);
+        set_username("Courier");
+        assert_eq!(username_set().as_deref(), Some("Courier"));
+        set_username("");
     }
 
     #[test]
     fn username_is_cut_to_the_wire_limit_on_a_char_boundary() {
         let long = "\u{e9}".repeat(40);
-        let cut = username_or(&long, || None);
+        let cut = fit_name(&long);
         assert_eq!(cut.len(), crate::net::NAME_MAX);
         assert!(cut.chars().all(|c| c == '\u{e9}'));
         let odd = format!("a{}", "\u{e9}".repeat(40));
-        let cut = username_or(&odd, || None);
+        let cut = fit_name(&odd);
         assert_eq!(cut.len(), crate::net::NAME_MAX - 1, "a two-byte char is not split");
-        assert_eq!(username_or(&"x".repeat(50), || None).len(), crate::net::NAME_MAX);
+        assert_eq!(fit_name(&"x".repeat(50)).len(), crate::net::NAME_MAX);
     }
 }

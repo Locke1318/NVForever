@@ -566,6 +566,7 @@ impl LobbyScreen {
 
     fn close(&mut self) {
         self.mode = None;
+        self.field_row = None;
         self.closed = Some(self.frame);
     }
 }
@@ -1772,7 +1773,7 @@ fn row_text(v: &crate::lobby_settings::RowView) -> String {
     let value = match r.kind {
         crate::lobby_settings::Kind::Switch { .. } => on_off(v.text == "1").to_string(),
         crate::lobby_settings::Kind::Choice { .. } => tr_name(&v.text),
-        crate::lobby_settings::Kind::Text { .. } if v.text.trim().is_empty() => tr("(your computer's user name)").to_string(),
+        crate::lobby_settings::Kind::Text { .. } if v.text.trim().is_empty() => tr("(Courier / character name)").to_string(),
         crate::lobby_settings::Kind::Text { .. } => v.text.clone(),
         crate::lobby_settings::Kind::Number { .. } => v.text.clone(),
     };
@@ -3111,6 +3112,7 @@ mod tests {
         // Chosen (A, Enter or a click): nothing is asked, the box takes the typing.
         run_take(&mut screen, &state, &[Act::Setting(name)]);
         assert_eq!(screen.set_ask, None);
+        assert!(pieces(&screen, &state).contains(&Piece::Input(Act::Setting(name), "Username: (Courier / character name)".into())));
         screen.field_row = Some(name);
         type_into(&mut screen, Sink::Row(name), "Six\u{7}");
         assert_eq!(screen.field, "Six");
@@ -3118,10 +3120,10 @@ mod tests {
         type_into(&mut screen, Sink::Row(name), &"\u{e9}".repeat(40));
         assert!(screen.field.len() <= 32 && screen.field.len() >= 31, "cut to the wire's name limit");
         assert_eq!(enter_in(&screen, Sink::Row(name)), None, "Enter moves on");
+        screen.close();
+        assert_eq!(screen.field_row, None);
     }
 
-    /// The menu's three tabs and what is on each, for the host (everything editable but the
-    /// guest's own switch) and for a guest (only its progression switch, its emotes and its username).
     #[test]
     fn mute_is_a_button_per_other_player_on_the_social_tab() {
         use crate::coop_mates::{Mate, SocialMates};
@@ -3200,11 +3202,10 @@ mod tests {
         assert!(pieces(&host, &open).contains(&Piece::Line(GUEST_ONLY.into(), Shade::Dim)));
         // Social: Emotes, and the games options.
         run_take(&mut host, &state, &[tabs[2]]);
-        let list = acts(&host, &state);
+        let list = acts(&host, &open);
         assert!(list.contains(&Act::Emotes));
-        assert_eq!(list.into_iter().map(key).filter(|k| !k.is_empty()).collect::<Vec<_>>(), ["username", "extra-coop-games", "party-mode", "chat-limit"]);
-        let name = ROWS.iter().position(|r| r.key == "username").unwrap();
-        assert!(pieces(&host, &state).contains(&Piece::Input(Act::Setting(name), "Username: (your computer's user name)".into())));
+        assert_eq!(list.into_iter().map(key).filter(|k| !k.is_empty()).collect::<Vec<_>>(), ["extra-coop-games", "party-mode", "chat-limit"]);
+        assert!(pieces(&host, &open).contains(&Piece::Off("Username: (Courier / character name)".into())));
         // A press asks for the row turned over; the store keeps it next frame.
         let games = ROWS.iter().position(|r| r.key == "extra-coop-games").unwrap();
         run_take(&mut host, &state, &[Act::Setting(games)]);
@@ -3231,8 +3232,7 @@ mod tests {
         run_take(&mut guest, &gs, &[Act::Back]);
         assert!(!guest.lines && guest.mode == Some(Mode::Options));
         run_take(&mut guest, &gs, &[tabs[2]]);
-        let name = ROWS.iter().position(|r| r.key == "username").unwrap();
-        assert_eq!(acts(&guest, &gs), [tabs.clone(), vec![Act::Emotes, Act::Setting(name), Act::Back]].concat(), "Social: Emotes and the username; the games options are the host's");
+        assert_eq!(acts(&guest, &gs), [tabs.clone(), vec![Act::Emotes, Act::Back]].concat(), "Social: only Emotes during a session");
         let p = pieces(&guest, &gs);
         assert!(p.contains(&Piece::Off("Extra co-op games: On".into())));
         assert!(fits(&p));

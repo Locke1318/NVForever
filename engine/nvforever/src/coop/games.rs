@@ -72,11 +72,9 @@ pub(super) fn sync_lobby_settings(mut coop: ResMut<Coop>, lobby: Option<ResMut<L
     }
     // The environment's `NVF_COOP_ASK=0` still wins inside `prefs::ask_before_join`.
     nvf_coop::prefs::set_ask_before_join(lobby.own_on("coop-ask"));
-    // The Username row: the name a join request, the player list and the name over this
-    // player's head use. Taken up when no session is open (the Hello already carried the old
-    // one); split screen's player 2 keeps its own name.
-    nvf_coop::prefs::set_username(&lobby.own_choice("username"));
+    // Freeze both names once the join request has gone out. Player 2 keeps its own.
     if !host && !guest && p2.is_none() {
+        nvf_coop::prefs::set_username(&lobby.own_choice("username"));
         let name = nvf_coop::prefs::username();
         if coop.name != name {
             info!("co-op: username {name}");

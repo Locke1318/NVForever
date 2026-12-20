@@ -1853,8 +1853,7 @@ struct Peer {
     /// Its look, once heard: `Some(None)` for the player record's own (no character
     /// creator look).
     look: Option<Option<Look>>,
-    /// Its character's name, once its look brought one: then its `name`, whatever
-    /// co-op name it joined with.
+    /// Overhead name from the look. Keep the join name for the lobby.
     character: Option<String>,
     /// On the host: its actor in this world ([`stand_ins`]).
     actor: Option<FormId>,
@@ -1991,7 +1990,7 @@ fn mate_of(id: u8, p: &Peer, here: Place) -> Option<Mate> {
     let s = p.newest()?;
     Some(Mate {
         id,
-        name: label(id, &p.name),
+        name: label(id, p.character.as_deref().unwrap_or(&p.name)),
         reference: p.reference(id),
         here: s.place == here && !s.loading(),
         feet: s.feet,
@@ -2277,11 +2276,14 @@ fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>
     // The link sends it again only when it changes (and now and then).
     let rt = doing.script.as_deref().and_then(|s| s.rt.as_ref());
     let look = rt.and_then(|rt| rt.game.player.look.as_ref());
-    // The co-op username (the Lobby menu's Username row), for the others to call this player
-    // by and show over its head; split screen's player 2 sends its character's name.
     let character = rt.and_then(|rt| rt.game.player.name.as_deref()).unwrap_or_default();
-    let name = if doing.p2.is_some() { character } else { coop.name.as_str() };
+    let custom = nvf_coop::prefs::username_set();
+    let name = overhead_name(custom.as_deref(), character, doing.p2.is_some());
     link.set_look(encode_look(look, name));
+}
+
+fn overhead_name<'a>(custom: Option<&'a str>, character: &'a str, player_two: bool) -> &'a str {
+    if player_two { character } else { custom.unwrap_or(character) }
 }
 
 /// A look as it goes over the link: 0 for the player record's own; else 1, the race, sex,
@@ -2613,7 +2615,7 @@ fn take_events(
             Event::Restarted { .. } => {}
             Event::Joined { id, name } => {
                 let p = coop.peers.entry(id).or_default();
-                if !name.is_empty() && p.character.is_none() {
+                if !name.is_empty() {
                     p.name = name;
                 }
                 if is_host {
@@ -2658,11 +2660,7 @@ fn take_events(
             }
             Event::Named { id, name } => {
                 info!("co-op: player {} is {name}", id + 1);
-                // Once its character's name came (its look), that is its name.
-                let p = coop.peers.entry(id).or_default();
-                if p.character.is_none() {
-                    p.name = name;
-                }
+                coop.peers.entry(id).or_default().name = name;
             }
             Event::Look { id, look } => {
                 let Some((look, character)) = decode_look(&look) else {
@@ -2686,13 +2684,10 @@ fn take_events(
                     }
                 }
                 let p = coop.peers.entry(id).or_default();
-                // Called by its character's name from here on (the name menu's), not the
-                // co-op name it joined with.
                 if !character.is_empty() && p.character.as_deref() != Some(character.as_str()) {
                     info!("co-op: {} is called {character}", label(id, &p.name));
-                    p.name = character.clone();
-                    p.character = Some(character);
                 }
+                p.character = (!character.is_empty()).then_some(character);
                 // The link sends the look again now and then: drawn again only when it changed.
                 if p.look.as_ref() != Some(&look) {
                     info!("co-op: {} looks {}", label(id, &p.name), look.as_ref().map_or("as the player record does".to_string(), |l| format!("race {}, {}", l.race, if l.female { "female" } else { "male" })));
@@ -7178,6 +7173,14 @@ mod tests {
             assert_eq!(v.weapon, h.weapon.map_or(0, |w| w.0));
             assert_eq!(format!("{:?}", relayed_hit(&v)), format!("{h:?}"));
         }
+    }
+
+    #[test]
+    fn overhead_uses_the_character_unless_a_username_is_set() {
+        assert_eq!(overhead_name(None, "Six", false), "Six");
+        assert_eq!(overhead_name(Some("Boone"), "Six", false), "Boone");
+        assert_eq!(overhead_name(Some("Courier"), "Six", false), "Courier");
+        assert_eq!(overhead_name(Some("Boone"), "Six", true), "Six");
     }
 
     #[test]

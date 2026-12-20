@@ -84,6 +84,8 @@ pub const HOST_SETS: &str = "Set by the host.";
 /// What a game's own (personal) rows say while this game hosts a lobby: only a guest uses them.
 pub const GUEST_ONLY: &str = "Only a guest's game uses this.";
 
+const USERNAME_LOCKED: &str = "Username can be changed between sessions.";
+
 /// What a row holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -243,7 +245,7 @@ lobby_rows! {
     "Social" {
         own_text "username" {
             label: "Username",
-            note: "Your name in co-op: shown to the host when you ask to join and over your head, whatever your character is called. Empty: your computer's user name.",
+            note: "Leave blank to use Courier in join requests and the player list, and your character's name above your head.",
             // The wire's name limit (nvf_coop::net::NAME_MAX).
             max: 32,
             requires: []
@@ -581,6 +583,9 @@ pub fn is_on(world: &World, key: &str) -> bool {
 /// player's own row is greyed for the host of an open lobby (`hosting`: it does nothing there),
 /// then the first requirement that is off.
 pub fn status_of(settings: &LobbySettings, hosting: bool, key: &str) -> Option<&'static str> {
+    if key == "username" && (hosting || settings.host.is_some()) {
+        return Some(USERNAME_LOCKED);
+    }
     // The quest sharing answer is a guest's: it does nothing for the host of an open lobby.
     if hosting && LobbySettings::spec(ROWS, key).is_some_and(|r| r.personal && !matches!(r.kind, Kind::Text { .. })) {
         return Some(GUEST_ONLY);
@@ -925,7 +930,9 @@ mod tests {
         let s = app.world().resource::<LobbySettings>();
         for v in views(s, false) {
             let r = &ROWS[v.row];
-            if r.personal {
+            if r.key == "username" {
+                assert_eq!(v.locked, Some(USERNAME_LOCKED));
+            } else if r.personal {
                 assert_eq!(v.locked, None, "{}: the guest's own", r.key);
             } else {
                 assert_eq!(v.locked, Some(HOST_SETS), "{}: read-only for a guest, with the host's note", r.key);
@@ -945,9 +952,12 @@ mod tests {
         let s = LobbySettings::default();
         for v in views(&s, true) {
             let r = &ROWS[v.row];
-            // The username is the host's own name too: only the guest's switch is greyed.
-            let guest_only = r.personal && !matches!(r.kind, Kind::Text { .. });
-            assert_eq!(v.locked, if guest_only { Some(GUEST_ONLY) } else { None }, "{}", r.key);
+            let lock = match r.key {
+                "username" => Some(USERNAME_LOCKED),
+                _ if r.personal => Some(GUEST_ONLY),
+                _ => None,
+            };
+            assert_eq!(v.locked, lock, "{}", r.key);
         }
         assert!(views(&s, false).iter().all(|v| v.locked.is_none()), "before a lobby is open every row is editable");
     }
@@ -983,8 +993,10 @@ mod tests {
         assert!(!s.host_rows().iter().any(|(k, _)| k == "username"), "the host does not send it");
         s.set_host(Some(vec![("username".into(), "Host".into())]));
         assert_eq!(s.choice("username"), "Boone", "a guest keeps its own");
-        assert_eq!(status_of(&s, false, "username"), None, "a guest types its own");
-        assert_eq!(status_of(&LobbySettings::default(), true, "username"), None, "the host of an open lobby too");
+        assert_eq!(status_of(&s, false, "username"), Some(USERNAME_LOCKED));
+        s.set_host(None);
+        assert_eq!(status_of(&s, true, "username"), Some(USERNAME_LOCKED));
+        assert_eq!(status_of(&s, false, "username"), None);
         let v = views(&s, false).into_iter().find(|v| ROWS[v.row].key == "username").unwrap();
         assert_eq!(v.text, "Boone");
         assert_eq!(pressed(&v), None, "typed into, not pressed");
