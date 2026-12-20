@@ -17,6 +17,10 @@ use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
 use serde_json::{json, Value as Json};
 
 mod itr_dialogue_text;
+#[path = "dialogue/sonic_emitter_scene.rs"]
+mod sonic_emitter_scene;
+#[path = "dialogue/chosen_topic_chain.rs"]
+mod chosen_topic_chain;
 #[path = "dialogue/pilot_voice.rs"]
 mod pilot_voice;
 
@@ -1018,22 +1022,27 @@ fn the_greeting_is_the_first_line_the_actor_can_say() {
     assert!(h.events.iter().any(|e| matches!(e.kind, EventKind::NoLine { .. })));
 }
 
+/// A line that only a line of another topic names as its follow-up is an opener of its
+/// own topic: the chosen topic says it, as a greeting would (dialogue.md §3.4; issue
+/// #8178). Lines that carry on a chain inside their own topic: dialogue/chosen_topic_chain.rs.
 #[test]
-fn a_topic_chosen_passes_over_its_follow_up_lines_while_another_line_can_be_said() {
+fn a_topic_chosen_says_its_first_line_even_when_that_line_is_a_follow_up_elsewhere() {
     let f = fixture();
-    assert!(f.data.follow_up_targets.contains(&FormId(U_TARGET)) && !f.data.follow_up_targets.contains(&FormId(U_PLAIN)));
+    let follow_ups: Vec<FormId> = f.data.infos[&FormId(U_LEAD)].follow_ups.clone();
+    assert_eq!(follow_ups, vec![FormId(U_TARGET), FormId(U_ONLY)]);
     let mut g = game(&f);
     g.player.topics.extend([FormId(T_FU), FormId(T_FU_ONLY)]);
     g.said.insert((actor(), FormId(A_FIRST)));
     assert_eq!(g.start_dialogue(actor(), None), Ok(FormId(A_LATER)));
     listen(&mut g);
     let info = |g: &Game, t: u32| g.dialogue_choices().iter().find(|c| c.topic.0 == t).map(|c| c.info);
-    // T_FU's first line is a follow-up of U_LEAD: the topic offered says its other line.
-    assert_eq!(info(&g, T_FU), Some(FormId(U_PLAIN)));
-    // A topic with nothing but a follow-up line still says it.
+    // T_FU's first line is a follow-up of U_LEAD, a line of another topic, and is stored
+    // before a plain line: the topic offered says it.
+    assert!(!f.data.chain_continuations.contains(&FormId(U_TARGET)));
+    assert_eq!(info(&g, T_FU), Some(FormId(U_TARGET)));
     assert_eq!(info(&g, T_FU_ONLY), Some(FormId(U_ONLY)));
-    assert_eq!(pick(&mut g, T_FU), FormId(U_PLAIN));
-    // Said other than as a choice (a greeting, SayTo), the stored first line is taken.
+    assert_eq!(pick(&mut g, T_FU), FormId(U_TARGET));
+    // The same line as a greeting or SayTo would take.
     assert_eq!(g.select_line(actor(), Some(FormId::PLAYER_REF), FormId(T_FU)), Some(FormId(U_TARGET)));
 }
 
@@ -3530,6 +3539,45 @@ fn say_to_with_no_target_look_turns_the_speaker_alone() {
         assert_eq!(f.len(), 1, "the speaker alone turns for the line to {target:08X}");
         assert_eq!((f[0].who, f[0].to, f[0].body), (FormId(NPC1_REF), FormId(target), true));
     }
+}
+
+/// A SayTo line between two actors holds both of them where they stand until it is over
+/// (`Game::in_say_to_between_actors`, #8281); a SayTo line to the player, or one an
+/// actor says to itself, holds nobody, and neither does one while the actor fights.
+#[test]
+fn a_say_to_line_between_actors_holds_the_two() {
+    let f = fixture();
+    let (a, b) = (FormId(NPC1_REF), FormId(NPC2_REF));
+    let r = |id: u32| ArgValue::Value(Value::Ref(id));
+    let mut g = game(&f);
+    set_global(&mut g, G_GATE, 5.0);
+    call(&mut g, 0x1034, NPC1_REF, &[r(NPC2_REF), r(GREETING)]);
+    assert!(g.is_talking(a));
+    assert!(g.in_say_to_between_actors(a) && g.in_say_to_between_actors(b), "speaker and listener held");
+    assert!(!g.in_say_to_between_actors(FormId::PLAYER_REF));
+    for _ in 0..20_000 {
+        if g.speech.is_empty() {
+            break;
+        }
+        g.tick();
+    }
+    assert!(g.speech.is_empty(), "the line ends");
+    assert!(!g.in_say_to_between_actors(a) && !g.in_say_to_between_actors(b), "let go once the line is over");
+    // To the player: nobody is held.
+    let mut g = game(&f);
+    set_global(&mut g, G_GATE, 5.0);
+    call(&mut g, 0x1034, NPC1_REF, &[r(FormId::PLAYER_REF.0), r(GREETING)]);
+    assert!(g.is_talking(a) && !g.in_say_to_between_actors(a));
+    // To itself: as Say, nobody is held.
+    let mut g = game(&f);
+    set_global(&mut g, G_GATE, 5.0);
+    call(&mut g, 0x1034, NPC1_REF, &[r(NPC1_REF), r(GREETING)]);
+    assert!(g.is_talking(a) && !g.in_say_to_between_actors(a));
+    // Say has no listener.
+    let mut g = game(&f);
+    set_global(&mut g, G_GATE, 5.0);
+    call(&mut g, 0x1033, NPC1_REF, &[r(GREETING)]);
+    assert!(g.is_talking(a) && !g.in_say_to_between_actors(a));
 }
 
 #[test]

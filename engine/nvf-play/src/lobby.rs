@@ -1774,6 +1774,7 @@ fn row_text(v: &crate::lobby_settings::RowView) -> String {
         crate::lobby_settings::Kind::Choice { .. } => tr_name(&v.text),
         crate::lobby_settings::Kind::Text { .. } if v.text.trim().is_empty() => tr("(your computer's user name)").to_string(),
         crate::lobby_settings::Kind::Text { .. } => v.text.clone(),
+        crate::lobby_settings::Kind::Number { .. } => v.text.clone(),
     };
     format!("{}: {}", tr(r.label), value)
 }
@@ -3183,7 +3184,7 @@ mod tests {
         let tabs = LobbyTab::ALL.map(Act::Pane).to_vec();
         // Gameplay.
         let rows: Vec<&str> = acts(&host, &state).into_iter().map(key).filter(|k| !k.is_empty()).collect();
-        assert_eq!(rows, ["friendly-fire", "kill-in-conversation", "difficulty-lock", "coop-ask", "coop-voice-range"]);
+        assert_eq!(rows, ["friendly-fire", "kill-in-conversation", "difficulty-lock", "coop-ask", "coop-voice-range", "shared-faction-standing"]);
         assert_eq!(acts(&host, &state)[..3], tabs[..]);
         let p = pieces(&host, &state);
         assert!(p.contains(&Piece::Title("Lobby".into())));
@@ -3201,7 +3202,7 @@ mod tests {
         run_take(&mut host, &state, &[tabs[2]]);
         let list = acts(&host, &state);
         assert!(list.contains(&Act::Emotes));
-        assert_eq!(list.into_iter().map(key).filter(|k| !k.is_empty()).collect::<Vec<_>>(), ["username", "extra-coop-games", "party-mode"]);
+        assert_eq!(list.into_iter().map(key).filter(|k| !k.is_empty()).collect::<Vec<_>>(), ["username", "extra-coop-games", "party-mode", "chat-limit"]);
         let name = ROWS.iter().position(|r| r.key == "username").unwrap();
         assert!(pieces(&host, &state).contains(&Piece::Input(Act::Setting(name), "Username: (your computer's user name)".into())));
         // A press asks for the row turned over; the store keeps it next frame.
@@ -3361,17 +3362,17 @@ mod tests {
                 }
             }
         }
-        // Social (host): Emotes, the Username box, then the games options and Back; Emotes' note
-        // under them while it is chosen, the slot kept empty while a tab is.
+        // Social (host) keeps Username on its own line and pairs chat length with Back.
         host.lobby_tab = LobbyTab::Social;
         let list = acts(&host, &host_state);
         host.selected = list.iter().position(|a| *a == Act::Emotes).unwrap();
         let p = pieces(&host, &host_state);
         let grid: Vec<Slot> = slots_of(&p).into_iter().zip(&p).filter(|(_, x)| matches!(x, Piece::Button(..) | Piece::Input(..))).map(|(s, _)| s).collect();
-        assert_eq!(grid.len(), 5);
+        assert_eq!(grid.len(), 6);
         assert!(grid[0].y < grid[1].y && grid[1].y < grid[2].y, "Username has its own line");
         assert_eq!(grid[2].y, grid[3].y, "the games options share a line");
-        assert!(grid[4].y > grid[3].y, "Back is below the games options");
+        assert!(grid[4].y > grid[3].y, "chat length is below the games options");
+        assert_eq!(grid[4].y, grid[5].y, "chat length and Back share a line");
         assert!(matches!(p.last(), Some(Piece::Note(t, _)) if t.starts_with("Emotes:")), "{p:?}");
         assert!(!p.iter().any(|x| matches!(x, Piece::Line(t, _) if t.starts_with("Emotes:"))), "no note above the grid");
         host.selected = 0;
