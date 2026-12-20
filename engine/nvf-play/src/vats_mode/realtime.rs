@@ -242,6 +242,7 @@ pub fn held_back(on: bool, were: bool, b_down: bool) -> bool {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn frame(
     (real, time, state, locks): (Res<Time<Real>>, Res<Time>, Res<State<PlayState>>, Res<ControlLocks>),
+    (style, lobby): (Res<VatsStyle>, Option<Res<crate::lobby_settings::LobbySettings>>),
     mut vats: ResMut<VatsMode>,
     (combat, parts): (Option<Res<Combat>>, Res<ActorParts>),
     mut sim: ResMut<SimState>,
@@ -340,6 +341,9 @@ pub(super) fn frame(
         Some("a script disabled fighting")
     } else if !control.weapon_out || v.weapon.as_ref().map(|w| w.id) != combat.player_weapon() {
         Some("the weapon left the hand")
+    } else if crate::vats_classic::in_use(*style, lobby.as_deref()) != VatsStyle::RealTime {
+        // The host's lock changed to another style, or the player's own did, while it ran.
+        Some("the V.A.T.S. style changed")
     } else {
         None
     };
@@ -460,6 +464,20 @@ mod tests {
         assert!(rt.tapped(1.6).is_none(), "too late for any wind-up");
         rt.fired(1);
         assert!(rt.tapped(1.1).is_none(), "the round left; the pull is spent");
+    }
+
+    #[test]
+    fn a_live_lock_change_ends_real_time() {
+        use crate::lobby_settings::LobbySettings;
+        let in_use = |l: &LobbySettings| crate::vats_classic::in_use(VatsStyle::Classic, Some(l));
+        let mut l = LobbySettings::default();
+        l.set_session(true);
+        assert!(l.set_own("vats-style-lock", "Real Time"));
+        assert_eq!(in_use(&l), VatsStyle::RealTime, "locked on: it stays");
+        assert!(l.set_own("vats-style-lock", "Off"));
+        assert_ne!(in_use(&l), VatsStyle::RealTime, "the lock let go: the frame's exit check sees another style");
+        assert!(l.set_own("vats-style-lock", "Mark and Fire"));
+        assert_ne!(in_use(&l), VatsStyle::RealTime);
     }
 
     #[test]
