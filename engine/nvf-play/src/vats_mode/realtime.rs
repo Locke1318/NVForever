@@ -84,6 +84,10 @@ pub(super) struct Rt {
     /// The melee blow on the lit part within reach (`VatsMode::melee_mark`): its actor,
     /// point, reach and whether the roll lets it land.
     pub blow: Option<(u32, [f32; 3], f32, bool)>,
+    /// The aim and outcome of a trigger pull still to leave: a weapon with a wind-up
+    /// (`fire_delay`) fires some frames after the pull, which a quick tap has let go of
+    /// by then. Kept [`TAP_SECS`], dropped when a round leaves.
+    tap: Option<(f64, [f32; 3], Out)>,
 }
 
 impl Rt {
@@ -94,7 +98,26 @@ impl Rt {
             self.next = None;
             self.blow = None;
         }
+        self.tap = None;
     }
+
+    /// Remember the aim and outcome of the pull held at `now`.
+    fn latch(&mut self, now: f64, aim: [f32; 3], out: Out) {
+        self.tap = Some((now, aim, out));
+    }
+
+    /// The pull's aim and outcome while a wind-up can still fire it, after the trigger let go.
+    fn tapped(&self, now: f64) -> Option<([f32; 3], Out)> {
+        self.tap.as_ref().filter(|(at, ..)| (0.0..=TAP_SECS).contains(&(now - at))).map(|(_, aim, out)| (*aim, out.clone()))
+    }
+}
+
+/// How long a trigger pull's aim is kept for a weapon that fires after a wind-up (seconds).
+const TAP_SECS: f64 = 0.5;
+
+/// Whether leaving puts the weapon away: it was drawn to enter and nothing was fired.
+fn holsters_on_leave(drew: bool, fired: u32) -> bool {
+    drew && fired == 0
 }
 
 /// AP one round of an attack takes: the attack's `cost` (one shot, one burst, one swing)
@@ -174,9 +197,17 @@ fn leave(v: &mut VatsMode, why: &str, sounds: &mut Sounds) {
     if v.rt.take().is_some() {
         v.preview = Preview::default();
         v.rt_aim = None;
+        // The weapon drawn to enter does not stay `drew_weapon` for a later session to holster.
+        v.put_away = holsters_on_leave(std::mem::take(&mut v.drew_weapon), v.fired);
         sounds.play(v, "UIVATSExit");
         info!("vats realtime: off ({why})");
     }
+}
+
+/// A refused entry: a weapon drawn for it goes back, as Classic's refusals do.
+fn refuse(v: &mut VatsMode, why: &str, hud: &mut HudMessage, sounds: &mut Sounds) {
+    v.put_away |= std::mem::take(&mut v.drew_weapon);
+    refuse_enter(v, why, hud, sounds);
 }
 
 /// Take `amount` AP off the player (none in god mode).
@@ -237,15 +268,15 @@ pub(super) fn frame(
         let allowed = playing && !locks.fighting && control.weapon_out;
         let ready = match validate_enter(VatsStyle::RealTime, &combat, script.as_deref_mut(), &mut sim, phys.world.params.gravity, allowed) {
             Ok(r) if r.weapon.style != AttackStyle::Thrown => r,
-            Ok(_) => return refuse_enter(v, "Real-time V.A.T.S. needs a gun or a melee weapon.", &mut hud, &mut sounds),
-            Err(why) => return refuse_enter(v, why, &mut hud, &mut sounds),
+            Ok(_) => return refuse(v, "Real-time V.A.T.S. needs a gun or a melee weapon.", &mut hud, &mut sounds),
+            Err(why) => return refuse(v, why, &mut hud, &mut sounds),
         };
         let w = ready.weapon;
         let melee = w.style == AttackStyle::Melee;
         let cost = round_cost(w.cost, rounds_of(w.style, combat.player_vats_blows()));
         // At least one round's AP, else it would end as it began.
         if !stays(ready.ap_now - ready.entry_ap as f32, cost) {
-            return refuse_enter(v, Refusal::ActionPoints.message(), &mut hud, &mut sounds);
+            return refuse(v, Refusal::ActionPoints.message(), &mut hud, &mut sounds);
         }
         deduct_entry_ap(script.as_deref_mut(), &mut sim, ready.entry_ap);
         let sight_fov = combat.sight_fov().filter(|&(id, _)| id == w.id).map_or(0.0, |(_, f)| f);
@@ -254,6 +285,7 @@ pub(super) fn frame(
         v.preview = Preview::default();
         v.rt = Some(Rt { cost, melee, ..Default::default() });
         v.stats.entered += 1;
+        v.fired = 0;
         sounds.play(v, "UIVATSEnter");
         info!(
             "vats realtime: on ({}, {:.1} AP a {} ({:.0} an attack), {} AP)",
@@ -294,9 +326,6 @@ pub(super) fn frame(
             if o.rounds > 1 { format!(", {} rounds", o.rounds) } else { String::new() },
         );
     }
-    let ap = ap_to_mark(script.as_deref_mut(), &mut sim);
-    take_ap(script.as_deref_mut(), &mut sim, drained(ap, time.delta_secs()));
-    let ap = ap_to_mark(script.as_deref_mut(), &mut sim);
     let dead = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(FormId::PLAYER_REF));
     let pad_back = playing && input.pads.iter().any(|g| g.just_pressed(GamepadButton::East));
     let why = if ask {
@@ -311,11 +340,16 @@ pub(super) fn frame(
         Some("a script disabled fighting")
     } else if !control.weapon_out || v.weapon.as_ref().map(|w| w.id) != combat.player_weapon() {
         Some("the weapon left the hand")
-    } else if !stays(ap, cost) {
-        Some(OUT_OF_AP)
     } else {
         None
     };
+    // The stay's drain only on a frame it goes on, not the one that ends it.
+    let why = why.or_else(|| {
+        let ap = ap_to_mark(script.as_deref_mut(), &mut sim);
+        take_ap(script.as_deref_mut(), &mut sim, drained(ap, time.delta_secs()));
+        let ap = ap_to_mark(script.as_deref_mut(), &mut sim);
+        (!stays(ap, cost)).then_some(OUT_OF_AP)
+    });
     if let Some(why) = why {
         if why == OUT_OF_AP {
             hud.show(Refusal::ActionPoints.message().to_string());
@@ -382,6 +416,13 @@ pub(super) fn frame(
         return;
     }
     if !control.trigger {
+        // A pull let go while the weapon winds up still fires at what it was aimed at.
+        if let Some(rt) = v.rt.as_mut() {
+            if let Some((aim, out)) = rt.tapped(v.now) {
+                rt.shown = Some(out);
+                v.rt_aim = Some(aim);
+            }
+        }
         return;
     }
     let aim = if hit {
@@ -398,7 +439,9 @@ pub(super) fn frame(
         })
     };
     v.rt_aim = Some(aim);
+    let now = v.now;
     if let Some(rt) = v.rt.as_mut() {
+        rt.latch(now, aim, shown.clone());
         rt.shown = Some(shown);
     }
 }
@@ -406,6 +449,25 @@ pub(super) fn frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pull_let_go_in_a_wind_up_still_fires_at_its_aim() {
+        let out = Out { name: "n".into(), part: "p".into(), chance: 50.0, rolled: 10.0, hit: true, rounds: 1 };
+        let mut rt = Rt::default();
+        assert!(rt.tapped(1.0).is_none(), "nothing pulled");
+        rt.latch(1.0, [1.0, 2.0, 3.0], out);
+        assert_eq!(rt.tapped(1.3).map(|(a, o)| (a, o.rolled)), Some(([1.0, 2.0, 3.0], 10.0)), "the wind-up still runs");
+        assert!(rt.tapped(1.6).is_none(), "too late for any wind-up");
+        rt.fired(1);
+        assert!(rt.tapped(1.1).is_none(), "the round left; the pull is spent");
+    }
+
+    #[test]
+    fn leaving_puts_away_only_a_weapon_drawn_to_enter_and_unfired() {
+        assert!(holsters_on_leave(true, 0));
+        assert!(!holsters_on_leave(true, 2), "it fired");
+        assert!(!holsters_on_leave(false, 0), "it was already out");
+    }
 
     #[test]
     fn the_part_nearest_the_crosshair_is_lit_when_none_is_under_it() {
