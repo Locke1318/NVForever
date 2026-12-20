@@ -6216,6 +6216,14 @@ fn remote_hits(
             }
         }
         let r = apply_hit(script.as_deref_mut(), &mut sim, hit.target, dealt, info, &mut stats, &mut feedback, None, &mut messages, &items, guard_broken, crit);
+        // The armour this player wears wears from the hit as a hit of this game's own wears
+        // it (`wear_armor`: the player's only): the host's NPCs hit a guest's stand-in, which
+        // wears nothing, so the hit's wear is done here, on the guest's own inventory [design].
+        if hit.target == FormId::PLAYER_REF && hit_deals_damage(r.as_ref(), dealt) {
+            if let Some(c) = combat.as_deref() {
+                wear_armor(c, script.as_deref_mut(), &mut sim, &mut stats, FormId::PLAYER_REF, relayed_zone(more.blast.is_some(), hit.limb.as_ref()), dealt);
+            }
+        }
         if more.blast.is_none() {
             spread_hit_areas(script.as_deref_mut(), &mut sim, &mut stats, hit.target, &items, info.attacker);
         }
@@ -6226,6 +6234,19 @@ fn remote_hits(
                 info!("combat: {target} loses {fatigue:.0} fatigue to {by}'s ammo (another game's hit)");
             }
         }
+    }
+}
+
+/// Where a hit from another game struck, for the armour it wears here: a blast is no one
+/// place, a hit on the head part the head, any other hit the body [design: the message
+/// names the limb, not the body part].
+fn relayed_zone(blast: bool, limb: Option<&LimbHit>) -> Zone {
+    if blast {
+        Zone::All
+    } else if limb.is_some_and(|l| l.condition == fnv_game::combat::HEAD) {
+        Zone::Head
+    } else {
+        Zone::Body
     }
 }
 

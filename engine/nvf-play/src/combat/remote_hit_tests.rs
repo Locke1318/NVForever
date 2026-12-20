@@ -253,3 +253,37 @@ fn another_games_impact_is_counted_by_material_in_the_world_sounds_summary() {
     assert_eq!(materials, ["organic", "wood"], "{picked:?}");
     assert!(picked.iter().all(|p| !p.no_material));
 }
+
+/// The armour this player wears loses condition from a hit another game decided on it
+/// (the host's NPC on a guest): the hit is applied here, where the armour is, and the
+/// armour wears as it does from a hit of this game's own (`wear_armor`).
+#[test]
+fn a_hit_on_this_player_wears_the_armour_it_wears_here() {
+    let mut a = app();
+    {
+        let mut sim = a.world_mut().resource_mut::<SimState>();
+        sim.world.add_item(FormId::PLAYER_REF, VEST, 1).unwrap();
+        sim.world.equip(FormId::PLAYER_REF, VEST).unwrap();
+    }
+    let hit = RelayedHit { target: FormId::PLAYER_REF, dealt: 30.0, weapon: Some(GUN), location: -1, critical: false, power: false, limb: None, more: HitMore::default() };
+    a.world_mut().write_message(RemoteHit { from_guest: false, by: SHOOTER, hit });
+    a.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1.0 / 60.0));
+    a.update();
+    // God mode keeps the condition, and its switch is global to the test process.
+    if !god_mode() {
+        let sim = a.world().resource::<SimState>();
+        let worn = sim.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).and_then(|i| i.condition_in_use(VEST));
+        assert!(worn.is_some_and(|c| c < 1.0), "the vest wore: {worn:?}");
+        assert!(a.world().resource::<CombatStats>().armor_wear > 0.0);
+    }
+}
+
+#[test]
+fn a_relayed_hit_wears_the_zone_it_struck() {
+    use fnv_game::combat::{LimbHit, HEAD};
+    let limb = |condition| LimbHit { condition, health_percent: 10.0, damage: 1.0, points: false };
+    assert_eq!(relayed_zone(true, Some(&limb(HEAD))), Zone::All, "a blast is no one place");
+    assert_eq!(relayed_zone(false, Some(&limb(HEAD))), Zone::Head);
+    assert_eq!(relayed_zone(false, Some(&limb(HEAD + 1))), Zone::Body);
+    assert_eq!(relayed_zone(false, None), Zone::Body);
+}
