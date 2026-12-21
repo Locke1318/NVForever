@@ -3,7 +3,7 @@
 //! loading it through [`crate::picture_loader`], and drawing it behind the see-through panels.
 
 use super::*;
-use crate::custom_theme::Custom;
+use crate::custom_theme::{self as custom, Custom, PARTS};
 use crate::picture_loader::{self as loader, Event, Loader, Request, Slot, Source};
 use crate::readable::{self, Floor};
 use crate::theme::Palette;
@@ -61,6 +61,8 @@ pub(super) struct SlotPic {
     stamp: Option<Stamp>,
     /// The next load is the player's (Use, Refresh): a file a crash marker names is tried.
     pub(super) retry: bool,
+    /// The window icon's pixels (only the icon's slots keep them), straight alpha.
+    icon: Option<Arc<egui::IconData>>,
 }
 
 impl SlotPic {
@@ -89,6 +91,8 @@ pub(super) struct Pictures {
     generation: u64,
     pub(super) in_use: SlotPic,
     pub(super) draft: SlotPic,
+    /// A theme's button pictures and icon (phase 3): the theme in use's, then the draft's.
+    parts: [[SlotPic; PARTS]; 2],
     /// The longest side a picture is drawn from (the card's largest texture, at most
     /// [`pic::TARGET`]); 0 until the first frame reads it (egui says 2048 before then).
     max_side: u32,
@@ -98,6 +102,8 @@ pub(super) struct Pictures {
     floor: Option<(Palette, Color32, Color32, Floor)>,
     /// The texture of the frame drawn, and why the picture of the theme on screen is hidden.
     pub(super) hidden: Option<Reason>,
+    /// The generation of the custom icon last sent to the window (`None`: NVForever's own).
+    pub(super) icon_sent: Option<u64>,
 }
 
 impl Pictures {
@@ -124,6 +130,20 @@ impl Pictures {
         match slot {
             Slot::InUse => &mut self.in_use,
             Slot::Draft => &mut self.draft,
+            Slot::Part { draft, index } => &mut self.parts[draft as usize][(index as usize).min(PARTS - 1)],
+        }
+    }
+
+    /// Every slot: the background's two, then the parts'.
+    fn slots() -> impl Iterator<Item = Slot> {
+        [Slot::InUse, Slot::Draft].into_iter().chain((0..PARTS).flat_map(|i| [false, true].into_iter().map(move |draft| Slot::Part { draft, index: i as u8 })))
+    }
+
+    /// The longest side a slot's picture is drawn from.
+    fn cap(&self, slot: Slot) -> u32 {
+        match slot {
+            Slot::Part { index, .. } => self.max_side.min(custom::part_side(index as usize)),
+            _ => self.max_side,
         }
     }
 
@@ -151,9 +171,13 @@ impl Pictures {
                         Ok(d) => {
                             let image = egui::ColorImage::from_rgba_premultiplied([d.width as usize, d.height as usize], &d.rgba);
                             let name = match slot {
-                                Slot::InUse => "theme-picture-in-use",
-                                Slot::Draft => "theme-picture-draft",
+                                Slot::InUse => "theme-picture-in-use".to_string(),
+                                Slot::Draft => "theme-picture-draft".to_string(),
+                                Slot::Part { draft, index } => format!("theme-part-{}-{index}", if draft { "draft" } else { "in-use" }),
                             };
+                            if matches!(slot, Slot::Part { index, .. } if index as usize == custom::ICON_PART) {
+                                s.icon = Some(Arc::new(egui::IconData { rgba: straight(&d.rgba), width: d.width, height: d.height }));
+                            }
                             s.texture = Some(ctx.load_texture(name, image, texture_options()));
                             s.range = d.range;
                             s.load = Load::Ready;
@@ -165,7 +189,7 @@ impl Pictures {
                     }
                 }
                 Event::Stat { path, stamp } => {
-                    for slot in [Slot::InUse, Slot::Draft] {
+                    for slot in Self::slots() {
                         let s = self.slot(slot);
                         let same = matches!(&s.want, Some(Ok(w)) if w.path() == path);
                         if same && s.load != Load::Loading && stamp != s.stamp {
@@ -182,7 +206,7 @@ impl Pictures {
 
     /// Sets what a slot wants; a change starts a load.
     fn want(&mut self, slot: Slot, want: Option<Result<Want, Reason>>, home: Option<&Path>, ctx: &egui::Context) {
-        let max_side = self.max_side;
+        let max_side = self.cap(slot);
         let s = self.slot(slot);
         if s.want == want && (s.max_side == max_side || s.load != Load::Ready) {
             return;
@@ -202,10 +226,12 @@ impl Pictures {
         }
         if !same_theme {
             s.texture = None;
+            s.icon = None;
         }
         match &s.want {
             None | Some(Err(_)) => {
                 s.texture = None;
+                s.icon = None;
                 s.load = Load::None;
                 self.generation += 1;
                 let g = self.generation;
@@ -236,7 +262,7 @@ impl Pictures {
                 l.cancel(Slot::Draft, g);
             }
             let s = &self.in_use;
-            self.draft = SlotPic { want: s.want.clone(), max_side: s.max_side, generation: g, load: Load::Ready, texture: s.texture.clone(), range: s.range, bytes: None, stamp: s.stamp, retry: false };
+            self.draft = SlotPic { want: s.want.clone(), max_side: s.max_side, generation: g, load: Load::Ready, texture: s.texture.clone(), range: s.range, bytes: None, stamp: s.stamp, retry: false, icon: None };
         }
         true
     }
@@ -253,7 +279,7 @@ impl Pictures {
     /// Loads the slot's picture again (`retry`: the player asked, a skipped file is tried).
     pub(super) fn reload(&mut self, slot: Slot, retry: bool) {
         self.generation += 1;
-        let (g, max_side) = (self.generation, self.max_side);
+        let (g, max_side) = (self.generation, self.cap(slot));
         let s = self.slot(slot);
         let Some(Ok(want)) = s.want.clone() else { return };
         s.generation = g;
@@ -275,7 +301,7 @@ impl Pictures {
         if self.loader.is_none() {
             return;
         }
-        for slot in [Slot::InUse, Slot::Draft] {
+        for slot in Self::slots() {
             let s = self.slot(slot);
             match (s.want.clone(), s.load) {
                 (Some(Ok(_)), Load::Failed(Reason::NoAnswer)) => self.reload(slot, false),
@@ -291,7 +317,15 @@ impl Pictures {
 
     /// Whether a picture is still loading (the screenshot aid waits for it).
     pub(super) fn loading(&self) -> bool {
-        self.in_use.load == Load::Loading || self.draft.load == Load::Loading
+        Self::slots().any(|s| self.slots_load(s) == Load::Loading)
+    }
+
+    fn slots_load(&self, slot: Slot) -> Load {
+        match slot {
+            Slot::InUse => self.in_use.load,
+            Slot::Draft => self.draft.load,
+            Slot::Part { draft, index } => self.parts[draft as usize][(index as usize).min(PARTS - 1)].load,
+        }
     }
 
     /// Whether a loader thread has a file under `folder` open (Windows cannot rename or bin it).
@@ -299,6 +333,20 @@ impl Pictures {
     pub(super) fn reading_under(&self, folder: &Path) -> bool {
         self.loader.as_ref().is_some_and(|l| l.reading_under(folder))
     }
+}
+
+/// RGBA bytes with straight alpha, from the premultiplied ones the textures hold.
+pub(super) fn straight(rgba: &[u8]) -> Vec<u8> {
+    let mut out = rgba.to_vec();
+    for p in out.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        if a != 0 && a != 255 {
+            for c in &mut p[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    out
 }
 
 fn texture_options() -> egui::TextureOptions {
@@ -352,6 +400,7 @@ impl App {
             self.pictures.want(Slot::Draft, draft, home.as_deref(), ctx);
         }
         self.paint_background(ctx);
+        self.part_pictures(ctx);
     }
 
     /// The frame's picture: the editor's while Show is on, else the theme in use's.
@@ -363,7 +412,7 @@ impl App {
         let (settings, slot) = frame_source(showing_draft, draft, in_use);
         let slot = match slot {
             Slot::Draft => &self.pictures.draft,
-            Slot::InUse => &self.pictures.in_use,
+            Slot::InUse | Slot::Part { .. } => &self.pictures.in_use,
         };
         let drawn = slot.drawn().map(|(t, size, range)| (t.clone(), size, range));
         let mut alpha = 255;
@@ -432,6 +481,15 @@ pub(super) struct PicView {
     pub(super) reason: Option<Reason>,
     pub(super) thumb: Option<egui::TextureHandle>,
     pub(super) floor: Floor,
+    /// The button pictures and the icon, by their index (`custom_theme::part_keys`).
+    pub(super) parts: Vec<PartView>,
+}
+
+/// What the editor's rows for the button pictures and the icon show.
+pub(super) struct PartView {
+    pub(super) load: Load,
+    pub(super) reason: Option<Reason>,
+    pub(super) thumb: Option<egui::TextureHandle>,
 }
 
 /// A typed picture path: quotes from Windows' "Copy as path" taken off, `~` for the home
@@ -518,7 +576,7 @@ impl Pictures {
         let (texture, max_side, range) = (self.draft.texture.clone(), self.draft.max_side, self.draft.range);
         let load = if texture.is_some() { Load::Ready } else { self.draft.load };
         for s in [&mut self.in_use, &mut self.draft] {
-            *s = SlotPic { want: want.clone(), max_side, generation: g, load, texture: texture.clone(), range, bytes: None, stamp, retry: false };
+            *s = SlotPic { want: want.clone(), max_side, generation: g, load, texture: texture.clone(), range, bytes: None, stamp, retry: false, icon: None };
         }
         if let Some(l) = &self.loader {
             l.cancel(Slot::InUse, g);
@@ -534,7 +592,11 @@ impl Pictures {
     pub(super) fn view(&mut self, palette: &Palette, fit: Fit) -> PicView {
         let range = if self.draft.texture.is_some() { self.draft.range } else { Range::ALL };
         let floor = self.floor(palette, range, fit);
-        PicView { load: self.draft.load, reason: self.draft.reason(), thumb: self.draft.texture.clone(), floor }
+        let parts = (0..PARTS).map(|i| {
+            let s = &self.parts[1][i];
+            PartView { load: s.load, reason: s.reason(), thumb: s.texture.clone() }
+        });
+        PicView { load: self.draft.load, reason: self.draft.reason(), thumb: self.draft.texture.clone(), floor, parts: parts.collect() }
     }
 }
 
@@ -632,6 +694,46 @@ fn frame_source(show: bool, draft: Option<&crate::custom_theme::Picture>, in_use
         (draft.cloned(), Slot::Draft)
     } else {
         (in_use.cloned(), Slot::InUse)
+    }
+}
+
+/// The file theme.json names for picture `part` in a saved theme's folder, or why it is
+/// refused; `None` when it names none.
+pub(super) fn part_in_folder(themes: &Path, folder: &str, theme: &Custom, part: usize) -> Option<Result<Want, Reason>> {
+    let Some(file) = theme.part_file(part) else { return theme.part_named(part).then_some(Err(Reason::Name)) };
+    Some(pic::check_file(file).map(|()| Want::InFolder(themes.join(folder).join(file))))
+}
+
+impl Pictures {
+    /// What picture `index` of the theme in use (or the draft) wants.
+    pub(super) fn want_part(&mut self, draft: bool, index: usize, want: Option<Result<Want, Reason>>, home: Option<&Path>, ctx: &egui::Context) {
+        self.want(Slot::Part { draft, index: index as u8 }, want, home, ctx);
+    }
+
+    /// The picture of `index` as the buttons draw it, once it is ready.
+    pub(super) fn part_pic(&self, draft: bool, index: usize) -> Option<crate::button_look::Pic> {
+        let s = &self.parts[draft as usize][index];
+        s.drawn().map(|(t, _, range)| crate::button_look::Pic { id: t.id(), range })
+    }
+
+    /// The window icon of the theme in use: its pixels and the generation they were loaded in.
+    pub(super) fn icon_in_use(&self) -> Option<(u64, Arc<egui::IconData>)> {
+        let s = &self.parts[0][custom::ICON_PART];
+        match (s.load, &s.icon) {
+            (Load::Ready, Some(i)) => Some((s.generation, i.clone())),
+            _ => None,
+        }
+    }
+
+    /// The draft's picture `index`: how far it has got, and its bytes when it was picked.
+    pub(super) fn draft_part(&self, index: usize) -> (Load, Option<Arc<Vec<u8>>>) {
+        let s = &self.parts[1][index];
+        (s.load, s.bytes.clone())
+    }
+
+    /// The player gave the draft's picture `index` anew (a file a crash marker names is tried).
+    pub(super) fn retry_part(&mut self, index: usize) {
+        self.parts[1][index].retry = true;
     }
 }
 

@@ -2,7 +2,9 @@
 //! dropdown with its way back, the theme editor, the launcher-update popup, and the files.
 
 use super::*;
+use super::parts::PartAct;
 use super::pictures::{PicAct, PicView, Want};
+use crate::custom_theme::{ICON_PART, PARTS};
 use crate::custom_theme::{self as custom, Custom, Fit};
 use crate::readable;
 use crate::theme::{builtin, Field, Palette, THEMES};
@@ -51,6 +53,11 @@ pub(super) struct Editor {
     pub(super) path_text: String,
     /// The pictures in the saved theme's folder.
     pub(super) files: Vec<String>,
+    /// The button pictures and the icon picked in this edit and not saved yet (by their index,
+    /// `custom_theme::part_keys`): a file elsewhere or one in the theme's folder.
+    pub(super) picks: [Option<Want>; PARTS],
+    /// Each one's path box.
+    pub(super) part_text: [String; PARTS],
     /// Test aid: the editor opens scrolled to the Background picture section.
     scroll_to_picture: bool,
 }
@@ -68,7 +75,7 @@ impl Editor {
     /// made, so the picture state is always set up.
     fn new(draft: Custom, saved: Option<String>) -> Editor {
         let name = draft.name.clone();
-        Editor { draft, saved, name, show: false, hex: HashMap::new(), said: None, ask: None, pick: None, path_text: String::new(), files: Vec::new(), scroll_to_picture: false }
+        Editor { draft, saved, name, show: false, hex: HashMap::new(), said: None, ask: None, pick: None, path_text: String::new(), files: Vec::new(), picks: std::array::from_fn(|_| None), part_text: std::array::from_fn(|_| String::new()), scroll_to_picture: false }
     }
 
     /// The colours the edits give.
@@ -331,6 +338,15 @@ impl App {
             }
             ed.pick = Some(Want::Picked(p));
         }
+        // The button pictures and the icon too.
+        if let (None, Some(dir), Some(c)) = (&ed.saved, self.themes_dir(), self.custom_in_use()) {
+            for i in 0..PARTS {
+                if let Some(Ok(Want::InFolder(p))) = super::pictures::part_in_folder(&dir, &c.folder, c, i) {
+                    ed.draft.set_part(i, "", false);
+                    ed.picks[i] = Some(Want::Picked(p));
+                }
+            }
+        }
         self.themes.editor = Some(ed);
         self.refresh_picture_list();
     }
@@ -412,6 +428,7 @@ impl App {
             }
             Act::Delete { forever } => self.delete_draft(forever),
             Act::Picture(p) => self.picture_act(p),
+            Act::Part(p) => self.part_act(p),
             Act::OpenFolder => {
                 let saved = self.themes.editor.as_ref().and_then(|e| e.saved.clone());
                 match (saved, self.themes_dir()) {
@@ -435,6 +452,7 @@ impl App {
             return false;
         };
         let game = self.game();
+        let picked_parts = self.picked_parts();
         let Some(ed) = self.themes.editor.as_mut() else { return false };
         let taken: Vec<&str> = self.themes.customs.iter().map(|c| c.folder.as_str()).filter(|f| Some(*f) != ed.saved.as_deref()).collect();
         let folder = match custom::check_name(&ed.name, &taken) {
@@ -473,6 +491,14 @@ impl App {
                 return false;
             }
         }
+        // Button pictures and the icon picked in this edit: loaded, or Save waits.
+        let new_parts = match picked_parts {
+            Ok(p) => p,
+            Err(line) => {
+                ed.said = Some((line, true));
+                return false;
+            }
+        };
         let (palette, _) = ed.palette();
         let fails = readable::fails(&palette);
         if fails && !anyway {
@@ -515,7 +541,8 @@ impl App {
             }
         };
         let picture = new_picture.as_ref().map(|(b, ext)| custom::NewPicture { bytes: b, ext });
-        if let Err(e) = custom::save_with(&dir, &mut t, picture) {
+        let parts: Vec<(usize, custom::NewPicture)> = new_parts.iter().map(|(i, b, ext)| (*i, custom::NewPicture { bytes: b, ext })).collect();
+        if let Err(e) = custom::save_with(&dir, &mut t, picture, parts) {
             undo(&dir);
             ed.said = Some((format!("The theme was not saved: {e}"), true));
             return false;
@@ -536,12 +563,22 @@ impl App {
                 eprintln!("launcher: the old picture {} stays: {e}", file.display());
             }
         }
+        for i in 0..PARTS {
+            let now = t.part_file(i).map(str::to_string);
+            if let Some(old) = before.as_ref().and_then(|b| custom::deletable_part(b, i)).filter(|o| Some(o) != now.as_ref()) {
+                let file = dir.join(&folder).join(&old);
+                if let Err(e) = trash::delete(&file) {
+                    eprintln!("launcher: the old picture {} stays: {e}", file.display());
+                }
+            }
+        }
         let drawn = super::pictures::in_folder(&dir, &t).and_then(Result::ok).map(|w| match w {
             Want::InFolder(p) | Want::Picked(p) => p,
         });
         self.pictures.promote(drawn);
         if let Some(ed) = self.themes.editor.as_mut() {
             ed.pick = None;
+            ed.picks = std::array::from_fn(|_| None);
             ed.draft = t;
             ed.saved = Some(folder);
             ed.show = false;
@@ -703,6 +740,7 @@ enum Act {
     Delete { forever: bool },
     OpenFolder,
     Picture(PicAct),
+    Part(PartAct),
 }
 
 /// The editor's contents. `palette` is what the edits give, `used_bg` the Background Simple
@@ -772,6 +810,9 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
             if ed.pick.is_some() || ed.draft.picture.is_some() || ed.draft.extra.contains_key("picture") {
                 ui.label(RichText::new("This theme has a background picture (Advanced).").small().color(theme::p().weak));
             }
+            if (0..PARTS).any(|i| ed.picks[i].is_some() || ed.draft.part_named(i)) || ed.draft.extra.contains_key("buttons") || ed.draft.extra.contains_key("icon") {
+                ui.label(RichText::new("This theme has button pictures or a window icon (Advanced).").small().color(theme::p().weak));
+            }
         } else {
             egui::Grid::new("theme-advanced").num_columns(4).striped(true).show(ui, |ui| {
                 for f in Field::ALL {
@@ -828,6 +869,12 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
             }
             if let Some(p) = picture_section(ui, ed, pv) {
                 act = Some(Act::Picture(p));
+            }
+            ui.add_space(6.0);
+            ui.separator();
+            ui.label(RichText::new("Button pictures and window icon").strong());
+            if let Some(p) = parts_section(ui, ed, pv) {
+                act = Some(Act::Part(p));
             }
         }
     });
@@ -954,6 +1001,64 @@ fn picture_section(ui: &mut egui::Ui, ed: &mut Editor, pv: &PicView) -> Option<P
         ui.label(RichText::new(line).small().color(weak));
     }
     ui.label(RichText::new("Use your own pictures; don't use or share the game's art.").small().color(weak));
+    out
+}
+
+/// The editor's Button pictures and window icon section (Advanced mode): a row for each
+/// picture, to set, replace and remove it, with what it looks like.
+fn parts_section(ui: &mut egui::Ui, ed: &mut Editor, pv: &PicView) -> Option<PartAct> {
+    use super::pictures::Load;
+    let mut out = None;
+    let weak = theme::p().weak;
+    egui::Grid::new("theme-parts").num_columns(3).spacing([8.0, 6.0]).show(ui, |ui| {
+        for i in 0..PARTS {
+            let normal = i == ICON_PART || i % 3 == 0;
+            let has = ed.picks[i].is_some() || ed.draft.part_named(i);
+            // Hover and pressed pictures go over the kind's own picture.
+            let open = normal || ed.picks[i - i % 3].is_some() || ed.draft.part_named(i - i % 3);
+            ui.label(custom::part_label(i));
+            ui.horizontal(|ui| {
+                let view = &pv.parts[i];
+                match (&view.thumb, view.load) {
+                    (Some(t), _) => {
+                        let [w, h] = t.size();
+                        let k = (if i == ICON_PART { 48.0 } else { 120.0 } / w.max(1) as f32).min(40.0 / h.max(1) as f32).min(1.0);
+                        ui.image((t.id(), Vec2::new(w as f32 * k, h as f32 * k)));
+                    }
+                    (None, Load::Loading) => {
+                        ui.label(RichText::new("Loading…").small().color(weak));
+                    }
+                    _ => {}
+                }
+                if let Some(r) = view.reason {
+                    ui.label(RichText::new(format!("Not shown. {}", r.text())).small().color(theme::p().bad));
+                } else if has && view.thumb.is_none() && view.load == Load::None {
+                    ui.label(RichText::new("Not shown yet").small().color(weak));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(open, |ui| {
+                    #[cfg(windows)]
+                    if ui.add(theme::button(theme::Kind::Regular, "Choose…").small()).clicked() {
+                        out = Some(PartAct::Choose(i));
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut ed.part_text[i]).hint_text("The picture's full path").desired_width(200.0));
+                    if ui.add(theme::button(theme::Kind::Regular, "Use").small()).on_hover_text("PNG, JPEG or WebP").clicked() {
+                        out = Some(PartAct::Typed(i));
+                    }
+                });
+                if ui.add_enabled(has, theme::button(theme::Kind::Regular, "Remove").small()).clicked() {
+                    out = Some(PartAct::Remove(i));
+                }
+            });
+            ui.end_row();
+        }
+    });
+    ui.label(RichText::new("PNG, JPEG or WebP, up to 20 MB. Buttons up to 1024 px, the icon up to 256 px. A button without a hover or pressed picture gets a tint. Show draws them across the launcher.").small().color(weak));
+    ui.label(RichText::new("Red and gold buttons, dropdowns, menus and dialogs keep their own look. Text on a picture gets a plate in the button's colour only when it needs one to stay readable.").small().color(weak));
+    if !cfg!(windows) {
+        ui.label(RichText::new("The window icon shows in the taskbar and Alt-Tab where the desktop lets programs set it. Some Linux desktops (Wayland ones) do not; there it stays NVForever's.").small().color(weak));
+    }
     out
 }
 
