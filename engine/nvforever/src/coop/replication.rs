@@ -497,6 +497,12 @@ fn world_values(world: &fnv_sim::World, r: FormId, shared_items: bool) -> Option
         Some(st) => (st.base, Some(st)),
         None => (placed?.base, None),
     };
+    // A reference of a temporary clone belongs to the game that made the clone: the clone's
+    // number means another form (or none) in a guest's game, and a guest's save refuses the
+    // whole game while it holds one (`Game::checked_snapshot`).
+    if fnv_game::nvse_data::is_clone_alias(base) {
+        return None;
+    }
     let form = world.forms.get(base);
     let data = form.as_deref().map(|b| &b.data);
     let actor = matches!(data, Some(fnv_sim::forms::BaseData::Actor(_)));
@@ -1819,7 +1825,7 @@ fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &C
             w.lock_of(rf).map(|l| (l.locked, l.level)) != was
         }
         Value::Exists { base, cell, pos, rot } => {
-            if w.peek(rf).is_some() {
+            if w.peek(rf).is_some() || fnv_game::nvse_data::is_clone_alias(FormId(*base)) {
                 return false;
             }
             match w.place_as(rf, FormId(*base), (*cell != 0).then_some(FormId(*cell)), *pos, *rot) {
@@ -3145,12 +3151,15 @@ mod tests {
 
     /// The host's and a guest's worlds over one small set of forms: a mine projectile
     /// (`0x4300`) of an item (`0x433C`).
+    const HOST_CLONE: u32 = 0x00FE_0018;
+
     fn two_worlds() -> (nvf_play::sim::SimState, nvf_play::sim::SimState) {
         use fnv_sim::forms::{BaseData, BaseForm, Item, ItemKind};
         let base = |id: u32, data: BaseData| BaseForm { id: FormId(id), sig: *b"MISC", edid: Some(format!("Edid{id:X}")), name: Some(format!("Name{id:X}")), script: None, prompt: None, voice_filter: false, data };
         let item = BaseData::Item(Item { kind: ItemKind::Weapon, value: Some(1), money: None, auto_worth: None, weight: Some(0.5), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None });
         let mut forms = fnv_sim::FormStore::default();
-        for b in [base(0x433C, item), base(0x4300, BaseData::Projectile { item: Some(FormId(0x433C)), can_be_disabled: true })] {
+        // A form numbered like a temporary clone: the host's `0x00FE0018` and a guest's own are not one form.
+        for b in [base(0x433C, item), base(0x4300, BaseData::Projectile { item: Some(FormId(0x433C)), can_be_disabled: true }), base(HOST_CLONE, BaseData::Activator)] {
             forms.sigs.insert(b.id, b.sig);
             forms.bases.insert(b.id, b);
         }
@@ -3203,6 +3212,20 @@ mod tests {
         // A guest that never had it ends with it made and gone, not made and live.
         send_to_guest(&host, &mut guest, &[mine]);
         assert!(guest.world.peek(mine).unwrap().deleted());
+    }
+
+    #[test]
+    fn a_reference_of_the_hosts_temporary_clone_is_not_shared_with_a_guest() {
+        let (mut host, mut guest) = two_worlds();
+        let made = host.world.place(FormId(HOST_CLONE), Some(FormId(0x200)), [1.0, 2.0, 3.0], [0.0; 3], 1).unwrap();
+        assert!(world_values(&host.world, made, false).is_none(), "the host does not send it");
+        // A host that did (an older one) still does not make it in the guest's world.
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let bevy_world = bevy::ecs::world::World::new();
+        let mut commands = Commands::new(&mut queue, &bevy_world);
+        let value = Value::Exists { base: HOST_CLONE, cell: 0x200, pos: [1.0, 2.0, 3.0], rot: [0.0; 3] };
+        super::apply(&mut guest, &mut HashMap::new(), &Change { reference: made.0, value }, None, &mut commands, false);
+        assert!(guest.world.peek(made).is_none(), "the guest makes none");
     }
 
     fn launch(shooter: u32, projectile: u32) -> nvf_play::combat::Launch {
