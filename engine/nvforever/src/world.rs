@@ -139,6 +139,9 @@ impl WorldData {
                     rep.reference_rules,
                     rep.total_skipped(),
                 );
+                for note in &rep.notes {
+                    info!("base object swapper: {note}");
+                }
             }
             built.apply_bos(bos);
         }
@@ -157,7 +160,7 @@ impl WorldData {
         self.persistent_by_grid.clear();
         let pc = self.index.worldspaces.get(&world).and_then(|w| w.persistent_cell).and_then(|c| self.index.cells.get(&c));
         for &r in pc.map_or(&[][..], |c| &c.refs) {
-            if let Some(p) = placement(self.lo, self.schema, r) {
+            if let Some(p) = self.index.placement(self.lo, self.schema, r) {
                 self.persistent_by_grid.entry(cell_of(p.position[0], p.position[1])).or_default().push(r);
             }
         }

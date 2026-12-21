@@ -37,11 +37,20 @@ third-party DLL runtime details remain `[hypothesis]`.
     an initial section header also place rules directly at top level, matching `[Forms]`
     semantics (`[observed: installed Data/BaseObjectSwapper/*.ini packs]`).
   - `[References]` — swaps a specific placed reference by its reference FormID.
+  - `[Forms|CellEditorID]` — the section's rules hold in one cell only.
+    `[observed: installed Data/BaseObjectSwapper/*.ini packs]` One pack has two such
+    sections. Both names are EditorIDs of base-game exterior cells, and each of those
+    cells holds exactly one reference of the form its rule swaps.
+    `[design]` `[References|…]` takes the same condition, and the cell may be written as
+    `0xHEX~Plugin.esm` too. A persistent reference counts as being in the exterior cell
+    around its authored position. A condition that names something other than a cell (a
+    worldspace, a region, a list) is not supported: its lines are skipped
+    (`skipped_unsupported_section`), not applied everywhere.
   - Other section headers (such as `[Transforms]`): `[design]` skipped safely without
     aborting loading, with skipped lines counted in
     `BosLoadReport::skipped_unsupported_section`.
 - `[observed: installed Data/BaseObjectSwapper/*.ini packs]` Rule lines are
-  pipe-delimited (`orig | swap` or `orig | swap | filters | traits`):
+  pipe-delimited (`orig | swap` or `orig | swap | transforms | traits`):
   - **Form specifiers** (`orig` and comma-separated entries in `swap`):
     - `[observed: installed Data/BaseObjectSwapper/*.ini packs]` `0xHEX~Plugin.esm`
       (case-insensitive plugin filename, `0x` prefix, 6- or 8-digit hex local FormID,
@@ -61,12 +70,19 @@ third-party DLL runtime details remain `[hypothesis]`.
     `[design]` NVForever resolves every valid candidate and picks among them via
     SplitMix64 keyed on `(ref_id, rule_index)` (mixed with `random_seed` under
     `chanceR`).
-  - **Filters (column 3, optional)**:
-    `[observed: installed Data/BaseObjectSwapper/*.ini packs]` `NONE` (case-insensitive)
-    is used as the unfiltered placeholder.
-    `[design]` Empty or `NONE` means unfiltered; non-`NONE` filter expressions are not
-    yet evaluated and are skipped safely (`skipped_unsupported_filter`) rather than
-    falsely applied globally.
+  - **Transforms (column 3, optional)**:
+    `[observed: installed Data/BaseObjectSwapper/*.ini packs]` `NONE` (case-insensitive), or
+    `name(numbers)` calls separated by commas. No installed pack has a filter here.
+    - `posA(x,y,z)` is the position itself and `rot(x,y,z)` the rotation itself, in
+      degrees. [observed: the two rules that use them, against the references they swap]
+      Each rule's angles, read as degrees, are within 5 degrees of its reference's own,
+      and its position is within 40 units of the reference's own.
+    - `scale(s)` is taken as the scale itself `[hypothesis]`: every reference the packs
+      scale has scale 1, so a factor on the reference's own scale would look the same.
+    - `[design]` A transform a rule does not name keeps the reference's own value. A call
+      with another name is left out and noted in the log, and the swap still happens. A
+      known call with wrong arguments skips the line (`skipped_malformed`), as does text
+      that is no call at all (`skipped_unsupported_filter`).
   - **Traits (column 4, optional)**:
     `[observed: installed Data/BaseObjectSwapper/*.ini packs]` `NONE`, `chanceS(pct)`,
     and `chanceR(pct)` (integer and decimal percentages such as `100.0`).
@@ -98,7 +114,7 @@ third-party DLL runtime details remain `[hypothesis]`.
 ## 4. Shared consumer seam
 
 - `[design]` `BosTable` attaches to `fnv_world::WorldIndex` (`WorldIndex::apply_bos`,
-  `WorldIndex::resolve_base`, `WorldIndex::placement`), which is shared by:
+  `WorldIndex::swap`, `WorldIndex::placement`), which is shared by:
   - `fnv_sim::refs::RefTable::from_index` (simulation and scripting base-form identity;
     runtime/save state in `World` / `GameSnapshot` layers on top without losing saved
     overrides),
@@ -108,6 +124,8 @@ third-party DLL runtime details remain `[hypothesis]`.
   - `nvforever::world` / `nvforever::imposters` (read-ahead model preparation and scene
     spawning, plus `distant_objects`, `full_detail`, `treelod`, `draw_distance`,
     `destroyed`, `furniture`, `readahead`, and `resurrect`).
-- `[design]` All placement consumers therefore resolve the same swapped base FormID by
-  construction. Transform-only `[Transforms]` rules and non-`NONE` cell/location filters
-  remain open follow-ups.
+- `[design]` All placement consumers therefore resolve the same swapped base FormID,
+  position, rotation and scale by construction. A `[Transforms]` section and conditions
+  other than one cell remain open follow-ups.
+- `[design]` The run log has the totals on one line, then a line per file and reason for
+  what was skipped or left out, with the first such line of the file (`BosLoadReport::notes`).
