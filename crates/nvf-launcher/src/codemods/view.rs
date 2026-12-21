@@ -321,7 +321,7 @@ impl Browser {
             self.set_developer_mode(home, on);
         }
         if ui
-            .add_enabled(idle, egui::Button::new("Developer options…"))
+            .add_enabled(idle, theme::button(theme::Kind::Regular, "Developer options…"))
             .clicked()
         {
             self.open_developer_options(false);
@@ -372,12 +372,12 @@ impl Browser {
                 } else {
                     &popup.draft.key
                 };
-                if ui.button(shown).clicked() {
+                if ui.add(theme::button(theme::Kind::Regular, shown)).clicked() {
                     popup.listening = true;
                     popup.refused_f8 = false;
                 }
                 if ui
-                    .add_enabled(!popup.draft.key.is_empty(), egui::Button::new("Clear"))
+                    .add_enabled(!popup.draft.key.is_empty(), theme::button(theme::Kind::Regular, "Clear"))
                     .clicked()
                 {
                     popup.draft.key.clear();
@@ -401,8 +401,8 @@ impl Browser {
                 "Changes made in the launcher apply in a running game with \"Refresh code mods\" (F8) or your refresh key.",
             );
             ui.horizontal(|ui| {
-                let accept = ui.button("OK").clicked();
-                let cancel = ui.button("Cancel").clicked();
+                let accept = ui.add(theme::button(theme::Kind::Regular, "OK")).clicked();
+                let cancel = ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked();
                 (accept, cancel)
             })
             .inner
@@ -418,7 +418,7 @@ impl Browser {
             ui.heading("Code Mods");
             ui.add_space(12.0);
             for (tab, label) in [(Tab::Browse, "Browse"), (Tab::Installed, "Installed")] {
-                if ui.selectable_label(self.tab == tab, label).clicked() {
+                if ui.add(theme::selectable(theme::Kind::Tab,self.tab == tab, label)).clicked() {
                     self.tab = tab;
                     self.selected = None;
                     self.back_to = None;
@@ -496,7 +496,7 @@ impl Browser {
             // Whole controls move to the next row, never the words inside one.
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             if ui
-                .add_enabled(self.operation.is_none(), egui::Button::new("Manage sources…"))
+                .add_enabled(self.operation.is_none(), theme::button(theme::Kind::Regular, "Manage sources…"))
                 .clicked()
             {
                 self.panel.get_or_insert_with(Panel::default);
@@ -504,7 +504,7 @@ impl Browser {
             if ui
                 .add_enabled(
                     self.refresh.is_none() && self.operation.is_none(),
-                    egui::Button::new("Refresh"),
+                    theme::button(theme::Kind::Regular, "Refresh"),
                 )
                 .clicked()
             {
@@ -526,7 +526,7 @@ impl Browser {
         }
         if let Some(id) = self.review.clone() {
             if ui
-                .add_enabled(self.can_change(), egui::Button::new("Review and turn on"))
+                .add_enabled(self.can_change(), theme::button(theme::Kind::Regular, "Review and turn on"))
                 .clicked()
             {
                 self.asked = Some((id, true));
@@ -739,7 +739,7 @@ impl Browser {
             })
             .on_hover_text(shown);
             self.more_filters_button(ui);
-            if self.filtered() && ui.button("Clear filters").clicked() {
+            if self.filtered() && ui.add(theme::button(theme::Kind::Regular, "Clear filters")).clicked() {
                 self.clear_filters();
             }
         });
@@ -754,7 +754,7 @@ impl Browser {
         } else {
             format!("More filters ({set})")
         };
-        let button = ui.add(egui::Button::new(label).selected(self.more_filters));
+        let button = ui.add(theme::button(theme::Kind::Regular, label).selected(self.more_filters));
         if button.clicked() {
             self.more_filters = !self.more_filters;
         }
@@ -848,8 +848,8 @@ impl Browser {
                 }
             };
             ui.horizontal(|ui| {
-                apply = ui.add_enabled(allowed, egui::Button::new(label)).clicked();
-                ui.button("Cancel").clicked()
+                apply = ui.add_enabled(allowed, theme::button(theme::Kind::Regular, label)).clicked();
+                ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked()
             }).inner
         });
         if apply {

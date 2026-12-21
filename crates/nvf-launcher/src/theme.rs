@@ -1186,3 +1186,32 @@ mod tests {
     }
 
 }
+
+/// What a launcher button is, so a theme can dress each kind (docs/design/launcher-custom-themes.md,
+/// phase 3). Today every kind draws as egui's plain button: this only gives the look one place.
+// `Play` is used by `big_button` once phase 3 routes it here (it paints itself today).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The big Play button.
+    Play,
+    /// A regular button (Open folder, Cancel, Apply, the smaller big buttons).
+    Regular,
+    /// A page tab (the sidebar and the Settings tabs).
+    Tab,
+    /// A button with its own colours (the red danger buttons, the gold Save-style buttons).
+    Own,
+}
+
+/// Every launcher button is built here, never with `egui::Button` or `ui.button` directly
+/// (`clippy.toml` refuses those). Draws the same as `egui::Button::new`.
+#[allow(clippy::disallowed_methods)]
+pub fn button<'a>(_kind: Kind, atoms: impl egui::IntoAtoms<'a>) -> egui::Button<'a> {
+    egui::Button::new(atoms)
+}
+
+/// A button that shows whether it is on, like `ui.selectable_label`. Draws the same.
+#[allow(clippy::disallowed_methods)]
+pub fn selectable<'a>(_kind: Kind, selected: bool, atoms: impl egui::IntoAtoms<'a>) -> egui::Button<'a> {
+    egui::Button::selectable(selected, atoms)
+}
