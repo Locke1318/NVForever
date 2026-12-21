@@ -270,7 +270,7 @@ impl App {
         if let Some((_, based_on)) = &current {
             let back = builtin(based_on);
             if ui
-                .add_enabled(!editing, theme::button(theme::Kind::Regular, RichText::new("Reset").small()).small())
+                .add_enabled(!editing, theme::button(theme::Kind::Own, RichText::new("Reset").small()).small())
                 .on_hover_text(format!("Back to {}", back.name))
                 .on_disabled_hover_text("Close the theme editor first.")
                 .clicked()

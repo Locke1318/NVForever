@@ -297,7 +297,7 @@ impl Custom {
         if part == ICON_PART {
             self.icon = None;
             self.extra.remove("icon");
-        } else if part % 3 == 0 {
+        } else if part.is_multiple_of(3) {
             if let Some(b) = self.buttons.as_mut() {
                 b.remove(BUTTON_KINDS[part / 3]);
             }

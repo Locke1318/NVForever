@@ -338,7 +338,7 @@ impl Pictures {
 /// RGBA bytes with straight alpha, from the premultiplied ones the textures hold.
 pub(super) fn straight(rgba: &[u8]) -> Vec<u8> {
     let mut out = rgba.to_vec();
-    for p in out.chunks_exact_mut(4) {
+    for p in out.as_chunks_mut::<4>().0 {
         let a = p[3] as u32;
         if a != 0 && a != 255 {
             for c in &mut p[..3] {

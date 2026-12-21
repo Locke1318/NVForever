@@ -10,6 +10,9 @@ use crate::custom_theme::{self as custom, ICON_PART, PARTS};
 use crate::theme_picture as pic;
 use eframe::egui::IconData;
 
+/// A picked picture ready to copy on Save: its part, its bytes and its file extension.
+type PickedPart = (usize, Arc<Vec<u8>>, &'static str);
+
 /// What the editor's picture rows ask of the App.
 pub(super) enum PartAct {
     /// Use the path typed in picture `.0`'s box.
@@ -144,11 +147,11 @@ impl App {
 
     /// The pictures of the draft that were picked in this edit and are ready to copy on Save,
     /// or the line why Save waits.
-    pub(super) fn picked_parts(&self) -> Result<Vec<(usize, Arc<Vec<u8>>, &'static str)>, String> {
+    pub(super) fn picked_parts(&self) -> Result<Vec<PickedPart>, String> {
         let Some(ed) = self.themes.editor.as_ref() else { return Ok(Vec::new()) };
         let mut out = Vec::new();
-        for i in 0..PARTS {
-            let Some(pick) = &ed.picks[i] else { continue };
+        for (i, pick) in ed.picks.iter().enumerate() {
+            let Some(pick) = pick else { continue };
             let label = custom::part_label(i);
             match (self.pictures.draft_part(i), pick) {
                 ((Load::Failed(r), _), _) => return Err(format!("{label} picture not usable. {} Remove it or pick another.", r.text())),

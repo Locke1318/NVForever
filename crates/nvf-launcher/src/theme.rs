@@ -1212,6 +1212,7 @@ pub fn is_scoped() -> bool {
 /// A launcher button: built by [`button`] / [`selectable`], added with `ui.add`. Without a
 /// picture for its kind it is `egui::Button` as it was built (same calls, same drawing); with
 /// one, the picture, a hover or pressed look and a label plate are drawn under the label.
+#[cfg(feature = "desktop")]
 pub struct ThemedButton<'a> {
     kind: Kind,
     atoms: egui::Atoms<'a>,
@@ -1228,6 +1229,7 @@ pub struct ThemedButton<'a> {
     ink: Option<Color32>,
 }
 
+#[cfg(feature = "desktop")]
 #[allow(clippy::disallowed_methods)]
 impl<'a> ThemedButton<'a> {
     fn plain(self) -> egui::Button<'a> {
@@ -1300,6 +1302,7 @@ impl<'a> ThemedButton<'a> {
     }
 }
 
+#[cfg(feature = "desktop")]
 impl egui::Widget for ThemedButton<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         #[cfg(feature = "desktop")]
@@ -1370,12 +1373,14 @@ pub fn paint_look(ui: &egui::Ui, kind: Kind, rect: egui::Rect, r: &egui::Respons
 
 /// Every launcher button is built here, never with `egui::Button` or `ui.button` directly
 /// (`clippy.toml` refuses those). Without a picture it draws the same as `egui::Button::new`.
+#[cfg(feature = "desktop")]
 pub fn button<'a>(kind: Kind, atoms: impl egui::IntoAtoms<'a>) -> ThemedButton<'a> {
     ThemedButton { kind, atoms: atoms.into_atoms(), selected: None, marked: None, small: false, min_size: None, fill: None, stroke: None, frame: None, on: false, ink: None }
 }
 
 /// A button that shows whether it is on, like `ui.selectable_label`. Without a picture it draws
 /// the same.
+#[cfg(feature = "desktop")]
 pub fn selectable<'a>(kind: Kind, selected: bool, atoms: impl egui::IntoAtoms<'a>) -> ThemedButton<'a> {
     ThemedButton { selected: Some(selected), ..button(kind, atoms) }
 }
