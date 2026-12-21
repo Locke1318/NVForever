@@ -628,4 +628,62 @@ mod tests {
     fn the_lane_frame_limit_is_the_codecs() {
         assert_eq!(VOICE_FRAME_MAX, 512);
     }
+
+    /// A speaker's sound as `hear` spawns it (a `SoundAt` with the `VoiceSound` mark) is
+    /// muffled by a wall between it and the listener when Sound occlusion is on (#9350), is
+    /// clear in open air, and is not touched with the setting off.
+    #[test]
+    fn a_voice_behind_a_wall_is_muffled_only_with_sound_occlusion_on() {
+        use crate::occlusion::{occlude, Occlusion};
+        use crate::phys::PhysState;
+        use crate::sfx::SfxSettings;
+        use fnv_collide::{CollisionObject, Iso, Motion, Shape};
+        use fnv_phys::{layers, PhysParams, PhysWorld};
+
+        // A static wall across the x axis: x 490 to 510, y -400 to 400, z -300 to 500.
+        let mut world = PhysWorld::new(PhysParams::default());
+        let wall = CollisionObject {
+            node: None,
+            node_block: 0,
+            node_transform: Iso::IDENTITY,
+            body_transform: Iso::IDENTITY,
+            motion: Motion::Static,
+            layer: layers::STATIC,
+            mass: 0.0,
+            friction: 0.5,
+            restitution: 0.0,
+            shape: Shape::Box { half_extents: [10.0, 400.0, 400.0] }.into(),
+            shell: 0.0,
+            material: None,
+            wind: false,
+        };
+        world.add_ref(&fnv_phys::RefPose { form_id: 1, position: [500.0, 0.0, 100.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 }, &[wall]);
+        let mut phys = PhysState::default();
+        *phys.world = world;
+        let player = Player { heading: 0.0, pitch: 0.0, eye_height: 64.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None };
+        let mut app = App::new();
+        app.insert_resource(phys)
+            .insert_resource(player.clone())
+            .init_resource::<Time<Real>>()
+            .init_resource::<SfxSettings>()
+            .init_resource::<Occlusion>()
+            .add_systems(PostUpdate, occlude);
+        let spawn = |app: &mut App, at: [f32; 3]| {
+            let place = SoundAt::new(at, Some(&player), None);
+            let pan = place.pan.clone();
+            app.world_mut().spawn((place, VoiceSound { player: 2 }));
+            pan
+        };
+        let behind = spawn(&mut app, [1000.0, 0.0, 84.0]);
+        let open = spawn(&mut app, [-1000.0, 0.0, 84.0]);
+        app.update();
+        assert_eq!((behind.muffle(), open.muffle()), (0.0, 0.0), "off by default: as before");
+        app.world_mut().resource_mut::<SfxSettings>().occlusion = true;
+        app.update();
+        assert_eq!(behind.muffle(), 1.0, "a wall between: muffled");
+        assert_eq!(open.muffle(), 0.0, "open air: clear");
+        app.world_mut().resource_mut::<SfxSettings>().occlusion = false;
+        app.update();
+        assert_eq!(behind.muffle(), 0.0, "switched off: clear again");
+    }
 }
