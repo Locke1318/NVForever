@@ -90,8 +90,8 @@ pub(super) fn plugin() -> fnv_esm::Plugin {
         record(b"ALCH", id, &subs)
     };
     let alchs = [alch(POISON, "RemoteHitPoison", POISON_FX), alch(STIMPAK, "RemoteHitStimpak", HEAL_FX)].concat();
-    // ARMO BMDT: biped flags (upper body), general flags; DATA: value, health, weight.
-    let vest = record(b"ARMO", VEST, &[sub(b"EDID", z("RemoteHitVest")), sub(b"BMDT", [0x4u32.to_le_bytes().to_vec(), vec![0; 4]].concat()), sub(b"DATA", [10i32.to_le_bytes().to_vec(), 100i32.to_le_bytes().to_vec(), 3f32.to_le_bytes().to_vec()].concat())]);
+    // ARMO BMDT: biped flags (upper body), general flags; DATA: value, health, weight; DNAM: DR, flags, DT 5 (an armour with no DT wears nothing).
+    let vest = record(b"ARMO", VEST, &[sub(b"EDID", z("RemoteHitVest")), sub(b"BMDT", [0x4u32.to_le_bytes().to_vec(), vec![0; 4]].concat()), sub(b"DATA", [10i32.to_le_bytes().to_vec(), 100i32.to_le_bytes().to_vec(), 3f32.to_le_bytes().to_vec()].concat()), sub(b"DNAM", [0i16.to_le_bytes().to_vec(), 0u16.to_le_bytes().to_vec(), 5f32.to_le_bytes().to_vec(), vec![0; 4]].concat())]);
     let cell = record(b"CELL", CELL, &[sub(b"EDID", z("RemoteHitCell")), sub(b"DATA", vec![1])]);
     let refs = [placed(SHOOTER, -100.0), placed(TARGET, 80.0)].concat();
     let children = group(CELL.0.to_le_bytes(), 6, &group(CELL.0.to_le_bytes(), 9, &refs));
