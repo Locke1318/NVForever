@@ -1308,6 +1308,7 @@ fn a_guests_goodbye_trade_line_opens_the_barter_on_its_own_screen_and_ends_the_t
     }
     assert!(guest.events[mark..].iter().any(|e| matches!(e.kind, EventKind::MenuOpened { menu } if menu == menus::BARTER)), "the barter opens here");
     assert!(guest.dialogue.is_none(), "the Goodbye line ended the talk");
+    assert!(guest.party.out.contains(&Request::Leave), "the host is told the talk is over: {:?}", guest.party.out);
     assert!(guest.party.out.iter().all(|r| !matches!(r, Request::Pick { .. })), "{:?}", guest.party.out);
     assert!(host.events.iter().all(|e| !matches!(e.kind, EventKind::MenuOpened { menu } if menu == menus::BARTER)), "not on the host's screen");
 }

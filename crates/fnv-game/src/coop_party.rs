@@ -1149,9 +1149,8 @@ impl Game<'_> {
         // A Goodbye line (a vendor's trade usually is one) ends the talk once its result ran,
         // as it does without Party mode; any other brings the choices back.
         if leaves {
-            self.party.closing = true;
+            // The host still holds this guest's talk: ending it here tells the host (Leave).
             self.end_dialogue_as(ended::GOODBYE);
-            self.party.closing = false;
             return;
         }
         if let Some(c) = self.dialogue.as_mut().filter(|c| c.actor == actor) {
