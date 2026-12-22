@@ -97,7 +97,9 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
 
 - That it is dead goes on the reliable stream as before. This says of what: the copy's death is
   given the blow's hit location, and its body the shove once it falls as a ragdoll, waiting up
-  to two seconds for it. The shoves of one frame (a shotgun's pellets) go as one.
+  to two seconds for it. The shoves of one frame (a shotgun's pellets) go as one, at
+  the middle of where they struck. The kill is told once more 0.15 s later, for a burst of
+  loss, and a body the guest's own shot shoved as it lay is not shoved for it again.
 - The two games' ragdolls still fall by their own physics from slightly different poses, so
   the body lands about the same way and not in the same spot; where it comes to rest is told
   as before (`corpses_out`).
