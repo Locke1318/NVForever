@@ -128,6 +128,14 @@ const PERF_EVERY: f32 = 5.0;
 pub(super) const REACH: f32 = 9000.0;
 /// A standing actor's pose goes again this often, so the guest keeps it.
 const KEEP_ALIVE: f32 = 1.0;
+
+/// How often (seconds) a pose goes again unchanged, for an actor `distance` from the guest.
+/// One in a fight goes at its full rate: a guest draws an actor as far behind as its poses
+/// come apart, so one that stood still to swing was drawn 0.6 s behind when it next charged
+/// (#6393) [observed: Chet in his store, 2026-12-22].
+fn sent_again(fights: bool, distance: f32) -> f32 {
+    if fights && distance <= repl::FIGHT_REACH { 1.0 / repl::FIGHT_HZ } else { KEEP_ALIVE }
+}
 /// How often a guest sends the pose of what it carries (seconds).
 const CARRY_EVERY: f32 = 0.05;
 /// A dropped or thrown object is followed at most this long before its last pose goes.
@@ -1412,7 +1420,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 None => true,
                 Some(s) => {
                     let age = now - s.at;
-                    (left.is_some() && s.left.is_none()) || (age + 1e-3 >= 1.0 / hz && s.pose != pose) || age >= KEEP_ALIVE
+                    (left.is_some() && s.left.is_none()) || (age + 1e-3 >= 1.0 / hz && s.pose != pose) || age + 1e-3 >= sent_again(fights && left.is_none(), d)
                 }
             };
             if go {
@@ -3010,6 +3018,15 @@ mod tests {
 
     fn npc(reference: u32, flags: u8, attacks: u8) -> NpcState {
         NpcState { reference, feet: [0.0; 3], heading: 0.0, pitch: 0.0, flags, weapon: 0, attacks, blocks: 0, furniture: 0, base: 0, level: 0, all_levels: false, rolls: 0, hostile: false, space: 7 }
+    }
+
+    /// A fighter standing still is told as often as one on the move, so the guest does not
+    /// fall behind it; out of reach, or at peace, it is only kept alive (#6393).
+    #[test]
+    fn a_fighter_standing_still_is_sent_at_the_top_rate() {
+        assert_eq!(sent_again(true, 500.0), 1.0 / repl::FIGHT_HZ);
+        assert_eq!(sent_again(true, repl::FIGHT_REACH + 1.0), KEEP_ALIVE);
+        assert_eq!(sent_again(false, 500.0), KEEP_ALIVE);
     }
 
     /// An NPC is in a fight while it aims, and for a moment after its attack counter
