@@ -20,7 +20,7 @@
 //! - **Rounds**: with a part lit and the trigger held, every round the weapon fires on
 //!   its own cycle (an automatic's whole stream) goes at the part: rolled on the shown
 //!   chance (§17.4), a hit straight at it, a miss wide of it ([`wide_point`]), through
-//!   `crate::combat::fire` (`VatsMode::take_rt_aim`). Each round takes the attack's AP
+//!   `crate::combat::fire` (`VatsMode::rt_gun_cycle`). Each round takes the attack's AP
 //!   shared out over a burst's rounds ([`round_cost`]).
 //! - **Melee**: a swing's blow with a part lit within reach lands on it on the shown
 //!   chance, or on no one (`VatsMode::melee_mark`); each blow takes the attack's AP,
@@ -33,7 +33,6 @@
 
 use super::*;
 use crate::bindings::ControlHold;
-use crate::coop_mates::SocialMates;
 
 /// AP a second the style drains while on [design: the fork owner 2026-12-11, "a slow
 /// drain the whole time you're in VATS"; two a second empties a 70 AP bar in 35 s].
@@ -75,6 +74,8 @@ pub(super) struct Rt {
     /// AP one round or blow takes ([`round_cost`]).
     cost: f32,
     melee: bool,
+    drew_weapon: bool,
+    attacked: bool,
     /// The roll for the next round.
     next: Option<Roll>,
     /// The roll's outcome now, for the round that leaves with it.
@@ -84,43 +85,59 @@ pub(super) struct Rt {
     /// The melee blow on the lit part within reach (`VatsMode::melee_mark`): its actor,
     /// point, reach and whether the roll lets it land.
     pub blow: Option<(u32, [f32; 3], f32, bool)>,
-    /// The aim and outcome of a trigger pull still to leave: a weapon with a wind-up
-    /// (`fire_delay`) fires some frames after the pull, which a quick tap has let go of
-    /// by then. Kept while the firing cycle winds up, dropped when a round leaves.
-    tap: Option<([f32; 3], Out)>,
+    /// The aim and outcome when the gun actually began a wind-up.
+    wind_up: Option<([f32; 3], Out)>,
 }
 
 impl Rt {
-    /// `rounds` left with the roll now: it is spent; the next round rolls afresh.
-    pub fn fired(&mut self, rounds: u32) {
+    /// Record any attack for the holster tweak and charge AP only for an aimed attack.
+    pub(super) fn fired(&mut self, rounds: u32) {
+        self.attacked = true;
         if let Some(o) = self.shown.take() {
-            self.out.push(Out { rounds: rounds.max(1), ..o });
+            self.out.push(Out { rounds, ..o });
             self.next = None;
             self.blow = None;
         }
-        self.tap = None;
     }
 
-    /// Remember the aim and outcome of the held pull.
-    fn latch(&mut self, aim: [f32; 3], out: Out) {
-        self.tap = Some((aim, out));
-    }
-
-    /// Restore a pending shot's aim and roll even if the player has moved off the part.
-    fn wind_up_aim(&mut self, winding_up: bool) -> Option<[f32; 3]> {
-        self.shown = None;
-        if !winding_up {
-            self.tap = None;
+    /// A melee blow: one at the lit part takes AP, an ordinary swing only counts as an attack.
+    pub(super) fn blow_out(&mut self, aimed: bool) {
+        if aimed {
+            self.fired(1);
+        } else {
+            self.attacked = true;
         }
-        let (aim, out) = self.tap.as_ref()?;
-        self.shown = Some(out.clone());
-        Some(*aim)
     }
-}
 
-/// Whether leaving puts the weapon away: it was drawn to enter and nothing was fired.
-fn holsters_on_leave(drew: bool, fired: u32) -> bool {
-    drew && fired == 0
+    /// Carry aim across the cycle's wind-up after a tap, even with an empty preview.
+    pub(super) fn gun_cycle(
+        &mut self,
+        mut aim: Option<[f32; 3]>,
+        was_winding: bool,
+        winding: bool,
+        trigger: bool,
+        rounds: u32,
+    ) -> Option<[f32; 3]> {
+        if rounds > 0 {
+            if let (false, true, Some((point, out))) = (trigger, was_winding, self.wind_up.take()) {
+                aim = Some(point);
+                self.shown = Some(out);
+            }
+            self.fired(rounds);
+            aim
+        } else {
+            if !winding {
+                self.wind_up = None;
+            } else if !was_winding {
+                self.wind_up = aim.zip(self.shown.clone());
+            }
+            None
+        }
+    }
+
+    fn restore_holster(&self, same_weapon_out: bool) -> bool {
+        self.drew_weapon && !self.attacked && same_weapon_out
+    }
 }
 
 /// AP one round of an attack takes: the attack's `cost` (one shot, one burst, one swing)
@@ -196,12 +213,25 @@ pub fn lit_part(under: Option<usize>, from: [f32; 3], dir: [f32; 3], points: &[[
     under.or_else(|| nearest(from, dir, points))
 }
 
-fn leave(v: &mut VatsMode, why: &str, sounds: &mut Sounds) {
-    if v.rt.take().is_some() {
+/// The social list follows snapshots. The runtime already identifies host stand-ins,
+/// and guest puppets have reserved references even before the list catches up.
+pub(super) fn preview_actor(real_time: bool, target: Option<ClassicTarget>, script: Option<&ScriptState>) -> Option<ClassicTarget> {
+    target.filter(|target| {
+        if !real_time {
+            return true;
+        }
+        !target.actor().is_some_and(|id| {
+            let stand_in = script.and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(FormId(id)));
+            fnv_game::coop::is_player_actor(id, stand_in)
+        })
+    })
+}
+
+fn leave(v: &mut VatsMode, why: &str, restore_holster: bool, sounds: &mut Sounds) {
+    if let Some(rt) = v.rt.take() {
         v.preview = Preview::default();
         v.rt_aim = None;
-        // The weapon drawn to enter does not stay `drew_weapon` for a later session to holster.
-        v.put_away = holsters_on_leave(std::mem::take(&mut v.drew_weapon), v.fired);
+        v.put_away |= rt.restore_holster(restore_holster);
         sounds.play(v, "UIVATSExit");
         info!("vats realtime: off ({why})");
     }
@@ -242,27 +272,44 @@ pub fn held_back(on: bool, were: bool, b_down: bool) -> bool {
     on || (were && b_down)
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[derive(SystemParam)]
+pub(super) struct FrameState<'w> {
+    time: Res<'w, Time>,
+    state: Res<'w, State<PlayState>>,
+    locks: Res<'w, ControlLocks>,
+    idle_hold: Option<Res<'w, crate::control::IdleHold>>,
+    style: Res<'w, VatsStyle>,
+    lobby: Option<Res<'w, crate::lobby_settings::LobbySettings>>,
+}
+
+type RuntimeIn<'w> = (ResMut<'w, SimState>, Option<ResMut<'w, ScriptState>>, ResMut<'w, PhysState>);
+
 pub(super) fn frame(
-    (real, time, state, locks): (Res<Time<Real>>, Res<Time>, Res<State<PlayState>>, Res<ControlLocks>),
-    (style, lobby): (Res<VatsStyle>, Option<Res<crate::lobby_settings::LobbySettings>>),
+    state: FrameState,
     mut vats: ResMut<VatsMode>,
     (combat, parts): (Option<Res<Combat>>, Res<ActorParts>),
-    mut sim: ResMut<SimState>,
-    mut script: Option<ResMut<ScriptState>>,
-    mut phys: ResMut<PhysState>,
+    (mut sim, mut script, mut phys): RuntimeIn,
     (player, control): (Res<Player>, Res<PlayerControl>),
     input: ControlInput,
-    mates: Option<Res<SocialMates>>,
-    mut hud: ResMut<HudMessage>,
-    mut sounds: Sounds,
+    (mut hud, mut sounds): (ResMut<HudMessage>, Sounds),
 ) {
+    let FrameState { time, state, locks, idle_hold, style, lobby } = state;
     let v = &mut *vats;
-    v.now = real.elapsed_secs_f64();
     v.rt_aim = None;
     let ask = std::mem::take(&mut v.rt_ask);
-    let Some(combat) = combat else { return };
+    if *state.get() == PlayState::Loading {
+        leave(v, "loading", false, &mut sounds);
+        return;
+    }
+    let Some(combat) = combat else {
+        leave(v, "combat is unavailable", false, &mut sounds);
+        return;
+    };
     let playing = *state.get() == PlayState::Playing;
+    let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
+    let dead = game.is_some_and(|g| g.is_dead(FormId::PLAYER_REF));
+    let held = game.is_some_and(|g| g.in_menu());
+    let drinking = crate::control::drink_frozen(idle_hold.as_deref());
     let waiting_for_host = lobby.as_ref().is_some_and(|l| l.waiting_for_vats_style_lock());
     if v.rt.is_none() {
         if !ask || v.phase != Phase::Off || waiting_for_host {
@@ -270,7 +317,7 @@ pub(super) fn frame(
         }
         // On: a gun or a melee weapon in hand [design: the fork owner 2026-12-11,
         // "real-time VATS works for melee too"].
-        let allowed = playing && !locks.fighting && control.weapon_out;
+        let allowed = playing && !dead && !held && !drinking && !locks.fighting && control.weapon_out;
         let ready = match validate_enter(VatsStyle::RealTime, &combat, script.as_deref_mut(), &mut sim, phys.world.params.gravity, allowed) {
             Ok(r) if r.weapon.style != AttackStyle::Thrown => r,
             Ok(_) => return refuse(v, "Real-time V.A.T.S. needs a gun or a melee weapon.", &mut hud, &mut sounds),
@@ -288,7 +335,7 @@ pub(super) fn frame(
         v.weapon = Some(InHand { id: w.id, reach: w.reach, style: w.style, melee_reach: w.melee_reach, sight_fov, skill: ready.skill, hit: combat.rules.vats_hit, special: None });
         v.style = VatsStyle::RealTime;
         v.preview = Preview::default();
-        v.rt = Some(Rt { cost, melee, ..Default::default() });
+        v.rt = Some(Rt { cost, melee, drew_weapon: std::mem::take(&mut v.drew_weapon), ..Default::default() });
         v.stats.entered += 1;
         v.fired = 0;
         sounds.play(v, "UIVATSEnter");
@@ -331,19 +378,21 @@ pub(super) fn frame(
             if o.rounds > 1 { format!(", {} rounds", o.rounds) } else { String::new() },
         );
     }
-    let dead = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(FormId::PLAYER_REF));
     let pad_back = playing && input.pads.iter().any(|g| g.just_pressed(GamepadButton::East));
+    let same_weapon_out = control.weapon_out && v.weapon.as_ref().map(|w| w.id) == combat.player_weapon();
     let why = if ask {
         Some("V pressed again")
     } else if pad_back {
         Some("B pressed")
-    } else if !playing {
+    } else if !playing || held {
         Some("a menu opened")
     } else if dead {
         Some("the player died")
     } else if locks.fighting {
         Some("a script disabled fighting")
-    } else if !control.weapon_out || v.weapon.as_ref().map(|w| w.id) != combat.player_weapon() {
+    } else if drinking {
+        Some(crate::seamless::fade::LockHolder::Drink.why())
+    } else if !same_weapon_out {
         Some("the weapon left the hand")
     } else if waiting_for_host || classic::in_use(*style, lobby.as_deref()) != VatsStyle::RealTime {
         // The host's lock changed to another style, or the player's own did, while it ran.
@@ -351,26 +400,26 @@ pub(super) fn frame(
     } else {
         None
     };
-    // The stay's drain only on a frame it goes on, not the one that ends it.
+    // Skip passive drain on an exit or when prior attacks already spent the last usable AP.
     let why = why.or_else(|| {
         let ap = ap_to_mark(script.as_deref_mut(), &mut sim);
-        take_ap(script.as_deref_mut(), &mut sim, drained(ap, time.delta_secs()));
-        let ap = ap_to_mark(script.as_deref_mut(), &mut sim);
-        (!stays(ap, cost)).then_some(OUT_OF_AP)
+        if !stays(ap, cost) {
+            return Some(OUT_OF_AP);
+        }
+        let drain = drained(ap, time.delta_secs());
+        take_ap(script.as_deref_mut(), &mut sim, drain);
+        (!stays(ap - drain, cost)).then_some(OUT_OF_AP)
     });
     if let Some(why) = why {
         if why == OUT_OF_AP {
             hud.show(Refusal::ActionPoints.message().to_string());
             sounds.play(v, "UIVATSInsufficientAP");
         }
-        return leave(v, why, &mut sounds);
+        // A drink in hand keeps the weapon as it is (the classic styles' exit too).
+        return leave(v, why, same_weapon_out && !drinking, &mut sounds);
     }
     // The part lit: Mark and Fire's preview of the actor at the crosshair, one part of it.
     preview(v, &combat, &parts, None, None, script.as_deref_mut(), &mut sim, &mut phys, &player, &control, None);
-    let mate = |actor: u32| mates.as_deref().is_some_and(|m| m.mates.iter().any(|x| x.reference == actor));
-    if v.preview.target.and_then(ClassicTarget::actor).is_some_and(mate) {
-        v.preview = Preview::default();
-    }
     let (from, dir) = Crosshair::ray(control.crosshair.as_ref(), player.eye(), player.look_dir());
     let points: Vec<[f32; 3]> = v.preview.parts.iter().map(|p| p.spot.point).collect();
     let under = v.preview.parts.iter().position(|p| p.under);
@@ -402,8 +451,7 @@ pub(super) fn frame(
     if let Some((u, draws)) = fresh {
         rt.next = Some(Roll { u, draws });
     }
-    // A released pull already winding up still has an aim even with no limb lit now.
-    v.rt_aim = rt.wind_up_aim(combat.player_winding_up());
+    rt.shown = None;
     rt.blow = None;
     let (Some((actor, i)), Some(roll)) = (lit, rt.next.clone()) else { return };
     let (point, chance, name, part) = {
@@ -442,7 +490,6 @@ pub(super) fn frame(
     };
     v.rt_aim = Some(aim);
     if let Some(rt) = v.rt.as_mut() {
-        rt.latch(aim, shown.clone());
         rt.shown = Some(shown);
     }
 }
@@ -452,32 +499,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_released_pull_keeps_its_aim_and_ap_charge_until_the_wind_up_fires() {
-        let out = Out { name: "target".into(), part: "part".into(), chance: 50.0, rolled: 10.0, hit: true, rounds: 1 };
-        let aim = [1.0, 2.0, 3.0];
-        let mut rt = Rt::default();
-        assert_eq!(rt.wind_up_aim(true), None, "nothing pulled yet");
-        rt.latch(aim, out.clone());
-
+    fn a_released_pull_keeps_its_aim_without_a_lit_part_until_the_cycle_fires() {
         use fnv_combat::attack::{Cycle, Event, Input, Phase, Timing};
 
+        let tuning = fnv_combat::CombatTuning::default();
         let timing = Timing { interval: 1.0, fire_delay: 0.75, reload: 1.0, spin_up: 0.0, rounds: None, attach: None };
-        let mut cycle = Cycle::new(&Default::default(), timing, true, 1);
-        let tuning = Default::default();
-        let step = |cycle: &mut Cycle, trigger, dt| cycle.step(&tuning, Input { trigger, reload: false, dt, carried: 0 });
-        assert!(step(&mut cycle, true, 0.01).is_empty());
-        assert!(step(&mut cycle, false, 0.60).is_empty());
-        assert_eq!(rt.wind_up_aim(matches!(cycle.phase, Phase::WindUp { .. })), Some(aim), "still pending after the former latch expired");
-        let events = step(&mut cycle, false, 0.20);
-        assert!(events.iter().any(|e| matches!(e, Event::Fired { .. })));
-        rt.fired(1);
-        assert_eq!(rt.out.len(), 1);
-        assert_eq!(rt.out[0].rolled, 10.0);
-        assert_eq!(rt.wind_up_aim(true), None, "the round left");
+        let mut cycle = Cycle::new(&Default::default(), timing, true, 0);
+        let point = [1.0, 2.0, 3.0];
+        let out = Out { name: "Target".into(), part: "Arm".into(), chance: 50.0, rolled: 10.0, hit: true, rounds: 1 };
+        let mut rt = Rt { shown: Some(out), ..Default::default() };
 
-        rt.latch(aim, out);
-        assert_eq!(rt.wind_up_aim(false), None, "the wind-up was cancelled");
-        assert_eq!(rt.wind_up_aim(true), None, "the next shot cannot reuse its aim");
+        for (trigger, dt, aim, want) in [
+            (true, 0.0625, Some(point), None),
+            (false, 0.625, None, None),
+            (false, 0.125, None, Some(point)),
+        ] {
+            let was_winding = matches!(cycle.phase, Phase::WindUp { .. });
+            let events = cycle.step(&tuning, Input { trigger, dt, reload: false, carried: 0 });
+            let winding = matches!(cycle.phase, Phase::WindUp { .. });
+            let rounds = events.iter().filter(|e| matches!(e, Event::Fired { .. })).count() as u32;
+            assert_eq!(rt.gun_cycle(aim, was_winding, winding, trigger, rounds), want);
+            rt.shown = None;
+        }
+        assert_eq!(rt.out.len(), 1);
+        assert_eq!((rt.out[0].rolled, rt.out[0].rounds), (10.0, 1));
+        assert!(rt.wind_up.is_none());
+    }
+
+    #[test]
+    fn an_interrupted_wind_up_does_not_aim_a_later_round() {
+        let point = [1.0, 2.0, 3.0];
+        let out = Out { name: "Target".into(), part: "Arm".into(), chance: 50.0, rolled: 10.0, hit: true, rounds: 1 };
+        let mut rt = Rt { shown: Some(out), ..Default::default() };
+        assert_eq!(rt.gun_cycle(Some(point), false, true, true, 0), None);
+        rt.shown = None;
+        assert_eq!(rt.gun_cycle(None, true, false, false, 0), None);
+        assert_eq!(rt.gun_cycle(None, true, false, false, 1), None);
+        assert!(rt.out.is_empty());
     }
 
     #[test]
@@ -495,10 +553,41 @@ mod tests {
     }
 
     #[test]
-    fn leaving_puts_away_only_a_weapon_drawn_to_enter_and_unfired() {
-        assert!(holsters_on_leave(true, 0));
-        assert!(!holsters_on_leave(true, 2), "it fired");
-        assert!(!holsters_on_leave(false, 0), "it was already out");
+    fn leaving_keeps_the_replacement_weapon_and_any_weapon_that_attacked() {
+        let mut rt = Rt { drew_weapon: true, ..Default::default() };
+        assert!(rt.restore_holster(true));
+        assert!(!rt.restore_holster(false), "the weapon was switched or put away");
+        // An ordinary round outside the lit preview costs no AP and still counts as firing.
+        assert_eq!(rt.gun_cycle(None, false, false, true, 1), None);
+        assert!(rt.out.is_empty());
+        assert!(!rt.restore_holster(true));
+        assert!(!Rt::default().restore_holster(true), "the weapon was already out at entry");
+    }
+
+    #[test]
+    fn an_ordinary_swing_past_a_lit_part_takes_no_ap() {
+        let out = Out { name: "Target".into(), part: "Arm".into(), chance: 50.0, rolled: 10.0, hit: true, rounds: 1 };
+        let mut rt = Rt { drew_weapon: true, shown: Some(out), ..Default::default() };
+        rt.blow_out(false);
+        assert!(rt.out.is_empty(), "something stood between: no AP");
+        assert!(!rt.restore_holster(true), "it still counts as an attack");
+        rt.blow_out(true);
+        assert_eq!(rt.out.len(), 1);
+    }
+
+    #[test]
+    fn player_bodies_are_excluded_before_the_social_snapshot_exists() {
+        let host_actor = FormId(0x1234);
+        let mut script = ScriptState::over_no_plugins();
+        script.rt.as_mut().unwrap().game.coop_actors.insert(host_actor, String::new());
+        let stand_in = Some(ClassicTarget::Actor(host_actor.0));
+        let puppet = Some(ClassicTarget::Actor(fnv_game::coop::PUPPET_BASE));
+        let npc = Some(ClassicTarget::Actor(0x2345));
+
+        assert_eq!(preview_actor(true, stand_in, Some(&script)), None);
+        assert_eq!(preview_actor(true, puppet, None), None);
+        assert_eq!(preview_actor(true, npc, Some(&script)), npc);
+        assert_eq!(preview_actor(false, stand_in, Some(&script)), stand_in);
     }
 
     #[test]
@@ -593,6 +682,84 @@ mod tests {
         assert_eq!(rt.out.len(), 1);
         assert_eq!(rt.out[0].rounds, 2);
         assert!(rt.next.is_none() && rt.shown.is_none() && rt.blow.is_none());
+    }
+
+    #[test]
+    fn exit_frames_stop_drain_and_loading_discards_the_old_session() {
+        use crate::{bindings::InputDevice, pad::device::tests::playing_app, sim::test_world};
+
+        for (state, ask, lock, ap, expected) in [
+            (PlayState::Playing, true, "Off", 10.0, 7.0),
+            (PlayState::Playing, false, "Off", 5.0, 2.0),
+            // The host's lock went to another style while it ran.
+            (PlayState::Playing, false, "Classic", 10.0, 7.0),
+            (PlayState::Loading, false, "Off", 10.0, 10.0),
+        ] {
+            let mut lobby = crate::lobby_settings::LobbySettings::default();
+            lobby.set_session(true);
+            lobby.set_own("vats-style-lock", lock);
+            let (mut app, _) = playing_app(InputDevice::KeyboardMouse);
+            let mut sim = test_world::sim(Vec::new(), Vec::new());
+            let mut script = ScriptState::over_no_plugins();
+            with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
+                fnv_game::functions::set_actor_value_current(&mut rt.game, FormId::PLAYER_REF, ACTION_POINTS, ap).unwrap();
+            });
+
+            app.world_mut().resource_mut::<NextState<PlayState>>().set(state);
+            app.insert_resource(VatsMode {
+                    rt: Some(Rt {
+                        cost: 3.0,
+                        drew_weapon: true,
+                        attacked: true,
+                        out: vec![Out { name: "Target".into(), part: "Arm".into(), chance: 50.0, rolled: 10.0, hit: true, rounds: 1 }],
+                        ..Default::default()
+                    }),
+                    rt_ask: ask,
+                    ..Default::default()
+                })
+                .insert_resource(VatsStyle::RealTime)
+                .insert_resource(lobby)
+                .insert_resource(Combat::from_forms(Default::default()))
+                .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+                .insert_resource(sim)
+                .insert_resource(script)
+                .init_resource::<PhysState>()
+                .init_resource::<ControlLocks>()
+                .init_resource::<ActorParts>()
+                .init_resource::<HudMessage>()
+                .add_message::<PlaySound>()
+                .add_message::<LoopSound>()
+                .add_message::<ActorFire>();
+            app.update();
+            app.world_mut().resource_mut::<PlayerControl>().weapon_out = true;
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(50));
+            use bevy::ecs::system::RunSystemOnce;
+            app.world_mut().run_system_once(frame).unwrap();
+
+            let v = app.world().resource::<VatsMode>();
+            assert!(!v.real_time_active());
+            assert!(v.highlighted().is_none() && v.rt_aim.is_none() && !v.put_away);
+            let after = app.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
+                player_ap(Some(&mut script), &mut world.resource_mut::<SimState>()).unwrap().0
+            });
+            assert!((after - expected).abs() < 1e-3, "{state:?} {ask} {lock}: AP {after}, expected {expected}");
+        }
+    }
+
+    #[test]
+    fn a_replacement_weapon_cannot_use_the_previous_weapons_aim() {
+        let mut v = VatsMode {
+            rt: Some(Rt::default()),
+            rt_aim: Some([1.0, 2.0, 3.0]),
+            weapon: Some(InHand {
+                id: FormId(1), reach: REACH, style: AttackStyle::Single, melee_reach: 0.0,
+                sight_fov: 0.0, skill: 50.0, hit: HitTuning::default(), special: None,
+            }),
+            ..Default::default()
+        };
+        assert!(!v.rt_weapon_matches(FormId(2)));
+        assert_eq!(v.rt_gun_cycle(FormId(2), false, false, true, 1), None);
+        assert!(!v.rt.as_ref().unwrap().attacked);
     }
 
     #[test]
