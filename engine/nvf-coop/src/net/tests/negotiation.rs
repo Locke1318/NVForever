@@ -116,18 +116,23 @@ fn acts_reach_only_the_guests_that_agreed_to_the_lane() {
     heard(&mut other);
 
     let swing = Attack { kind: attack::SWING, swing: Swing { group: Swing::LEFT, form_b: true }, turn: 0 };
+    // The state that counts it follows it at once: the others hear the swing first, without
+    // the host's game in between.
     new.send_own_attack(7, swing);
+    new.set_state(PlayerState { attacks: 7, attack_kind: attack::SWING, ..PlayerState::at(Place::Interior(1), [0.0; 3], 0.0) });
+    clock += Duration::from_millis(100);
+    new.tick(clock);
     host.tick(clock);
     let told = Act { who: Who::Player(ids[0]), count: 7, what: What::Attack(swing) };
     assert_eq!(heard(&mut host), [(ids[0], vec![told])]);
-    host.relay_acts(ids[0], vec![told]);
-    // Not another player's, nor an NPC's, in its name.
-    host.relay_acts(ids[2], vec![told]);
-    host.relay_acts(ids[0], vec![power]);
     for g in [&mut new, &mut old, &mut other] {
         g.tick(clock);
     }
-    assert_eq!((heard(&mut new), heard(&mut old), heard(&mut other)), (vec![], vec![], vec![(0, vec![told])]));
+    assert_eq!((heard(&mut new), heard(&mut old)), (vec![], vec![]));
+    let events = other.take_events();
+    let swung = events.iter().position(|e| matches!(e, Event::Acts { from: 0, acts } if acts == &[told]));
+    let counted = events.iter().position(|e| matches!(e, Event::State { state, .. } if state.attacks == 7));
+    assert!(swung.is_some() && swung < counted, "{swung:?} {counted:?}");
 }
 
 #[test]

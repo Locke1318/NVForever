@@ -1484,6 +1484,16 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
     r.loose_out.flush(|to, item| link.send_reliable(to, item));
     for e in std::mem::take(&mut r.inbox) {
         match e {
+            // What its NPCs did, in its place among their poses.
+            Event::Acts { acts, .. } => {
+                for a in &acts {
+                    if let nvf_coop::acts::Who::Npc(n) = a.who {
+                        if let Some(t) = coop.npcs.get_mut(&n) {
+                            t.acts.told(a, now);
+                        }
+                    }
+                }
+            }
             Event::RelReset { .. } => {
                 info!("replication: the host's stream starts again");
                 r.hit_companions_in = None;

@@ -940,8 +940,7 @@ pub enum Event {
     /// [`Session::relay_item_use`].
     ItemUse(ItemUse),
     /// What some actors did, each act taken once: from the host (`from` 0), or on the host
-    /// from guest `from`, whose own player's they are and which reach the other guests only
-    /// through [`Session::relay_acts`].
+    /// from guest `from`, whose own player's they are (the other guests have been told).
     Acts { from: u8, acts: Vec<Act> },
 }
 
@@ -1699,14 +1698,6 @@ impl Session {
         self.to_all_copies(&Msg::Acts(vec![Act { who: Who::Player(id), count, what: acts::What::Attack(attack) }]));
     }
 
-    /// Guest `except`'s [`Event::Acts`]: to every other guest that negotiated the lane
-    /// ([`COPIES`] times; host only).
-    pub fn relay_acts(&self, except: u8, acts: Vec<Act>) {
-        if self.is_host() && except != 0 && acts::check(except, &acts) {
-            self.relay_from(except, &Msg::Acts(acts));
-        }
-    }
-
     /// Guest `except`'s door [`Event::Door`], once the game's own checks passed: to every
     /// other guest ([`COPIES`] times; host only).
     pub fn relay_door(&mut self, except: u8, reference: u32, open: bool) {
@@ -2438,11 +2429,16 @@ impl Session {
                     self.push_event(Event::ItemUse(u));
                 }
             }
-            // Checked by the guard (its own player's attacks, rate); copies end here, the
-            // rest wait for [`Session::relay_acts`].
+            // Checked by the guard (its own player's attacks, rate); copies end here. The rest
+            // go on to the other guests at once, as the state that counts them does, or that
+            // state would get there first.
             Msg::Acts(acts) => {
                 if let Some(from) = peer {
-                    self.heard_acts(from, acts, now);
+                    let acts = self.acts_in.take(acts, now);
+                    if !acts.is_empty() {
+                        self.relay_from(from, &Msg::Acts(acts.clone()));
+                        self.push_event(Event::Acts { from, acts });
+                    }
                 }
             }
         }
@@ -2737,6 +2733,8 @@ impl Session {
                         // (nothing of it went yet).
                         if was.is_some() {
                             self.rel = Reliable::new();
+                            // A host started again counts its NPCs' acts from the start.
+                            self.acts_in.forget_npcs();
                         }
                         self.host_epoch = Some(epoch);
                         self.push_event(Event::RelReset { id: 0 });
@@ -3273,10 +3271,6 @@ impl Link {
         self.with(|s| s.send_own_attack(count, attack));
     }
 
-    /// [`Session::relay_acts`].
-    pub fn relay_acts(&self, except: u8, acts: Vec<Act>) {
-        self.with(|s| s.relay_acts(except, acts));
-    }
 
     /// [`Session::relay_door`].
     pub fn relay_door(&self, except: u8, reference: u32, open: bool) {

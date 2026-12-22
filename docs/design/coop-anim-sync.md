@@ -18,7 +18,8 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
 - A packet goes three times (`net::COPIES`) and each act is taken once, by its count. It is
   not resent: the counts in the pose and state say that there was an attack.
 - The host tells a guest what the NPCs near it did, before the poses that count it. A guest
-  tells only its own player's attacks (`acts::check`), and the host passes them on.
+  tells only its own player's attacks (`acts::check`), and the host's network passes them on
+  at once, as it does the state that counts them.
 - **A peer without the lane** is sent nothing and hears nothing new. It plays a plain attack
   for each new count, as before the lane.
 
@@ -33,11 +34,16 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
   decided once and told. Each game rolled its own before.
 - A creature's attack clips go in turn (`attack_anims.rs`), and each game kept its own turn,
   so a guest that came later, or missed one, stayed a clip off. The copy now starts at the
-  host's turn (`SwingPick::turn`).
+  host's turn (`SwingPick::turn`). An attack only counted leaves the copy's own turn alone.
 - The host tells an attack one frame after `npc_combat` asked for it: `attack_anims` has then
   started it and knows the turn. The count waits with it.
-- The copy plays an attack once, when it is told or when its pose counts it, whichever comes
-  first. An attack counted and not told (a lost packet) is a plain one.
+- The copy plays what it is told in the host's order, one a frame, and each attack once,
+  whether it is told or its pose counts it first. An attack counted and not told (a lost
+  packet) is a plain one.
+- What is told ahead of the state it needs waits for it: up to a second for the weapon to be
+  out, and a quarter of one for a weapon of the right kind (it goes on the reliable stream);
+  then it plays with the weapon there is.
+- The host's stream starting again starts the counts again, from its first pose after that.
 - A player's shots, power attacks and reloads are in its state already; the lane adds which
   swing it was, from the clip its own game played.
 

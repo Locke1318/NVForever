@@ -5,9 +5,9 @@
 //!
 //! - The host notes each attack and reload `npc_combat` asked for ([`NpcActs::note`]) a
 //!   frame after it was asked for: by then `attack_anims` has started it and says which of
-//!   its clips in turn a creature began with (`AttackTimes::turns`) [design].
-//! - A guest's copy ([`CopyActs`]) plays the attack it was told, once, when it is told or
-//!   when the pose counts it, whichever comes first. A count nothing was told of (a host
+//!   its clips in turn a creature began with (`AttackTimes::begun`) [design].
+//! - A guest's copy ([`CopyActs`]) plays what it was told in order, each once, as soon as it
+//!   has the weapon for it out. A count its pose brings that nothing was told of (a host
 //!   without the lane, a lost packet) plays a plain attack.
 
 use super::*;
@@ -66,17 +66,22 @@ fn attack_of(a: &PlayAttack, turn: Option<u8>) -> Attack {
                 Swing::LEFT
             }
         }
-        // A number no attack group has is the weapon's own, as the clip falls back to.
         Some(NextAttack::Numbered(n)) if (Swing::FIRST..=Swing::LAST).contains(&n) => n,
-        Some(NextAttack::Numbered(_)) | None => Swing::OWN,
+        // A number no attack group has falls back on AttackRight's clips
+        // (`fnv_actor::player_clips::attack_clips`).
+        Some(NextAttack::Numbered(_)) => Swing::RIGHT,
+        None => Swing::OWN,
     };
     // `fnv_combat::melee::swing_stem`'s roll.
     Attack { kind: attack::SWING, swing: Swing { group, form_b: pick.rolls[0] >= 0.5 }, turn }
 }
 
-/// The attack a copy of another game's actor plays for `told`. `turn`: whether its clips
-/// start at the turn told (the host's NPC).
-pub(super) fn copied_attack(actor: u32, weapon: Option<FormId>, melee: bool, sights: bool, told: Attack, turn: bool) -> PlayAttack {
+/// The attack a copy of another game's actor plays for `told`; `None`: only that there was
+/// one, so a plain one at its own turn. `turn`: whether its clips start at the turn told (the
+/// host's NPC).
+pub(super) fn copied_attack(actor: u32, weapon: Option<FormId>, melee: bool, sights: bool, told: Option<Attack>, turn: bool) -> PlayAttack {
+    let turn = told.filter(|_| turn).map(|k| k.turn);
+    let told = told.unwrap_or_default();
     let power = match told.kind {
         attack::POWER => Some(Power::Normal),
         attack::POWER_FORWARD => Some(Power::Forward),
@@ -86,7 +91,8 @@ pub(super) fn copied_attack(actor: u32, weapon: Option<FormId>, melee: bool, sig
         _ => None,
     }
     .filter(|_| melee);
-    let swing = (melee && power.is_none()).then(|| SwingPick {
+    // A power attack takes the turn too: a creature without the clip plays one of the others.
+    let swing = (melee && (power.is_none() || turn.is_some())).then(|| SwingPick {
         next: match told.swing.group {
             Swing::RIGHT => Some(NextAttack::Right),
             Swing::LEFT => Some(NextAttack::Left),
@@ -95,7 +101,7 @@ pub(super) fn copied_attack(actor: u32, weapon: Option<FormId>, melee: bool, sig
         },
         // The form's roll on the side the other game's fell.
         rolls: [if told.swing.form_b { 0.75 } else { 0.25 }, 0.0],
-        turn: turn.then_some(told.turn),
+        turn,
     });
     PlayAttack { actor, weapon, melee, sights: sights && !melee, kind: Move::Attack, power, swing }
 }
@@ -123,65 +129,109 @@ pub(super) fn swing_of(stem: &str) -> Swing {
     Swing { group, form_b }
 }
 
-/// What a guest was told that one of the host's NPCs did, and what its copy played of it.
+/// What a copy of one of the host's NPCs does now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Did {
+    /// An attack; `None`: counted and not told, a plain one.
+    Attack(Option<Attack>),
+    /// A reload; whether it is one more round.
+    Reload(bool),
+}
+
+/// One thing to play: an attack's count as the pose carries it (0 for a reload), when it was
+/// heard (seconds of `Time`), and what.
+#[derive(Clone, Copy, Debug)]
+struct Waiting {
+    count: u8,
+    since: f32,
+    did: Did,
+}
+
+/// What a guest heard that one of the host's NPCs did, and what its copy has still to play.
 #[derive(Debug, Default)]
 pub(super) struct CopyActs {
-    /// The attack count played up to, as the pose carries it (None until the first pose:
-    /// the attacks before it are not played).
-    played: Option<u8>,
-    /// The newest attack told and not played yet.
-    attack: Option<(u8, Attack)>,
-    /// A reload told and not played yet.
-    reload: Option<bool>,
+    /// The newest pose's attack count (None until the first pose: the attacks before it are
+    /// not played).
+    seen: Option<u8>,
+    /// The newest attack told or counted: what comes to its count is that one again.
+    known: Option<u8>,
+    waiting: VecDeque<Waiting>,
+}
+
+/// How far count `a` is past `b` on the wrapping count; `None`: not past it.
+fn past(a: u8, b: u8) -> Option<u8> {
+    Some(a.wrapping_sub(b)).filter(|d| (1..128).contains(d))
 }
 
 impl CopyActs {
     /// Told by the host.
-    pub fn told(&mut self, a: &Act) {
+    pub fn told(&mut self, a: &Act, now: f32) {
         match a.what {
-            What::Attack(k) => self.attack = Some((a.count as u8, k)),
-            What::Reload { round } => self.reload = Some(round),
-        }
-    }
-
-    /// The attack its copy begins now, if any: the one told, or a plain one (the default) for
-    /// a count nothing was told of. `count`: its newest pose's. `drawn`: its weapon is out
-    /// there, without which its copy plays no attack; one told before the pose that says so
-    /// waits for it.
-    pub fn attack(&mut self, count: u8, drawn: bool, melee: bool) -> Option<Attack> {
-        // How far `a` is past `b` on the wrapping count; None: not past it.
-        let past = |a: u8, b: u8| Some(a.wrapping_sub(b)).filter(|d| (1..128).contains(d));
-        let Some(played) = self.played else {
-            (self.played, self.attack) = (Some(count), None);
-            return None;
-        };
-        if let Some((n, told)) = self.attack {
-            if past(n, played).is_none() {
-                self.attack = None;
-            } else if drawn || n == count {
-                (self.played, self.attack) = (Some(n), None);
-                return Some(told);
+            What::Attack(k) => {
+                let count = a.count as u8;
+                if self.known.is_some_and(|known| past(count, known).is_none()) {
+                    // Its pose came first: the plain attack waiting for it is this one.
+                    if let Some(w) = self.waiting.iter_mut().find(|w| w.count == count && w.did == Did::Attack(None)) {
+                        w.did = Did::Attack(Some(k));
+                    }
+                    return;
+                }
+                self.known = Some(count);
+                self.waiting.push_back(Waiting { count, since: now, did: Did::Attack(Some(k)) });
             }
+            What::Reload { round } => self.waiting.push_back(Waiting { count: 0, since: now, did: Did::Reload(round) }),
         }
-        // The pose behind an attack played as it was told: its count is on its way.
-        if count == played || past(played, count).is_some_and(|d| d <= AHEAD) {
-            return None;
-        }
-        self.played = Some(count);
-        Some(Attack { kind: if melee { attack::SWING } else { attack::SHOT }, ..Attack::default() })
     }
 
-    /// The reload its copy begins now: whether it is one more round. One told while its
-    /// copy cannot play it is not kept.
-    pub fn reload(&mut self) -> Option<bool> {
-        self.reload.take()
+    /// A pose came with this attack count: a count past what was told is a plain attack.
+    pub fn counted(&mut self, count: u8, now: f32) {
+        let Some(seen) = self.seen.replace(count) else {
+            if self.known.is_none_or(|known| past(known, count).is_none()) {
+                self.known = Some(count);
+            }
+            return;
+        };
+        let known = self.known.unwrap_or(seen);
+        // The pose behind what was told: its count is on its way there.
+        if count == seen || count.wrapping_sub(seen) <= known.wrapping_sub(seen) {
+            return;
+        }
+        self.known = Some(count);
+        self.waiting.push_back(Waiting { count, since: now, did: Did::Attack(None) });
+    }
+
+    /// What its copy begins now, in the order the host's NPC did it. `drawn`, `melee`: its
+    /// weapon is out, and is a melee one, by its newest state. What was told ahead of the
+    /// state it needs waits for that.
+    pub fn next(&mut self, now: f32, drawn: bool, melee: bool) -> Option<Did> {
+        self.waiting.retain(|w| now - w.since < WAIT);
+        // Shots faster than this game's frames are one.
+        let shot = |w: &Waiting| matches!(w.did, Did::Attack(k) if k.map_or(!melee, |k| k.kind == attack::SHOT));
+        while self.waiting.len() > 1 && self.waiting.iter().take(2).all(shot) {
+            self.waiting.pop_front();
+        }
+        let w = self.waiting.front()?;
+        let ready = match w.did {
+            Did::Reload(_) => drawn && !melee,
+            Did::Attack(Some(k)) => drawn && ((k.kind == attack::SHOT) != melee || now - w.since >= WAIT_WEAPON),
+            Did::Attack(None) if drawn => true,
+            // Nothing says it is on its way out: not played, as before the lane.
+            Did::Attack(None) => {
+                self.waiting.pop_front();
+                return None;
+            }
+        };
+        ready.then(|| self.waiting.pop_front()).flatten().map(|w| w.did)
     }
 }
 
-/// How many attacks a copy may have played ahead of its newest pose's count [design: a pose
-/// that changed goes at least 3 times a second (`repl::pose_hz`), and an automatic weapon
-/// fires fewer than this between two].
-const AHEAD: u8 = 16;
+/// How long something told waits for its weapon to be out, seconds [design: an attack shown
+/// later than this answers nothing on the screen].
+const WAIT: f32 = 1.0;
+/// How long an attack told as a shot or a blow waits for a weapon of that kind, seconds; then
+/// it plays with the one there is [design: the weapon goes on the reliable stream, a few
+/// packets behind at most].
+const WAIT_WEAPON: f32 = 0.25;
 
 #[cfg(test)]
 mod tests {
@@ -204,8 +254,10 @@ mod tests {
         for (i, p) in Power::ALL.into_iter().enumerate() {
             let k = told(n.note(&asked(true, Move::Attack, Some(p), None), None));
             assert_eq!(n.attacks as usize, i + 1);
-            let copy = copied_attack(7, None, true, false, k, true);
-            assert_eq!((copy.power, copy.swing), (Some(p), None));
+            let copy = copied_attack(7, None, true, false, Some(k), true);
+            // The turn is for a creature without the clip.
+            assert_eq!((copy.power, copy.swing.and_then(|s| s.turn)), (Some(p), Some(0)));
+            assert_eq!(copied_attack(7, None, true, false, Some(k), false).swing, None);
         }
     }
 
@@ -219,17 +271,19 @@ mod tests {
             for rolls in [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.5, 0.5]] {
                 let pick = SwingPick { next, rolls, turn: None };
                 let k = told(NpcActs::default().note(&asked(true, Move::Attack, None, Some(pick)), Some(2)));
-                let copy = copied_attack(7, None, true, false, k, true);
+                let copy = copied_attack(7, None, true, false, Some(k), true);
                 let p = copy.swing.expect("a swing");
                 assert_eq!((stem(p), p.turn, copy.power), (stem(pick), Some(2), None), "{pick:?}");
                 // A player's own clips do not go in turn.
-                assert_eq!(copied_attack(7, None, true, false, k, false).swing.unwrap().turn, None);
+                assert_eq!(copied_attack(7, None, true, false, Some(k), false).swing.unwrap().turn, None);
             }
         }
-        // A number no group has is the weapon's own.
+        // Only counted: plain, at the copy's own turn.
+        assert_eq!(copied_attack(7, None, true, false, None, true).swing, Some(SwingPick { rolls: [0.25, 0.0], ..SwingPick::default() }));
+        // A number no group has falls back on AttackRight, whatever the weapon's own is.
         for n in [0, 1, 2, 10, u8::MAX] {
             let pick = SwingPick { next: Some(NextAttack::Numbered(n)), ..SwingPick::default() };
-            assert_eq!(told(NpcActs::default().note(&asked(true, Move::Attack, None, Some(pick)), None)).swing, Swing::default());
+            assert_eq!(told(NpcActs::default().note(&asked(true, Move::Attack, None, Some(pick)), None)).swing.group, Swing::RIGHT);
         }
     }
 
@@ -237,7 +291,7 @@ mod tests {
     fn a_shot_is_a_shot_whatever_else_it_was_asked_with() {
         let k = told(NpcActs::default().note(&asked(false, Move::Attack, Some(Power::Left), Some(SwingPick::default())), None));
         assert_eq!(k, Attack::default());
-        let copy = copied_attack(7, Some(FormId(0x0E37)), false, true, k, true);
+        let copy = copied_attack(7, Some(FormId(0x0E37)), false, true, Some(k), true);
         assert_eq!((copy.power, copy.swing, copy.sights), (None, None, true));
     }
 
@@ -267,48 +321,125 @@ mod tests {
         Act { who: Who::Npc(7), count, what: What::Attack(Attack { kind, ..Attack::default() }) }
     }
 
-    /// Told before, with or after the pose that counts it, an attack plays once; the late one
-    /// was played plain already.
-    #[test]
-    fn an_attack_told_plays_once_whichever_comes_first() {
-        let power = Some(Attack { kind: attack::POWER, ..Attack::default() });
-        let plain = Some(Attack { kind: attack::SWING, ..Attack::default() });
-        let mut c = CopyActs::default();
-        // What went before its first pose is not played, told or not.
-        c.told(&act(255, attack::POWER));
-        assert_eq!(c.attack(255, true, true), None);
-        assert_eq!(c.attack(255, true, true), None);
-        // Told first (the count wraps), then counted.
-        c.told(&act(256, attack::POWER));
-        assert_eq!((c.attack(255, true, true), c.attack(255, true, true), c.attack(0, true, true)), (power, None, None));
-        // With its pose.
-        c.told(&act(257, attack::POWER));
-        assert_eq!((c.attack(1, true, true), c.attack(1, true, true)), (power, None));
-        // Counted, told late.
-        assert_eq!(c.attack(2, true, true), plain);
-        c.told(&act(258, attack::POWER));
-        assert_eq!(c.attack(2, true, true), None);
-        // Told before its pose has its weapon out: with that pose.
-        c.told(&act(259, attack::POWER));
-        assert_eq!((c.attack(2, false, true), c.attack(3, true, true), c.attack(3, true, true)), (None, power, None));
+    fn reload(round: bool) -> Act {
+        Act { who: Who::Npc(7), count: 1, what: What::Reload { round } }
     }
 
-    /// A host without the lane: every count is a plain attack, as before, and a count that
-    /// starts again is taken up from there.
+    /// All that is played now, a frame each, with a melee weapon out or a gun.
+    fn plays(c: &mut CopyActs, now: f32, melee: bool) -> Vec<Did> {
+        std::iter::from_fn(|| c.next(now, true, melee)).collect()
+    }
+
+    const POWER: Did = Did::Attack(Some(Attack { kind: attack::POWER, swing: Swing { group: 0, form_b: false }, turn: 0 }));
+    const SHOT: Did = Did::Attack(Some(Attack { kind: attack::SHOT, swing: Swing { group: 0, form_b: false }, turn: 0 }));
+    const PLAIN: Did = Did::Attack(None);
+
+    /// Told before, with or after the pose that counts it, an attack plays once.
+    #[test]
+    fn an_attack_told_plays_once_whichever_comes_first() {
+        let mut c = CopyActs::default();
+        // What went before its first pose is not played.
+        c.counted(255, 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), []);
+        // Told first (the count wraps), then counted.
+        c.told(&act(256, attack::POWER), 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), [POWER]);
+        c.counted(255, 0.0);
+        c.counted(0, 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), []);
+        // With its pose, either way round.
+        c.told(&act(257, attack::POWER), 0.0);
+        c.counted(1, 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), [POWER]);
+        c.counted(2, 0.0);
+        c.told(&act(258, attack::POWER), 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), [POWER]);
+        // Counted, told late: it was played plain already.
+        c.counted(3, 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), [PLAIN]);
+        c.told(&act(259, attack::POWER), 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), []);
+    }
+
+    /// The host is told ahead of its poses for as long as those are lost: nothing plays again
+    /// when they come, and one after them that nothing was told of still plays.
+    #[test]
+    fn poses_far_behind_what_was_told_play_nothing_again() {
+        let mut c = CopyActs::default();
+        c.counted(0, 0.0);
+        for n in 1..=40 {
+            c.told(&act(n, attack::POWER), 0.0);
+            assert_eq!(plays(&mut c, 0.0, true), [POWER]);
+        }
+        for n in [0, 17, 39, 40] {
+            c.counted(n, 0.0);
+            assert_eq!(plays(&mut c, 0.0, true), [], "at {n}");
+        }
+        c.counted(41, 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), [PLAIN]);
+    }
+
+    /// A host without the lane: every new count is a plain attack, as before, whichever way
+    /// it went; one while its weapon is away is not played later.
     #[test]
     fn counts_alone_play_plain_attacks() {
         let mut c = CopyActs::default();
-        assert_eq!(c.attack(200, true, false), None);
-        assert_eq!(c.attack(201, true, false), Some(Attack::default()), "a gun's: a shot");
-        assert_eq!(c.attack(203, true, true).map(|k| k.kind), Some(attack::SWING));
-        assert!(c.attack(0, true, true).is_some() && c.attack(0, true, true).is_none());
-        assert!(c.attack(1, true, true).is_some());
+        c.counted(200, 0.0);
+        for n in [201, 203, 0, 5, 0] {
+            c.counted(n, 0.0);
+            assert_eq!(plays(&mut c, 0.0, true), [PLAIN], "at {n}");
+        }
+        c.counted(1, 0.0);
+        assert_eq!((c.next(0.0, false, true), c.next(0.0, true, true)), (None, None));
     }
 
+    /// What was told ahead of the state it needs waits for it, and not for long.
     #[test]
-    fn a_reload_told_plays_once() {
+    fn what_is_told_waits_for_its_weapon() {
         let mut c = CopyActs::default();
-        c.told(&Act { who: Who::Npc(7), count: 1, what: What::Reload { round: true } });
-        assert_eq!((c.reload(), c.reload()), (Some(true), None));
+        c.counted(2, 0.0);
+        c.told(&act(3, attack::POWER), 0.0);
+        c.counted(3, 0.0);
+        assert_eq!(c.next(0.1, false, true), None, "its weapon is not out");
+        assert_eq!(plays(&mut c, 0.2, true), [POWER]);
+        // A power attack told while the last state has a gun in its hand.
+        c.told(&act(4, attack::POWER), 1.0);
+        assert_eq!(c.next(1.1, true, false), None);
+        assert_eq!(plays(&mut c, 1.1, true), [POWER]);
+        c.told(&act(5, attack::POWER), 2.0);
+        assert_eq!(plays(&mut c, 2.0 + WAIT_WEAPON, false), [POWER], "no such weapon comes: with the one there is");
+        // A reload before the gun is out, and one too old.
+        c.told(&reload(false), 3.0);
+        assert_eq!(c.next(3.1, false, false), None);
+        assert_eq!(plays(&mut c, 3.2, false), [Did::Reload(false)]);
+        c.told(&reload(false), 4.0);
+        assert_eq!(plays(&mut c, 4.0 + WAIT, false), []);
+    }
+
+    /// Heard in one frame, they play in the host's order, a frame each; a burst faster than
+    /// the frames is one shot.
+    #[test]
+    fn what_was_told_plays_in_order() {
+        let mut c = CopyActs::default();
+        c.counted(0, 0.0);
+        for n in 1..=5 {
+            c.told(&act(n, attack::SHOT), 0.0);
+        }
+        c.told(&reload(false), 0.0);
+        c.told(&reload(true), 0.0);
+        c.told(&act(6, attack::SHOT), 0.0);
+        assert_eq!(plays(&mut c, 0.0, false), [SHOT, Did::Reload(false), Did::Reload(true), SHOT]);
+    }
+
+    /// The host's stream started again: counted from its first new pose, whatever the counts
+    /// were before; what was told since is kept.
+    #[test]
+    fn a_host_started_again_is_counted_from_its_first_pose() {
+        let mut c = CopyActs::default();
+        c.told(&act(1, attack::POWER), 0.0);
+        c.counted(1, 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), [POWER]);
+        c.told(&act(2, attack::POWER), 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), [POWER]);
     }
 }

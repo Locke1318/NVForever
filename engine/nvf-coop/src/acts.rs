@@ -214,6 +214,11 @@ impl Receiver {
         self.last.retain(|(who, _), _| *who != Who::Player(player));
     }
 
+    /// Forget the host's NPCs (its stream started again, and their counts may have).
+    pub fn forget_npcs(&mut self) {
+        self.last.retain(|(who, _), _| !matches!(who, Who::Npc(_)));
+    }
+
     /// Forget every actor (the host's game started again, or this guest moved to another).
     pub fn clear(&mut self) {
         self.last.clear();
@@ -309,6 +314,9 @@ mod tests {
         assert!(take(&mut r, npc, 0, t + RESYNC));
         r.forget(1);
         assert!(take(&mut r, player, 0, t));
+        assert!(take(&mut r, player, 5, t));
+        r.forget_npcs();
+        assert!(take(&mut r, npc, 0, t) && !take(&mut r, player, 5, t), "the players' counts are not the host's");
         r.clear();
         assert!(take(&mut r, npc, 0, t));
     }

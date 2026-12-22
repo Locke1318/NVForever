@@ -402,6 +402,8 @@ pub(crate) struct Coop {
     npc_attacks: HashMap<u32, acts::NpcActs>,
     /// A host's: what its NPCs were asked to play last frame, told this frame ([`acts`]).
     npc_begun: Vec<PlayAttack>,
+    /// A host's: which clip in turn those began with ([`AttackTimes::begun`]), once known.
+    npc_turns: Vec<(PlayAttack, u8)>,
     /// A guest following the host's world: whether this game's actors' AI was off before.
     ai_was_off: Option<bool>,
     /// A joining guest: its own world logic is held until it is flagged a guest
@@ -570,6 +572,7 @@ impl Coop {
             npcs: HashMap::new(),
             npc_attacks: HashMap::new(),
             npc_begun: Vec::new(),
+            npc_turns: Vec::new(),
             ai_was_off: None,
             joining_held: false,
             clock_heard: None,
@@ -944,6 +947,7 @@ impl NpcTrack {
     fn heard(&mut self, now: f32, n: NpcState) {
         self.first_heard.get_or_insert(now);
         let at = self.samples.back().map_or(now, |&(last, _)| now.max(last + NPC_SPACING / net::NPC_HZ as f32));
+        self.acts.counted(n.attacks, now);
         self.samples.push_back((at, n));
         while self.samples.len() > 8 {
             self.samples.pop_front();
@@ -2996,16 +3000,13 @@ fn take_events(
                 }
                 coop.uses_heard.push(u);
             }
-            // What the host's NPCs or another player did ([`acts`]): a guest's goes on to the
-            // other guests.
+            // What the host's NPCs or another player did ([`acts`]).
             Event::Acts { from, acts } => {
+                let mut npcs_acts = Vec::new();
                 for a in &acts {
                     match (a.who, a.what) {
-                        (nvf_coop::acts::Who::Npc(r), _) => {
-                            if let Some(t) = coop.npcs.get_mut(&r) {
-                                t.acts.told(a);
-                            }
-                        }
+                        // In their place among its poses ([`replication`]).
+                        (nvf_coop::acts::Who::Npc(_), _) => npcs_acts.push(*a),
                         (nvf_coop::acts::Who::Player(id), nvf_coop::acts::What::Attack(k)) => {
                             if let Some(p) = coop.peers.get_mut(&id) {
                                 p.told = Some((a.count, k));
@@ -3014,8 +3015,8 @@ fn take_events(
                         (nvf_coop::acts::Who::Player(_), _) => {}
                     }
                 }
-                if let Some(link) = coop.link.as_ref().filter(|_| is_host) {
-                    link.relay_acts(from, acts);
+                if !npcs_acts.is_empty() && !is_host {
+                    coop.repl.inbox.push(Event::Acts { from, acts: npcs_acts });
                 }
             }
             Event::Scene(v) => coop.scene.heard = Some((v, now)),
@@ -3568,7 +3569,7 @@ fn stand_in_presence(in_world: bool, lost: bool, down: bool, loading: bool) -> (
 fn share_npcs(
     mut coop: ResMut<Coop>,
     actors: Query<(&RefVisual, &Transform, Option<&Locomotion>, Option<&WeaponHold>, Has<Dying>, &InheritedVisibility, Option<&crate::furniture::OnFurniture>, Option<&crate::outfits::Dressed>, Option<&crate::creature_stance::CreatureStance>), (With<crate::limbs::ActorRig>, Without<Puppet>)>,
-    (fighters, times): (Res<Fighters>, Option<Res<AttackTimes>>),
+    (fighters, mut times): (Res<Fighters>, Option<ResMut<AttackTimes>>),
     mut attacks: MessageReader<PlayAttack>,
     (mut told, mut sent_at): (Local<usize>, Local<HashMap<u32, [f32; 3]>>),
     (mut sim, actor_world, time, combat): (Option<ResMut<nvf_play::sim::SimState>>, Option<Res<ActorWorld>>, Res<Time>, Option<Res<nvf_play::combat::Combat>>),
@@ -3581,10 +3582,18 @@ fn share_npcs(
         }
         attacks.clear();
         coop.npc_begun.clear();
+        coop.npc_turns.clear();
+        if let Some(t) = times.as_mut().filter(|t| t.begun.is_some()) {
+            t.begun = None;
+        }
         return;
     };
+    let mut turns = std::mem::take(&mut coop.npc_turns);
+    if let Some(t) = times.as_mut() {
+        turns.append(t.begun.get_or_insert_default());
+    }
     for a in std::mem::replace(&mut coop.npc_begun, attacks.read().copied().collect()) {
-        let turn = times.as_deref().and_then(|t| t.turns.get(&a.actor).copied());
+        let turn = turns.iter().position(|(b, _)| *b == a).map(|i| turns.remove(i).1);
         if let Some(act) = coop.npc_attacks.entry(a.actor).or_default().note(&a, turn) {
             if traced(a.actor) {
                 info!("co-op trace: {:08X} began act {}: {:?}", a.actor, act.count, act.what);
@@ -3592,6 +3601,9 @@ fn share_npcs(
             coop.repl.npc_acts.push(act);
         }
     }
+    // Those of the attacks asked for this frame, if they have started already.
+    turns.retain(|(b, _)| coop.npc_begun.contains(b));
+    coop.npc_turns = turns;
     if coop.peers.is_empty() {
         coop.repl.npc_acts.clear();
         coop.repl.host_npcs.clear();
@@ -4319,11 +4331,10 @@ fn follow_npcs(
         }
         let weapon = (s.weapon != 0).then_some(FormId(s.weapon));
         let melee = is_melee(actor_world.as_deref(), weapon);
-        let attacked = t.acts.attack(s.attacks, drawn, melee);
         // A reload keeps its aim up as an attack does: its clip plays only over one
         // (`attack_anims::start`).
-        let reloaded = t.acts.reload().filter(|_| !melee);
-        if attacked.is_some() || reloaded.is_some() {
+        let did = t.acts.next(now, drawn, melee);
+        if did.is_some() {
             t.attacked_at = Some(now);
         }
         let sights = s.has(npc_flag::SIGHTS);
@@ -4334,13 +4345,13 @@ fn follow_npcs(
         if fighting && block_hit {
             attacks.write(PlayAttack { actor: r, weapon, melee: true, sights: false, kind: Move::BlockHit, power: None, swing: None });
         }
-        if let Some(round) = reloaded.filter(|_| fighting) {
+        if let Some(acts::Did::Reload(round)) = did {
             if traced(r) {
                 info!("co-op trace: {r:08X} copy plays a reload{}", if round { "'s next round" } else { "" });
             }
             attacks.write(acts::copied_reload(r, weapon, round));
         }
-        if let Some(told) = attacked.filter(|_| fighting) {
+        if let Some(acts::Did::Attack(told)) = did {
             if traced(r) {
                 info!("co-op trace: {r:08X} copy plays {told:?}");
             }
@@ -5534,7 +5545,7 @@ fn act(
     if attacked {
         // Which swing it was, when it told ([`acts`]); else the first of the weapon's own.
         let told = p.told.filter(|(n, k)| *n == s.attacks && k.kind == s.attack_kind).map(|(_, k)| k);
-        attacks.write(acts::copied_attack(reference, weapon, melee, sights, told.unwrap_or(nvf_coop::acts::Attack { kind: s.attack_kind, ..Default::default() }), false));
+        attacks.write(acts::copied_attack(reference, weapon, melee, sights, told.or(Some(nvf_coop::acts::Attack { kind: s.attack_kind, ..Default::default() })), false));
     }
     if reloaded && !melee {
         attacks.write(PlayAttack { actor: reference, weapon, melee: false, sights: false, kind: Move::Reload, power: None, swing: None });
