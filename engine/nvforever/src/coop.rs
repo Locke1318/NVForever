@@ -404,8 +404,9 @@ pub(crate) struct Coop {
     npc_moves: HashMap<u32, acts::CopyMoves>,
     /// A guest's: whether each of the host's NPCs it told of limps, and when it was told.
     npc_limps: HashMap<u32, (bool, f32)>,
-    /// A guest's: hit reactions told and not played yet, with their hit location.
-    reactions: Vec<(nvf_coop::acts::Who, u8)>,
+    /// A guest's: hit reactions told and not played yet, with their hit location and when
+    /// they were heard (seconds of `Time`).
+    reactions: Vec<(nvf_coop::acts::Who, u8, f32)>,
     /// A host's: what its NPCs were asked to play last frame, told this frame ([`acts`]).
     npc_begun: Vec<PlayAttack>,
     /// A host's: which clip in turn those began with ([`AttackTimes::begun`]), once known.
@@ -3029,7 +3030,7 @@ fn take_events(
                             }
                             coop.npc_moves.entry(r).or_default().told(now, swimming, in_air);
                         }
-                        (who, nvf_coop::acts::What::Reacts { location }) => coop.reactions.push((who, location)),
+                        (who, nvf_coop::acts::What::Reacts { location }) => coop.reactions.push((who, location, now)),
                         (nvf_coop::acts::Who::Npc(r), nvf_coop::acts::What::Limps { on }) => {
                             coop.npc_limps.insert(r, (on, now));
                         }

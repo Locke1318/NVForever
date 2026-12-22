@@ -270,8 +270,8 @@ impl CopyActs {
     }
 }
 
-/// How long something told waits for its weapon to be out, seconds [design: an attack shown
-/// later than this answers nothing on the screen].
+/// How long something told waits for its weapon to be out, or a hit reaction for its body,
+/// seconds [design: an attack shown later than this answers nothing on the screen].
 pub(super) const WAIT: f32 = 1.0;
 
 /// What was told of a state of an actor ([`What::Moves`], [`What::Limps`]).
@@ -354,21 +354,31 @@ pub(super) fn reactions_out(mut coop: ResMut<Coop>, mut began: MessageReader<cra
     }
 }
 
-/// A guest's: the hit reactions the host told, played on the copies here.
-pub(super) fn reactions_in(mut coop: ResMut<Coop>, mut out: MessageWriter<nvf_play::combat::ForcedHitReaction>) {
+/// A guest's: the hit reactions the host told, played on the copies here. One whose body is
+/// not here yet (still loading) waits for it, [`WAIT`] at most.
+pub(super) fn reactions_in(time: Res<Time>, mut coop: ResMut<Coop>, bodies: Query<&nvf_play::RefVisual, With<crate::locomotion::Locomotion>>, mut out: MessageWriter<nvf_play::combat::ForcedHitReaction>) {
     if coop.reactions.is_empty() {
         return;
     }
-    let coop = &mut *coop;
-    for (who, location) in coop.reactions.drain(..) {
-        let mut play = |form_id| {
-            out.write(nvf_play::combat::ForcedHitReaction { form_id, location: i32::from(location), by: "the host's hit" });
-        };
-        match who {
-            Who::Npc(r) => play(r),
-            Who::Player(id) => coop.peers.get(&id).into_iter().flat_map(|p| p.references(id)).for_each(play),
-        }
+    let here: HashSet<u32> = bodies.iter().map(|b| b.0).collect();
+    for (form_id, location) in reactions_due(&mut coop, time.elapsed_secs(), |r| here.contains(&r)) {
+        out.write(nvf_play::combat::ForcedHitReaction { form_id, location: i32::from(location), by: "the host's hit" });
     }
+}
+
+/// The reactions to play now, by reference and hit location; what waits for its body stays.
+fn reactions_due(coop: &mut Coop, now: f32, here: impl Fn(u32) -> bool) -> Vec<(u32, u8)> {
+    let Coop { reactions, peers, .. } = coop;
+    let mut due = Vec::new();
+    reactions.retain(|&(who, location, heard)| {
+        let was = due.len();
+        match who {
+            Who::Npc(r) => due.extend(here(r).then_some((r, location))),
+            Who::Player(id) => due.extend(peers.get(&id).into_iter().flat_map(|p| p.references(id)).filter(|&r| here(r)).map(|r| (r, location))),
+        }
+        due.len() == was && now - heard < WAIT
+    });
+    due
 }
 
 /// Who limps here by another game's word (`limping.rs`): on a guest the host's NPCs it told
@@ -790,13 +800,54 @@ mod tests {
     }
 
     #[test]
-    fn a_guest_plays_the_reactions_and_limps_it_was_told() {
-        use crate::limping::RemoteLimps;
-        use nvf_play::combat::ForcedHitReaction;
-        let mut app = App::new();
-        app.init_resource::<Time>().add_message::<ForcedHitReaction>().init_resource::<RemoteLimps>().add_systems(Update, (reactions_in, remote_limps));
+    fn a_guest_plays_the_reactions_it_was_told_once_the_body_is_here() {
         let mut coop = Coop::new("Guest".into());
-        coop.reactions = vec![(Who::Npc(0x0010_4C16), 5), (Who::Player(3), 2), (Who::Player(4), 2)];
+        coop.peers.insert(3, Peer::default());
+        coop.reactions = vec![(Who::Npc(7), 5, 0.0), (Who::Npc(8), 1, 0.0), (Who::Player(3), 2, 0.0), (Who::Player(4), 2, 0.0)];
+        assert_eq!(reactions_due(&mut coop, 0.0, |r| r != 8), [(7, 5), (PUPPET_REF + 3, 2)], "8's body is not here, nor is player 4");
+        assert!(reactions_due(&mut coop, 0.5, |_| false).is_empty());
+        assert_eq!(reactions_due(&mut coop, 0.6, |_| true), [(8, 1)], "it came in time, and what played does not play again");
+        coop.reactions = vec![(Who::Npc(8), 1, 0.0)];
+        assert!(reactions_due(&mut coop, WAIT, |_| false).is_empty());
+        assert!(coop.reactions.is_empty(), "let go: a stagger this late answers nothing");
+    }
+
+    /// A limp told before its NPC's first pose is kept, so one that came near or a guest that
+    /// joined late has it as soon as the NPC is here.
+    #[test]
+    fn a_limp_told_before_its_npc_is_here_is_kept() {
+        use crate::limping::RemoteLimps;
+        let mut app = App::new();
+        app.init_resource::<Time>().init_resource::<RemoteLimps>().add_systems(Update, remote_limps);
+        let mut coop = Coop::new("Guest".into());
+        coop.npc_limps = [(9, (true, 0.0))].into();
+        app.insert_resource(coop);
+        app.update();
+        assert!(app.world().resource::<RemoteLimps>().0.is_empty());
+        app.world_mut().resource_mut::<Coop>().npcs.insert(9, NpcTrack::default());
+        app.update();
+        assert_eq!(app.world().resource::<RemoteLimps>().0, HashMap::from([(9, true)]));
+    }
+
+    /// A guest that joins while an NPC limps is told at once: what the others were told is
+    /// kept for each of them.
+    #[test]
+    fn a_guest_that_joins_late_is_told_of_a_limp_that_lasts() {
+        let mut npc = NpcActs::default();
+        npc.limps(true);
+        let limp = npc.states(9).find(|a| matches!(a.what, What::Limps { .. })).expect("told while it lasts");
+        let (mut first, mut late) = (None, None);
+        assert!(StateSent::due(&mut first, &limp, 0.0));
+        assert!(!StateSent::due(&mut first, &limp, 0.5));
+        assert!(StateSent::due(&mut late, &limp, 0.5));
+    }
+
+    #[test]
+    fn a_guest_has_the_limps_it_was_told() {
+        use crate::limping::RemoteLimps;
+        let mut app = App::new();
+        app.init_resource::<Time>().init_resource::<RemoteLimps>().add_systems(Update, remote_limps);
+        let mut coop = Coop::new("Guest".into());
         coop.peers.insert(3, Peer { limps: Some((true, 0.0)), ..Default::default() });
         coop.peers.insert(1, Peer::default());
         coop.npcs.insert(9, NpcTrack::default());
@@ -804,9 +855,6 @@ mod tests {
         coop.npc_limps = [(9, (true, 0.0)), (10, (true, 0.0)), (11, (true, -5.0))].into();
         app.insert_resource(coop);
         app.update();
-        let got: Vec<(u32, i32)> = app.world_mut().resource_mut::<Messages<ForcedHitReaction>>().drain().map(|f| (f.form_id, f.location)).collect();
-        assert_eq!(got, [(0x0010_4C16, 5), (PUPPET_REF + 3, 2)], "a player that is not here plays none");
-        assert!(app.world().resource::<Coop>().reactions.is_empty());
         // One that said nothing is left to this game's own limbs.
         assert_eq!(app.world().resource::<RemoteLimps>().0, HashMap::from([(9, true), (11, false), (PUPPET_REF + 3, true)]), "9 was told just now, 11 too long ago");
     }

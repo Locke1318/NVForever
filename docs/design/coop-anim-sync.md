@@ -80,7 +80,8 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
 
 - The host decides which hits stagger (`deaths.rs`): it knows the limbs and the guard. It tells
   each reaction it began, its NPCs' to the guests near them and a player's stand-in's to every
-  other guest. The copy plays it as a forced one, so the stagger rule is not asked twice. A
+  other guest. The copy plays it as a forced one, so the stagger rule is not asked twice; one whose body is
+  still loading waits for it, a second at most. A
   player's own body is left to that player's game.
 - A limp is a state, told as swimming is. The host tells its NPCs', and each player's game its
   own player's (`acts::check` lets a guest tell that). `limping::RemoteLimps` overrides this
