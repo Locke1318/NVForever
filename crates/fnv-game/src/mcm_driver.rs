@@ -5,7 +5,8 @@
 //! `_ShowScale`, `_ShowMultiScale`, `_ShowList`, `_Default`, `_DefaultScale`, `MCM_Info`,
 //! `MCM_Options/Option1..36`, `MCM_Scale`, `MCM_List/Item1..20`, `MCM_ModList`)
 //! [documented: `docs/spec-notes/mcm.md` §1, §2.1–§2.4; slot counts & `_ShowMultiScale`
-//! `[hypothesis]` per `docs/spec-notes/mcm.md` §7.1] against the opt-in virtual
+//! `[hypothesis]` per `docs/spec-notes/mcm.md` §7.1 and
+//! `observer check 8809-mcm-tile-tree-slots-and-capacities`] against the opt-in virtual
 //! `StartMenu/MCM` tree so `Begin MenuMode 1013` mod scripts work with a native UI.
 
 use crate::mcm_shim::{self, LegacyMcmMod};
@@ -241,8 +242,8 @@ impl McmDriver {
             set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_indent"), 0.0);
             set_num(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_suffix"), 0.0);
             set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_suffixText"), "");
-            set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_textOn"), "ON");
-            set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_textOff"), "OFF");
+            set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_textOn"), fnv_util::words::tr("ON"));
+            set_str(g, &format!("StartMenu/MCM/MCM_Options/Option{i}/_textOff"), fnv_util::words::tr("OFF"));
         }
     }
 
@@ -443,8 +444,8 @@ impl McmDriver {
                 value_num,
                 indent,
                 highlight,
-                text_on: if text_on.is_empty() { "ON".into() } else { text_on },
-                text_off: if text_off.is_empty() { "OFF".into() } else { text_off },
+                text_on: if text_on.is_empty() { fnv_util::words::tr("ON").into() } else { text_on },
+                text_off: if text_off.is_empty() { fnv_util::words::tr("OFF").into() } else { text_off },
                 suffix,
                 rgb,
             });

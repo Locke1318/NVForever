@@ -6,7 +6,8 @@
 //! [documented: `docs/spec-notes/mcm.md` §1, §2.2 (lines 12–24, 73)].
 //!
 //! - `0x0B0D` (`2829`): `MCMVersion` `GLOB` returning `1.5` [hypothesis: pending committed
-//!   probe or cited public spec; see `docs/spec-notes/mcm.md` §7.1].
+//!   probe or cited public spec; see `docs/spec-notes/mcm.md` §7.1 and
+//!   `observer check 8809-mcm-version-global-and-trait`].
 //!
 //! When opt-in `GameConfig::native_mcm` is enabled (off by default) [design]:
 //! - If `The Mod Configuration Menu.esp` is **absent** and load-order index `0xFE` (`254`) is
@@ -16,8 +17,8 @@
 //! - If `The Mod Configuration Menu.esp` is **present**, its real load-order index and forms
 //!   are preserved (so existing saves and modlists keep real FormIDs), while its quests and
 //!   external MCM Extender runner scripts (`gr_mcmextender.txt` [observed: `docs/spec-notes/mcm.md` §2.5];
-//!   `gx_mcmextender.txt`, `ln_mcmextender.txt` [hypothesis]) are suppressed so external
-//!   polling scripts do not race the native driver [design: `docs/spec-notes/mcm.md` §7.1].
+//!   `gx_mcmextender.txt`, `ln_mcmextender.txt` [hypothesis: `observer check 8809-mcm-extender-secondary-runners`])
+//!   are suppressed so external polling scripts do not race the native driver [design: `docs/spec-notes/mcm.md` §7.1].
 
 use crate::Game;
 use fnv_sim::FormId;
@@ -33,14 +34,14 @@ pub const SYNTHETIC_MCM_MOD_INDEX: u32 = 0xFE;
 /// [documented: `docs/spec-notes/mcm.md` §1 (line 23), §2.2 (line 73)].
 pub const MCM_MODS_LIST_LOCAL: u32 = 0x0000_0AE6;
 /// Local FormID of `MCMVersion` Global (`2829` decimal)
-/// [hypothesis: `docs/spec-notes/mcm.md` §7.1].
+/// [hypothesis: `docs/spec-notes/mcm.md` §7.1; `observer check 8809-mcm-version-global-and-trait`].
 pub const MCM_VERSION_GLOBAL_LOCAL: u32 = 0x0000_0B0D;
 /// Synthetic FormID for `MCMMods` when the synthetic `0xFE` shim is active [design].
 pub const SYNTHETIC_MCM_MODS_LIST: FormId = FormId((SYNTHETIC_MCM_MOD_INDEX << 24) | MCM_MODS_LIST_LOCAL);
 /// Synthetic FormID for `MCMVersion` when the synthetic `0xFE` shim is active [design].
 pub const SYNTHETIC_MCM_VERSION_GLOBAL: FormId = FormId((SYNTHETIC_MCM_MOD_INDEX << 24) | MCM_VERSION_GLOBAL_LOCAL);
 /// Version reported by `MCMVersion` and `StartMenu/MCM/_MCM`
-/// [hypothesis: `docs/spec-notes/mcm.md` §7.1].
+/// [hypothesis: `docs/spec-notes/mcm.md` §7.1; `observer check 8809-mcm-version-global-and-trait`].
 pub const MCM_VERSION_VALUE: f64 = 1.5;
 
 /// A legacy ESP/ESM mod registered with MCM via `ListAddForm` on `MCMMods`.
@@ -138,7 +139,8 @@ pub fn should_suppress_quest(g: &Game<'_>, quest: FormId) -> bool {
 /// Suppress external MCM Extender scriptrunner files while opt-in `native_mcm` is active so
 /// they do not inject conflicting XML/UIO state over the native host
 /// (`gr_mcmextender.txt` [observed: `docs/spec-notes/mcm.md` §2.5]; `gx_mcmextender.txt` /
-/// `ln_mcmextender.txt` [hypothesis]; suppression scope [design: `docs/spec-notes/mcm.md` §7.1]).
+/// `ln_mcmextender.txt` [hypothesis: `observer check 8809-mcm-extender-secondary-runners`];
+/// suppression scope [design: `docs/spec-notes/mcm.md` §7.1]).
 pub fn should_suppress_scriptrunner_file(native_mcm: bool, path: &str) -> bool {
     if !native_mcm {
         return false;
@@ -167,7 +169,7 @@ pub fn registered_legacy_mods(g: &Game<'_>) -> Vec<LegacyMcmMod> {
                 .load_order
                 .get(idx)
                 .cloned()
-                .unwrap_or_else(|| format!("Mod {:02X}", idx))
+                .unwrap_or_else(|| fnv_util::words::trf("Mod {index}", &[("index", &format!("{idx:02X}"))]))
         } else {
             name
         };

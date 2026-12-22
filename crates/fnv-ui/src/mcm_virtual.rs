@@ -9,8 +9,11 @@
 //! Exact internal tile spelling `MCM_ModTitle` for slot `*:8`, remaining child positions
 //! (`*:6`, `*:7`, `*:10`..`*:19`), `_MCM` default `1.5`, and `Option1..36` / `Item1..20`
 //! slot capacities are `[hypothesis]` pending a committed probe of MCM 1.5's XML hierarchy
-//! (`Mod1..23` and `SubMenu1..10` are cited in `docs/spec-notes/mcm.md` §2.2, §2.5). Building this virtual tree in Rust when opt-in
-//! Native MCM is enabled is an NVForever engineering choice [design: `docs/spec-notes/mcm.md` §7].
+//! (`observer check 8809-mcm-tile-tree-slots-and-capacities`,
+//! `observer check 8809-mcm-version-global-and-trait`; `Mod1..23` and `SubMenu1..10` are
+//! cited in `docs/spec-notes/mcm.md` §2.2, §2.5). Building this virtual tree in Rust when
+//! opt-in Native MCM is enabled is an NVForever engineering choice
+//! [design: `docs/spec-notes/mcm.md` §7].
 
 use crate::{MemSource, TileId, Ui};
 use std::fmt::Write;
@@ -258,19 +261,33 @@ fn build_virtual_mcm_xml() -> String {
 /// Ensure a virtual 19-child `StartMenu/MCM` subtree is mounted under `StartMenu`.
 ///
 /// If `StartMenu` is not yet loaded, mounts a minimal synthetic `StartMenu` root first.
-/// If `StartMenu/MCM` already exists (for example, injected by external `MCM.xml`), unloads
-/// the external subtree and replaces it with the clean virtual tree.
+/// If one or more external `StartMenu/MCM` subtrees already exist (for example, injected by
+/// `MCM.xml`), unloads every external or duplicate `MCM` sibling and replaces them with a
+/// single hidden virtual tree.
 pub fn ensure_virtual_mcm(ui: &mut Ui) -> Option<TileId> {
     if ui.menu("StartMenu").is_none() {
         let src = MemSource::default().with("menus\\options\\start_menu.xml", SYNTHETIC_START_MENU_XML);
         ui.load_menu(&src, "menus\\options\\start_menu.xml").ok()?;
     }
-    if let Some(existing) = ui.find_tile("StartMenu/MCM") {
-        // Already our virtual tree? Keep existing live traits intact!
-        if ui.tile(existing).get("_nvf_virtual_mcm").is_some() {
-            return Some(existing);
+    let start = ui.menu("StartMenu")?;
+    let mcm_siblings: Vec<TileId> = ui
+        .tile(start)
+        .children
+        .iter()
+        .copied()
+        .filter(|&c| ui.is_live(c) && ui.tile(c).name.eq_ignore_ascii_case("MCM"))
+        .collect();
+    let mut keep_virtual = None;
+    for existing in mcm_siblings {
+        // Already our virtual tree? Keep the first live instance's traits intact and drop any duplicates.
+        if keep_virtual.is_none() && ui.tile(existing).get("_nvf_virtual_mcm").is_some() {
+            keep_virtual = Some(existing);
+        } else {
+            ui.unload_tile(existing);
         }
-        ui.unload_tile(existing);
+    }
+    if let Some(existing) = keep_virtual {
+        return Some(existing);
     }
     let empty = MemSource::default();
     if !ui.inject_text(&empty, "StartMenu", virtual_mcm_xml()) {
@@ -318,5 +335,42 @@ mod tests {
         // Calling ensure_virtual_mcm again preserves live state
         assert_eq!(ensure_virtual_mcm(&mut ui), Some(mcm));
         assert_eq!(ui.get_string("StartMenu/MCM/MCM_Info/string").as_deref(), Some("Help text"));
+    }
+
+    #[test]
+    fn ensure_virtual_mcm_unloads_duplicate_external_mcm_siblings() {
+        let mut ui = Ui::new();
+        let src = MemSource::default().with(
+            "menus\\options\\start_menu.xml",
+            concat!(
+                r#"<menu name="StartMenu"><class>&StartMenu;</class>"#,
+                r#"<rect name="MCM"><visible>1</visible><rect name="ExtOne"></rect></rect>"#,
+                r#"<rect name="MCM"><visible>1</visible><rect name="ExtTwo"></rect></rect>"#,
+                r#"</menu>"#,
+            ),
+        );
+        let start = ui.load_menu(&src, "menus\\options\\start_menu.xml").expect("start menu loaded");
+        let mcm = ensure_virtual_mcm(&mut ui).expect("virtual MCM mounted");
+        let live_mcm: Vec<TileId> = ui
+            .tile(start)
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| ui.is_live(c) && ui.tile(c).name.eq_ignore_ascii_case("MCM"))
+            .collect();
+        assert_eq!(live_mcm, vec![mcm]);
+        assert_eq!(ui.get_float("StartMenu/MCM/_nvf_virtual_mcm"), Some(1.0));
+        assert_eq!(ui.get_float("StartMenu/MCM/visible"), Some(0.0));
+        assert!(ui.find_tile("StartMenu/MCM/ExtOne").is_none());
+        assert!(ui.find_tile("StartMenu/MCM/ExtTwo").is_none());
+        let children: Vec<String> = ui
+            .tile(mcm)
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| ui.is_live(c))
+            .map(|c| ui.tile(c).name.clone())
+            .collect();
+        assert_eq!(children, MCM_CHILDREN);
     }
 }

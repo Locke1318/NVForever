@@ -2,13 +2,15 @@
 //!
 //! No extender DLL or implementation source was consulted (`docs/spec-notes/mcm.md` §7.2):
 //! - `$token` translation files under `MCM/Translations/<mod>.ini` are cited in
-//!   `docs/spec-notes/mcm.md` §2.5 (line 138).
+//!   `docs/spec-notes/mcm.md` §2.5.
 //! - External JSON schema fields (`modName`, `displayName`, `description`, `saveFile`,
 //!   `requirements`, `submenus`, `options`, `scale`, `strings`, `vars`, `call`) and
-//!   `Data/MCM/*.json` discovery are `[hypothesis]` pending a cited public schema spec.
-//! - Scale validation, conservative `dll`/`nvse` capability checking, `IniCache`, and
-//!   live `configINI`/`auxVar`/`global`/`uiTrait` binding are NVForever engineering choices
-//!   [design: `docs/spec-notes/mcm.md` §7.2].
+//!   `Data/MCM/*.json` discovery are `[hypothesis]` pending a cited public schema spec
+//!   (observer check 8809-mcm-extender-json-schema).
+//! - Scale validation, fail-closed relative-path confinement for `saveFile`, `iniPath`,
+//!   and `requirements[].file` (via `mod_files::on_disk`), conservative `dll`/`nvse`
+//!   capability checking, `IniCache`, and live `configINI`/`auxVar`/`global`/`uiTrait`
+//!   binding are NVForever engineering choices [design: `docs/spec-notes/mcm.md` §7.2].
 
 use crate::mcm_driver::McmOptionType;
 use crate::Game;
@@ -74,12 +76,17 @@ impl Default for McmJsonScale {
     }
 }
 
-/// A variable binding inside `options.<id>.vars[]`.
+/// Maximum allowed `vars[].key` AuxVar array index accepted from untrusted JSON [design].
+/// Rejecting larger or non-integer values prevents unbounded `Vec::resize` allocations and
+/// `usize::MAX + 1` overflow panics when writing AuxVar arrays.
+pub const MAX_VAR_KEY_INDEX: usize = 256;
+
+/// A variable binding inside `options.<id>.vars[]` [hypothesis].
 #[derive(Clone, Debug, PartialEq)]
 pub struct McmJsonVar {
     /// Target form EditorID or hex FormID (used with `auxVar` / `numVar`).
     pub form: Option<String>,
-    /// JIP Auxiliary Variable name (e.g. `*_EFOV_FOVP1`).
+    /// JIP Auxiliary Variable name (e.g. `*_DemoMenu_Val1`).
     pub aux_var: Option<String>,
     /// Optional numeric index inside the AuxVar array (default 0).
     pub key: usize,
@@ -97,14 +104,14 @@ pub struct McmJsonVar {
     pub default: f64,
 }
 
-/// Optional change callback (`call`) invoked after a setting is modified.
+/// Optional change callback (`call`) invoked after a setting is modified [hypothesis].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum McmJsonCall {
     Udf(String),
     File(String),
 }
 
-/// One option inside a submenu of a `Data/MCM/*.json` file.
+/// One option inside a submenu of a `Data/MCM/*.json` file [hypothesis].
 #[derive(Clone, Debug, PartialEq)]
 pub struct McmJsonOption {
     pub id: u32,
@@ -120,7 +127,7 @@ pub struct McmJsonOption {
     pub call: Option<McmJsonCall>,
 }
 
-/// One submenu (`submenus.<id>`) in a `Data/MCM/*.json` file.
+/// One submenu (`submenus.<id>`) in a `Data/MCM/*.json` file [hypothesis].
 #[derive(Clone, Debug, PartialEq)]
 pub struct McmJsonSubmenu {
     pub id: u32,
@@ -131,7 +138,7 @@ pub struct McmJsonSubmenu {
     pub options: Vec<McmJsonOption>,
 }
 
-/// Parsed `Data/MCM/<mod>.json` mod configuration.
+/// Parsed `Data/MCM/<mod>.json` mod configuration [hypothesis].
 #[derive(Clone, Debug, PartialEq)]
 pub struct McmJsonMod {
     pub mod_name: String,
@@ -327,13 +334,26 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
                     }
 
                     let mut vars = Vec::new();
+                    let mut invalid_var_key = false;
                     if let Some(arr) = opt_obj.get("vars").and_then(Json::as_array) {
                         for v in arr {
                             let Some(vo) = v.as_object() else { continue };
+                            let raw_key = json_f64_raw(vo.get("key"), 0.0);
+                            if !raw_key.is_finite()
+                                || raw_key < 0.0
+                                || raw_key.fract() != 0.0
+                                || raw_key > MAX_VAR_KEY_INDEX as f64
+                            {
+                                tracing::warn!(
+                                    "native MCM JSON skipping option {opt_id} ({title}) in {mod_name}: invalid vars[].key ({raw_key})"
+                                );
+                                invalid_var_key = true;
+                                break;
+                            }
                             vars.push(McmJsonVar {
                                 form: json_str(vo.get("form")),
                                 aux_var: json_str(vo.get("auxVar")),
-                                key: json_f64(vo.get("key"), 0.0).max(0.0) as usize,
+                                key: raw_key as usize,
                                 config_ini: json_str(vo.get("configINI")),
                                 ini_path: json_str(vo.get("iniPath")),
                                 global: json_str(vo.get("global")),
@@ -342,6 +362,9 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
                                 default: json_f64(vo.get("default"), 0.0),
                             });
                         }
+                    }
+                    if invalid_var_key {
+                        continue;
                     }
 
                     let call = opt_obj.get("call").and_then(Json::as_object).and_then(|c| {
@@ -391,11 +414,23 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
     })
 }
 
+/// Decode INI/translation bytes as UTF-8 when valid, falling back to Windows-1252 for
+/// invalid UTF-8 runs so legacy accented text is preserved instead of failing or inserting
+/// replacement characters [design].
+fn decode_ini_bytes(bytes: &[u8]) -> String {
+    fnv_util::text::CodePage::Utf8.decode(bytes)
+}
+
 /// Discover and parse all `Data/MCM/*.json` configs under `data_dir`.
 pub fn discover_mcm_json_mods(data_dir: &Path) -> Vec<McmJsonMod> {
     let mcm_dir = data_dir.join("MCM");
-    let Ok(entries) = std::fs::read_dir(&mcm_dir) else {
-        return Vec::new();
+    let entries = match std::fs::read_dir(&mcm_dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            tracing::warn!("native MCM JSON failed listing {}: {e}", mcm_dir.display());
+            return Vec::new();
+        }
     };
     let trans_dir = mcm_dir.join("Translations");
     let mut paths: Vec<PathBuf> = entries
@@ -407,14 +442,26 @@ pub fn discover_mcm_json_mods(data_dir: &Path) -> Vec<McmJsonMod> {
 
     let mut out = Vec::new();
     for path in paths {
-        let Ok(json_text) = std::fs::read_to_string(&path) else {
-            continue;
+        let json_text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!("native MCM JSON skipped {}: {e}", path.display());
+                continue;
+            }
         };
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
         let trans_path = trans_dir.join(format!("{stem}.ini"));
-        let translations = std::fs::read_to_string(&trans_path)
-            .map(|t| parse_translation_ini(&t))
-            .unwrap_or_default();
+        let translations = match std::fs::read(&trans_path) {
+            Ok(bytes) => parse_translation_ini(&decode_ini_bytes(&bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(e) => {
+                tracing::warn!(
+                    "native MCM JSON failed reading translations {}: {e}",
+                    trans_path.display()
+                );
+                BTreeMap::new()
+            }
+        };
         match parse_mcm_json(&json_text, &translations) {
             Ok(m) => out.push(m),
             Err(e) => tracing::warn!("native MCM JSON skipped {}: {e}", path.display()),
@@ -442,16 +489,20 @@ pub fn discover_mcm_json_mods_from_vfs() -> Vec<McmJsonMod> {
     for name in files {
         let rel = format!("MCM/{name}");
         let Some(bytes) = crate::mod_files::read_data(&rel) else {
+            tracing::warn!("native MCM JSON skipped {rel}: unreadable from VFS");
             continue;
         };
-        let Ok(json_text) = String::from_utf8(bytes) else {
-            continue;
+        let json_text = match String::from_utf8(bytes) {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!("native MCM JSON skipped {rel}: invalid UTF-8 ({e})");
+                continue;
+            }
         };
         let stem = Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
         let trans_rel = format!("MCM/Translations/{stem}.ini");
         let translations = crate::mod_files::read_data(&trans_rel)
-            .and_then(|b| String::from_utf8(b).ok())
-            .map(|t| parse_translation_ini(&t))
+            .map(|b| parse_translation_ini(&decode_ini_bytes(&b)))
             .unwrap_or_default();
         match parse_mcm_json(&json_text, &translations) {
             Ok(m) => out.push(m),
@@ -551,9 +602,12 @@ pub fn requirements_met(
                 }
             }
             McmJsonRequirement::File(rel) => {
-                let clean = rel.replace('\\', "/");
-                let on_disk = data_dir.is_some_and(|dir| dir.join(&clean).exists());
-                if !on_disk && !crate::mod_files::exists(&clean) {
+                let Some(safe_rel) = safe_join(Path::new(""), rel) else {
+                    return false;
+                };
+                let on_disk = data_dir.is_some_and(|dir| dir.join(&safe_rel).exists());
+                let vfs_rel = safe_rel.to_string_lossy().replace('\\', "/");
+                if !on_disk && !crate::mod_files::exists(&vfs_rel) {
                     return false;
                 }
             }
@@ -599,18 +653,37 @@ fn resolve_form(g: &Game<'_>, spec: &str) -> Option<FormId> {
     u32::from_str_radix(s.trim_start_matches("0x"), 16).ok().map(FormId)
 }
 
-fn ini_target_path(config_dir: &Path, save_file: Option<&str>, var: &McmJsonVar) -> Option<PathBuf> {
-    if let Some(p) = &var.ini_path {
-        let trimmed = p.trim();
-        if !trimmed.is_empty() {
-            return Some(config_dir.join(trimmed.replace('\\', "/")));
-        }
-    }
-    let sf = save_file?.trim();
-    if sf.is_empty() {
+/// Resolve a mod-supplied relative path strictly underneath `base`, refusing empty
+/// strings, NUL bytes, `.`, `..`, absolute/UNC paths, drive prefixes, alternate data
+/// streams (`:`), Windows device names, and trailing dots/spaces
+/// ([`crate::mod_files::on_disk`]) [design].
+fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
+    if rel.trim().is_empty() || rel.contains('\0') {
         return None;
     }
-    Some(config_dir.join(sf.replace('\\', "/")))
+    let joined = crate::mod_files::on_disk(base, rel)?;
+    (joined != base).then_some(joined)
+}
+
+fn ini_target_path(config_dir: &Path, save_file: Option<&str>, var: &McmJsonVar) -> Option<PathBuf> {
+    if let Some(p) = &var.ini_path {
+        if !p.trim().is_empty() {
+            let safe = safe_join(config_dir, p);
+            if safe.is_none() {
+                tracing::warn!("native MCM JSON rejected unsafe iniPath {p:?}");
+            }
+            return safe;
+        }
+    }
+    let sf = save_file?;
+    if sf.trim().is_empty() {
+        return None;
+    }
+    let safe = safe_join(config_dir, sf);
+    if safe.is_none() {
+        tracing::warn!("native MCM JSON rejected unsafe saveFile {sf:?}");
+    }
+    safe
 }
 
 /// Parse all numeric `[Section]\nKey=Value` entries from an INI string into a
@@ -664,9 +737,14 @@ impl IniCache {
         let lookup = (section.trim().to_ascii_lowercase(), key.trim().to_ascii_lowercase());
         if !self.files.contains_key(path) {
             self.loads += 1;
-            let parsed = std::fs::read_to_string(path)
-                .map(|t| parse_ini_f64_map(&t))
-                .unwrap_or_default();
+            let parsed = match std::fs::read(path) {
+                Ok(bytes) => parse_ini_f64_map(&decode_ini_bytes(&bytes)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+                Err(e) => {
+                    tracing::warn!("native MCM JSON failed reading {}: {e}", path.display());
+                    BTreeMap::new()
+                }
+            };
             self.files.insert(path.to_path_buf(), parsed);
         }
         self.files.get(path).and_then(|m| m.get(&lookup).copied())
@@ -692,13 +770,25 @@ impl IniCache {
 /// Read a numeric setting from a standard `[Section]\nKey=Value` INI file.
 pub fn read_ini_f64(path: &Path, section_key: &str) -> Option<f64> {
     let (section, key) = section_key.split_once(':')?;
-    let text = std::fs::read_to_string(path).ok()?;
-    let map = parse_ini_f64_map(&text);
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            tracing::warn!("native MCM JSON failed reading {}: {e}", path.display());
+            return None;
+        }
+    };
+    let map = parse_ini_f64_map(&decode_ini_bytes(&bytes));
     map.get(&(section.trim().to_ascii_lowercase(), key.trim().to_ascii_lowercase()))
         .copied()
 }
 
 /// Write or update a numeric setting in a standard `[Section]\nKey=Value` INI file.
+///
+/// Edits raw bytes line-by-line so comments and untouched keys (whether valid UTF-8 or
+/// legacy Windows-1252 bytes) and existing line endings are preserved verbatim. Only
+/// [`std::io::ErrorKind::NotFound`] is treated as a new empty file; all other read errors
+/// are returned without modifying `path` [design].
 pub fn write_ini_f64(path: &Path, section_key: &str, value: f64, decimals: u8) -> std::io::Result<()> {
     let Some((section, key)) = section_key.split_once(':') else {
         return Ok(());
@@ -710,31 +800,69 @@ pub fn write_ini_f64(path: &Path, section_key: &str, value: f64, decimals: u8) -
     } else {
         format!("{:.*}", decimals as usize, value)
     };
-    let existing = std::fs::read_to_string(path).unwrap_or_default();
-    let mut lines: Vec<String> = existing.lines().map(str::to_owned).collect();
+    let existing = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    let newline: &[u8] = if existing.windows(2).any(|w| w == b"\r\n") {
+        b"\r\n"
+    } else {
+        b"\n"
+    };
+    let mut lines: Vec<Vec<u8>> = existing
+        .split_inclusive(|&b| b == b'\n')
+        .map(<[u8]>::to_vec)
+        .collect();
     let mut in_section = false;
     let mut found_section = false;
     let mut section_end = lines.len();
     let mut replaced = false;
 
+    let section_bytes = section.as_bytes();
+    let key_bytes = key.as_bytes();
+
     for (i, raw) in lines.iter_mut().enumerate() {
-        let trimmed = raw.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        let ending_len = if raw.ends_with(b"\r\n") {
+            2
+        } else if raw.ends_with(b"\n") {
+            1
+        } else {
+            0
+        };
+        let content = &raw[..raw.len() - ending_len];
+        let match_content = if i == 0 {
+            content.strip_prefix(b"\xef\xbb\xbf").unwrap_or(content)
+        } else {
+            content
+        };
+        let trimmed = match_content.trim_ascii();
+        if let Some(name) = trimmed.strip_prefix(b"[").and_then(|s| s.strip_suffix(b"]")) {
             if in_section {
                 section_end = i;
                 in_section = false;
             }
-            let name = &trimmed[1..trimmed.len() - 1];
-            if name.eq_ignore_ascii_case(section) {
+            if name.trim_ascii().eq_ignore_ascii_case(section_bytes) {
                 in_section = true;
                 found_section = true;
                 section_end = i + 1;
             }
-        } else if in_section && !trimmed.is_empty() && !trimmed.starts_with([';', '#']) {
+        } else if in_section && !trimmed.is_empty() && !matches!(trimmed.first(), Some(b';' | b'#')) {
             section_end = i + 1;
-            if let Some((k, _)) = trimmed.split_once('=') {
-                if k.trim().eq_ignore_ascii_case(key) {
-                    *raw = format!("{key}={formatted}");
+            if let Some(eq_pos) = trimmed.iter().position(|&b| b == b'=') {
+                if trimmed[..eq_pos].trim_ascii().eq_ignore_ascii_case(key_bytes) {
+                    let ending = &raw[raw.len() - ending_len..];
+                    let mut updated =
+                        Vec::with_capacity(key_bytes.len() + 1 + formatted.len() + ending.len().max(newline.len()));
+                    updated.extend_from_slice(key_bytes);
+                    updated.push(b'=');
+                    updated.extend_from_slice(formatted.as_bytes());
+                    if ending.is_empty() {
+                        updated.extend_from_slice(newline);
+                    } else {
+                        updated.extend_from_slice(ending);
+                    }
+                    *raw = updated;
                     replaced = true;
                     break;
                 }
@@ -743,22 +871,46 @@ pub fn write_ini_f64(path: &Path, section_key: &str, value: f64, decimals: u8) -
     }
 
     if !replaced {
+        let mut entry = Vec::with_capacity(key_bytes.len() + 1 + formatted.len() + newline.len());
+        entry.extend_from_slice(key_bytes);
+        entry.push(b'=');
+        entry.extend_from_slice(formatted.as_bytes());
+        entry.extend_from_slice(newline);
+
         if found_section {
-            lines.insert(section_end, format!("{key}={formatted}"));
-        } else {
-            if !lines.is_empty() && !lines.last().is_some_and(String::is_empty) {
-                lines.push(String::new());
+            if section_end > 0 && !lines[section_end - 1].ends_with(b"\n") {
+                lines[section_end - 1].extend_from_slice(newline);
             }
-            lines.push(format!("[{section}]"));
-            lines.push(format!("{key}={formatted}"));
+            lines.insert(section_end, entry);
+        } else {
+            if let Some(last) = lines.last_mut() {
+                if !last.ends_with(b"\n") {
+                    last.extend_from_slice(newline);
+                }
+                if !last.trim_ascii().is_empty() {
+                    lines.push(newline.to_vec());
+                }
+            }
+            let mut header = Vec::with_capacity(section_bytes.len() + 2 + newline.len());
+            header.push(b'[');
+            header.extend_from_slice(section_bytes);
+            header.push(b']');
+            header.extend_from_slice(newline);
+            lines.push(header);
+            lines.push(entry);
         }
     }
 
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
     }
-    let mut out = lines.join("\n");
-    out.push('\n');
+    let total_len: usize = lines.iter().map(Vec::len).sum();
+    let mut out = Vec::with_capacity(total_len);
+    for line in lines {
+        out.extend_from_slice(&line);
+    }
     std::fs::write(path, out)
 }
 
@@ -874,10 +1026,21 @@ pub fn write_option_value_cached(
     for var in &opt.vars {
         if let (Some(form_s), Some(aux_name)) = (&var.form, &var.aux_var) {
             if let Some(fid) = resolve_form(g, form_s) {
+                let Some(needed_len) = var
+                    .key
+                    .checked_add(1)
+                    .filter(|_| var.key <= MAX_VAR_KEY_INDEX)
+                else {
+                    tracing::warn!(
+                        "native MCM JSON skipped out-of-range AuxVar key {} (max {MAX_VAR_KEY_INDEX})",
+                        var.key
+                    );
+                    continue;
+                };
                 let key = aux_name.to_ascii_lowercase();
                 let elems = g.ext.jip.aux.entry(fid.0).or_default().entry(key).or_default();
-                if elems.len() <= var.key {
-                    elems.resize(var.key + 1, XVal::Num(0.0));
+                if elems.len() < needed_len {
+                    elems.resize(needed_len, XVal::Num(0.0));
                 }
                 elems[var.key] = XVal::Num(value);
             }
@@ -911,63 +1074,95 @@ mod tests {
     use super::*;
 
     const SAMPLE_JSON: &str = r#"{
-        "modName": "EFOV",
+        "modName": "DemoMenu",
         "displayName": "$modDisplayName",
         "description": "$modDescription",
-        "saveFile": "EFOV_Config.ini",
+        "saveFile": "DemoMenu_Config.ini",
         "requirements": [
             { "type": "dll", "file": "jip_nvse" },
-            { "type": "file", "file": "NVSE/plugins/scripts/ln_EFOV.txt" }
+            { "type": "file", "file": "NVSE/plugins/scripts/ln_DemoMenu.txt" }
         ],
         "submenus": {
             "1": {
-                "listTitle": "$FOV",
+                "listTitle": "$Section",
                 "pageTitle": "$modDisplayName",
                 "columns": 1,
                 "enable": 1,
                 "options": {
-                    "1": { "title": "$FOV", "type": 0, "enable": 1 },
+                    "1": { "title": "$Section", "type": 0, "enable": 1 },
                     "2": {
-                        "title": "$1stPersonFOV",
+                        "title": "$PrimaryAngle",
                         "type": 2,
                         "enable": 1,
-                        "mouse": "$1stPersonFOVMouse",
-                        "vars": [ { "form": "00000014", "auxVar": "*_EFOV_FOVP1", "key": 0, "configINI": "FOV:1stPerson", "default": 75 } ],
+                        "mouse": "$PrimaryAngleMouse",
+                        "vars": [ { "form": "00000014", "auxVar": "*_DemoMenu_Val1", "key": 0, "configINI": "View:Primary", "default": 75 } ],
                         "scale": { "valueDecimal": 0, "valueIncrement": 1, "valueMin": 10, "valueMax": 160 },
-                        "call": { "type": "file", "value": "EFOV/EFOV_Update.txt" }
+                        "call": { "type": "file", "value": "DemoMenu/DemoMenu_Update.txt" }
                     }
                 }
             }
         }
     }"#;
 
-    const SAMPLE_INI: &str = "[Translations]\n$modDisplayName=Enhanced FOV\n$modDescription=AIO FOV mod.\n$FOV=FOV\n$1stPersonFOV=1st Person\n$1stPersonFOVMouse=FOV in 1st person.\n";
+    const SAMPLE_INI: &str = "[Translations]\n$modDisplayName=Demo View Menu\n$modDescription=Synthetic test menu config.\n$Section=View\n$PrimaryAngle=Primary Angle\n$PrimaryAngleMouse=Synthetic primary view angle.\n";
 
     #[test]
     fn parses_mcm_extender_json_with_translations_and_ini_roundtrip() {
         let tr = parse_translation_ini(SAMPLE_INI);
         let parsed = parse_mcm_json(SAMPLE_JSON, &tr).expect("parse ok");
-        assert_eq!(parsed.mod_name, "EFOV");
-        assert_eq!(parsed.display_name, "Enhanced FOV");
-        assert_eq!(parsed.save_file.as_deref(), Some("EFOV_Config.ini"));
+        assert_eq!(parsed.mod_name, "DemoMenu");
+        assert_eq!(parsed.display_name, "Demo View Menu");
+        assert_eq!(parsed.save_file.as_deref(), Some("DemoMenu_Config.ini"));
         assert_eq!(parsed.requirements.len(), 2);
         assert_eq!(parsed.submenus.len(), 1);
         let opt = &parsed.submenus[0].options[1];
-        assert_eq!(opt.title, "1st Person");
-        assert_eq!(opt.mouse, "FOV in 1st person.");
+        assert_eq!(opt.title, "Primary Angle");
+        assert_eq!(opt.mouse, "Synthetic primary view angle.");
         assert_eq!(opt.kind, McmOptionType::ScaleInt);
         assert_eq!(opt.scale.as_ref().unwrap().max, 160.0);
-        assert_eq!(opt.call, Some(McmJsonCall::File("EFOV/EFOV_Update.txt".into())));
+        assert_eq!(opt.call, Some(McmJsonCall::File("DemoMenu/DemoMenu_Update.txt".into())));
 
         let tmp = std::env::temp_dir().join(format!("nvf-mcm-json-unit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
-        let ini_path = tmp.join("EFOV_Config.ini");
-        write_ini_f64(&ini_path, "FOV:1stPerson", 90.0, 0).unwrap();
-        assert_eq!(read_ini_f64(&ini_path, "FOV:1stPerson"), Some(90.0));
-        write_ini_f64(&ini_path, "FOV:1stPerson", 105.0, 0).unwrap();
-        assert_eq!(read_ini_f64(&ini_path, "FOV:1stPerson"), Some(105.0));
+        let ini_path = tmp.join("DemoMenu_Config.ini");
+        write_ini_f64(&ini_path, "View:Primary", 90.0, 0).unwrap();
+        assert_eq!(read_ini_f64(&ini_path, "View:Primary"), Some(90.0));
+        write_ini_f64(&ini_path, "View:Primary", 105.0, 0).unwrap();
+        assert_eq!(read_ini_f64(&ini_path, "View:Primary"), Some(105.0));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rejects_out_of_range_or_invalid_var_keys() {
+        let json = format!(
+            r#"{{
+                "modName": "BadKeys",
+                "displayName": "Bad Keys",
+                "submenus": {{
+                    "1": {{
+                        "listTitle": "Test",
+                        "options": {{
+                            "1": {{ "title": "Huge1e12", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": 1e12 }} ] }},
+                            "2": {{ "title": "Saturating1e30", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": 1e30 }} ] }},
+                            "3": {{ "title": "Negative", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": -1 }} ] }},
+                            "4": {{ "title": "Fractional", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": 1.5 }} ] }},
+                            "5": {{ "title": "NaN", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": "NaN" }} ] }},
+                            "6": {{ "title": "Inf", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": "Infinity" }} ] }},
+                            "7": {{ "title": "AboveMax", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": {} }} ] }},
+                            "8": {{ "title": "AtMax", "type": 2, "vars": [ {{ "auxVar": "*_Sample_K", "key": {} }} ] }}
+                        }}
+                    }}
+                }}
+            }}"#,
+            MAX_VAR_KEY_INDEX + 1,
+            MAX_VAR_KEY_INDEX
+        );
+        let parsed = parse_mcm_json(&json, &BTreeMap::new()).expect("mod parses while skipping bad options");
+        let opts = &parsed.submenus[0].options;
+        assert_eq!(opts.len(), 1);
+        assert_eq!(opts[0].title, "AtMax");
+        assert_eq!(opts[0].vars[0].key, MAX_VAR_KEY_INDEX);
     }
 
     #[test]
@@ -1059,6 +1254,172 @@ mod tests {
         assert_eq!(cache.read_f64(&ini_path, "Main:Second"), Some(25.0));
         assert_eq!(cache.read_f64(&ini_path, "Main:First"), Some(99.0));
         assert_eq!(cache.load_count(), 1);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rejects_unsafe_save_file_and_ini_path_escapes() {
+        let base = Path::new("mcm-config-root");
+        let empty_var = McmJsonVar {
+            form: None,
+            aux_var: None,
+            key: 0,
+            config_ini: Some("Main:Val".into()),
+            ini_path: None,
+            global: None,
+            ui_trait: None,
+            num_var: None,
+            default: 0.0,
+        };
+
+        // Safe relative names (including subfolders with `/` or `\`) are accepted.
+        assert_eq!(
+            ini_target_path(base, Some("DemoMenu_Config.ini"), &empty_var),
+            Some(base.join("DemoMenu_Config.ini"))
+        );
+        assert_eq!(
+            ini_target_path(base, Some(r"sub\DemoMenu_Config.ini"), &empty_var),
+            Some(base.join("sub").join("DemoMenu_Config.ini"))
+        );
+
+        let unsafe_paths = [
+            "../../../escape.ini",
+            r"..\..\escape.ini",
+            "sub/../../escape.ini",
+            "..",
+            ".",
+            "./DemoMenu_Config.ini",
+            "/etc/passwd",
+            r"\Windows\win.ini",
+            r"\\server\share\x.ini",
+            r"\\?\C:\x.ini",
+            "C:/Windows/win.ini",
+            r"C:\Windows\win.ini",
+            "C:relative.ini",
+            "x.ini:stream",
+            "x\0.ini",
+            "NUL.ini",
+            "COM1.ini",
+            "trailing.",
+            "trailing ",
+            "",
+            "///",
+        ];
+
+        for bad in unsafe_paths {
+            assert_eq!(
+                ini_target_path(base, Some(bad), &empty_var),
+                None,
+                "saveFile {bad:?} should be rejected"
+            );
+            let mut bad_override = empty_var.clone();
+            bad_override.ini_path = Some(bad.into());
+            // Non-empty unsafe iniPath must fail closed instead of falling back to saveFile.
+            if !bad.trim().is_empty() {
+                assert_eq!(
+                    ini_target_path(base, Some("DemoMenu_Config.ini"), &bad_override),
+                    None,
+                    "iniPath {bad:?} should fail closed without falling back to saveFile"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn write_ini_f64_preserves_non_utf8_and_utf8_bytes_and_line_endings() {
+        let tmp = std::env::temp_dir().join(format!("nvf-mcm-ini-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let ini_crlf = tmp.join("Mixed.ini");
+        let original = b"; caf\xe9 comment\r\n; utf8 \xe2\x98\x85 note\r\n[Main]\r\nfKeep=1.5\r\nfTarget=2.0\r\n";
+        std::fs::write(&ini_crlf, original).unwrap();
+
+        write_ini_f64(&ini_crlf, "Main:fTarget", 3.25, 2).unwrap();
+        let after_update = std::fs::read(&ini_crlf).unwrap();
+        assert_eq!(
+            after_update,
+            b"; caf\xe9 comment\r\n; utf8 \xe2\x98\x85 note\r\n[Main]\r\nfKeep=1.5\r\nfTarget=3.25\r\n"
+        );
+
+        write_ini_f64(&ini_crlf, "Main:fAdded", 7.0, 0).unwrap();
+        let after_insert = std::fs::read(&ini_crlf).unwrap();
+        assert_eq!(
+            after_insert,
+            b"; caf\xe9 comment\r\n; utf8 \xe2\x98\x85 note\r\n[Main]\r\nfKeep=1.5\r\nfTarget=3.25\r\nfAdded=7\r\n"
+        );
+
+        // LF file with BOM and no trailing newline keeps raw bytes and adds a separator cleanly.
+        let ini_lf = tmp.join("NoEofNewline.ini");
+        std::fs::write(&ini_lf, b"\xef\xbb\xbf; caf\xe9 comment\n[Main]\nfKeep=1.5\nfTarget=2.0").unwrap();
+        write_ini_f64(&ini_lf, "Main:fTarget", 4.5, 1).unwrap();
+        assert_eq!(
+            std::fs::read(&ini_lf).unwrap(),
+            b"\xef\xbb\xbf; caf\xe9 comment\n[Main]\nfKeep=1.5\nfTarget=4.5\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn write_ini_f64_propagates_non_not_found_read_errors() {
+        let tmp = std::env::temp_dir().join(format!("nvf-mcm-ini-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let err = write_ini_f64(&tmp, "Main:fTarget", 3.0, 0).expect_err("directory path must fail");
+        assert_ne!(err.kind(), std::io::ErrorKind::NotFound);
+        assert!(tmp.is_dir());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn read_ini_f64_and_cache_read_non_utf8_ini() {
+        let tmp = std::env::temp_dir().join(format!("nvf-mcm-ini-read-latin1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let ini_path = tmp.join("Win1252.ini");
+        std::fs::write(&ini_path, b"; caf\xe9 header\n[Main]\nLabel=Ren\xe9\nfTarget=12.75\n").unwrap();
+
+        assert_eq!(read_ini_f64(&ini_path, "Main:fTarget"), Some(12.75));
+        assert_eq!(read_ini_f64(&ini_path, "Main:Missing"), None);
+
+        let mut cache = IniCache::default();
+        assert_eq!(cache.read_f64(&ini_path, "Main:fTarget"), Some(12.75));
+        assert_eq!(cache.load_count(), 1);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn discover_mcm_json_mods_loads_non_utf8_translation_ini() {
+        let tmp = std::env::temp_dir().join(format!("nvf-mcm-discover-latin1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mcm_dir = tmp.join("MCM");
+        let trans_dir = mcm_dir.join("Translations");
+        std::fs::create_dir_all(&trans_dir).unwrap();
+
+        std::fs::write(
+            mcm_dir.join("DemoMenu.json"),
+            r#"{"modName":"DemoMenu","displayName":"$modDisplayName","description":"$desc","submenus":{}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            trans_dir.join("DemoMenu.ini"),
+            b"[Translations]\n$modDisplayName=Caf\xe9 Menu\n$desc=Pr\xe9f\xe9rence \x80\n",
+        )
+        .unwrap();
+        // Invalid UTF-8 JSON file must be skipped cleanly instead of panicking or dropping DemoMenu.
+        std::fs::write(mcm_dir.join("BadUtf8.json"), b"{\xff}").unwrap();
+
+        let mods = discover_mcm_json_mods(&tmp);
+        assert_eq!(mods.len(), 1);
+        assert_eq!(mods[0].mod_name, "DemoMenu");
+        assert_eq!(mods[0].display_name, "Café Menu");
+        assert_eq!(mods[0].description, "Préférence €");
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

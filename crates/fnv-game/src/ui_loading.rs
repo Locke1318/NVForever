@@ -50,9 +50,10 @@ fn headless_hud(game: &mut Game<'_>) {
         xp_label: text("XPMeter/XPLabel"),
         xp_level_up: text("XPMeter/XPLevelUp"),
         needs,
-        sneak: None,
+        sneak: None, sneak_warning: false,
         prompt_key: None,
         prompt_verb: None,
+        target_crime: false,
         frame: Default::default(),
     };
     let shown = Shown { root: true, corners: true, reticle: true, ..Default::default() };
