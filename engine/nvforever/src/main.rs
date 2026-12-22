@@ -4195,9 +4195,10 @@ fn setup(mut commands: Commands, start: Res<StartPose>) {
         bevy::core_pipeline::prepass::DepthPrepass,
         // The world, the water (which the reflection camera leaves out), the player's
         // first-person arms and seen body, the impact decals (which need this
-        // camera's prepass), JohnnyGuitar PreIS 3D camera overlays, and the volumetric clouds
-        // (this camera alone marches them, #2991).
-        bevy::camera::visibility::RenderLayers::from_layers(&[0, reflection::WATER_LAYER, sky::ARMS_LAYER, sky::BODY_LAYER, decals::DECAL_LAYER, camera_overlay::OVERLAY_PRE_IS_LAYER, volumetric_clouds::VOLUME_LAYER]),
+        // camera's prepass), JohnnyGuitar PreIS 3D camera overlays, the volumetric clouds
+        // (this camera alone marches them, #2991) and photo mode's light markers (this
+        // camera alone too, #7450).
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, reflection::WATER_LAYER, sky::ARMS_LAYER, sky::BODY_LAYER, decals::DECAL_LAYER, camera_overlay::OVERLAY_PRE_IS_LAYER, volumetric_clouds::VOLUME_LAYER, photo_lights::MARKER_LAYER]),
         // On the current seamless doors place's slot (place_layers.rs).
         place_layers::SlotAware,
     )).id();
