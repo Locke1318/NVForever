@@ -6484,7 +6484,7 @@ fn replay_restarts_a_helper_on_a_repeated_stage_without_paying_again() {
 
 #[test]
 fn replay_completion_does_not_claim_a_hosts_live_script_xp() {
-    use fnv_game::coop_rewards::{QuestReward, SCRIPT_XP};
+    use fnv_game::coop_rewards::SCRIPT_XP;
     let f = replay_fixture();
     let mut g = game(&f);
     g.new_game();
@@ -6494,7 +6494,8 @@ fn replay_completion_does_not_claim_a_hosts_live_script_xp() {
     g.start_quest(FormId(QUEST + 3));
     g.cfg.frame_seconds = 0.25;
     g.tick();
-    assert_eq!(g.coop_rewards.due(u64::MAX), [QuestReward { quest: SCRIPT_XP, xp: 7.0, caps: 0 }]);
+    let due: Vec<_> = g.coop_rewards.due(u64::MAX).iter().map(|r| (r.quest, r.xp, r.caps)).collect();
+    assert_eq!(due, [(SCRIPT_XP, 7.0, 0)]);
 }
 
 #[test]
