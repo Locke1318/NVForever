@@ -3250,7 +3250,8 @@ fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: 
         egui::Align2::LEFT_BOTTOM,
         sub_draw,
         sub_font,
-        crate::readable::sub_line(ink, fill),
+        // The plate over a picture is only as solid as `ink` itself needs: no fading there.
+        if pictured { ink } else { crate::readable::sub_line(ink, fill) },
     );
     resp
 }
@@ -11166,6 +11167,49 @@ mod tests {
         assert!(out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(_))));
         // The test never draws, so the font atlas is unused. egui panics if it is dropped dirty.
         out.textures_delta.clear();
+    }
+
+    /// The plate over a theme's button picture is only as solid as the button's label needs, so
+    /// both lines of a big button have to read on it, not only the first (#7134).
+    #[test]
+    fn both_lines_of_a_big_button_read_over_a_picture() {
+        use crate::button_look::{self as look, Look, Pic};
+        let range = crate::theme_picture::Range { lo: [0; 3], hi: [255; 3], alpha_lo: 255, alpha_hi: 255 };
+        let dressed = Look { normal: Pic { id: egui::TextureId::Managed(7), range }, hover: None, pressed: None };
+        for t in theme::THEMES {
+            theme::set_palette(t.palette);
+            for primary in [true, false] {
+                look::set([Some(dressed); 3]);
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(600.0, 200.0))),
+                    ..Default::default()
+                };
+                let mut out = egui::Context::default().run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| big_button(ui, "Play", "new game", primary, 58.0));
+                });
+                look::set([None; 3]);
+                out.textures_delta.clear();
+                let (plate, ink) = if primary { (t.palette.gold, t.palette.on_gold) } else { (t.palette.button, t.palette.text) };
+                let (dark, light) = look::shown_bounds(range, None);
+                let alpha = look::plate_alpha(dark, light, plate, ink);
+                let lines: Vec<Color32> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(line) => Some(line.galley.job.sections[0].format.color),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(lines.len(), 2, "{}: a big button has two lines", t.id);
+                for (n, line) in lines.into_iter().enumerate() {
+                    for back in [dark, light] {
+                        let under = crate::readable::over(back, plate, alpha);
+                        let ratio = theme::contrast(under.blend(line), under);
+                        assert!(ratio >= look::TEXT_RATIO, "{} primary {primary} line {}: {ratio} over {under:?}", t.id, n + 1);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

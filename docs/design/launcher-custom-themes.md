@@ -142,7 +142,7 @@ Save & Apply confirm and the update popup:
 | `accent_text` on `bg`, `panel`, `card`, `button`, `selected` | 4.5:1 |
 | `gold_text` on `bg`, `panel`, `card` | 4.5:1 |
 | `on_gold` on `gold`, `gold_hover`; `on_bad` on `bad` | 4.5:1 |
-| the big buttons' second line on their fill: drawn at 80% (`gamma_multiply(0.8)`) where that keeps 4.5:1, else at full strength (`readable::sub_line`; the built-ins keep 80%) | 4.5:1 |
+| the big buttons' second line on their fill: drawn at 80% (`gamma_multiply(0.8)`) where that keeps 4.5:1, else at full strength (`readable::sub_line`; the built-ins keep 80%); always at full strength over a button picture, because the plate is made for that | 4.5:1 |
 | `bad`, `good`, `loser`, `separator` on `bg`, `panel`, `card` | 4.5:1 |
 | text on the button-picture plate (phase 3) | 4.5:1 |
 | `gold_dim` on `bg`, `panel`, `card`; egui's check and radio marks on button states | 3:1 (warning only) |
@@ -341,8 +341,8 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
   built-in's floor over each picture there. Test pictures are made by the tests; none are committed.
 - Phase 3: the picture schema round-trips with unknown keys; the plate keeps 4.5:1 over the darkest and
   the brightest colour of test-made pictures, for every built-in's colours, with and without a tint, and
-  is absent over a picture easy to read on; themes without pictures draw exactly as before; the three
-  kinds are dressed on a page and nothing else is.
+  is absent over a picture easy to read on; both lines of a big button keep 4.5:1 on it; themes without
+  pictures draw exactly as before; the three kinds are dressed on a page and nothing else is.
 - Android untouched: `android()` and its test stay; all new code is behind the `desktop` feature.
 
 ## Left to the builder
