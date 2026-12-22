@@ -106,7 +106,7 @@ pub struct Gift {
 pub struct QuestReward {
     pub quest: FormId,
     /// Which award this is, the same in its early part, its full amount and a replay of
-    /// either (0: none, script XP). A quest completed again has a new one.
+    /// either (0: none). A quest completed again has a new one, and so has each script XP.
     pub award: u32,
     /// XP as `RewardXP` was given it (before the host's perks changed it).
     pub xp: f64,
@@ -330,6 +330,12 @@ impl RewardLedger {
         std::mem::replace(&mut self.paying, quest)
     }
 
+    /// The number of a new award (never 0).
+    fn next_award(&mut self) -> u32 {
+        self.last_award = self.last_award.wrapping_add(1).max(1);
+        self.last_award
+    }
+
     /// `quest` was completed in `frame`: it takes what was held for it, the gains of the
     /// last [`BEFORE`] frames (held for another quest or not: a result script may pay,
     /// move one quest on and complete another), and those of the next [`AFTER`].
@@ -338,8 +344,7 @@ impl RewardLedger {
             return;
         }
         self.ended.push((quest, false));
-        self.last_award = self.last_award.wrapping_add(1).max(1);
-        let mut r = QuestReward { quest, award: self.last_award, xp: 0.0, caps: 0 };
+        let mut r = QuestReward { quest, award: self.next_award(), xp: 0.0, caps: 0 };
         self.held.retain(|h| {
             let mine = h.quest == quest || h.frame.saturating_add(BEFORE) >= frame;
             if mine {
@@ -423,7 +428,7 @@ impl RewardLedger {
             }
         });
         if loose > 0.0 {
-            out.push(QuestReward { quest: SCRIPT_XP, award: 0, xp: loose, caps: 0 });
+            out.push(QuestReward { quest: SCRIPT_XP, award: self.next_award(), xp: loose, caps: 0 });
         }
         out
     }
@@ -921,7 +926,7 @@ mod tests {
         l.gain(200, 100.0, 0);
         l.gain(200, 0.0, 150);
         l.completed(201, Q1);
-        assert_eq!(l.due(201 + AFTER - 1), [QuestReward { quest: SCRIPT_XP, award: 0, xp: 25.0, caps: 0 }], "only the older script XP while the window is open");
+        assert_eq!(l.due(201 + AFTER - 1), [QuestReward { quest: SCRIPT_XP, award: 2, xp: 25.0, caps: 0 }], "only the older script XP while the window is open");
         // The quest script pays on its next run.
         l.gain(205, 50.0, 25);
         assert_eq!(l.due(201 + AFTER), [QuestReward { quest: Q1, award: 1, xp: 150.0, caps: 175 }]);
@@ -929,7 +934,7 @@ mod tests {
         // Gains after the window are not that quest's: script XP of their own.
         l.gain(400, 10.0, 0);
         l.completed(400 + BEFORE + 1, Q2);
-        assert_eq!(l.due(10_000), [QuestReward { quest: SCRIPT_XP, award: 0, xp: 10.0, caps: 0 }], "a quest that gave nothing has no reward");
+        assert_eq!(l.due(10_000), [QuestReward { quest: SCRIPT_XP, award: 4, xp: 10.0, caps: 0 }], "a quest that gave nothing has no reward");
     }
 
     #[test]
@@ -943,16 +948,16 @@ mod tests {
         l.gain(100, 25.0, 10);
         l.paying(None);
         assert!(l.due(100 + WAIT).is_empty(), "it waits for its quest");
-        assert_eq!(l.due(101 + WAIT), [QuestReward { quest: SCRIPT_XP, award: 0, xp: 25.0, caps: 0 }]);
+        assert_eq!(l.due(101 + WAIT), [QuestReward { quest: SCRIPT_XP, award: 1, xp: 25.0, caps: 0 }]);
         assert!(l.due(5_000).is_empty(), "once");
         // The caps still wait for the quest's completion; the XP went already.
         l.completed(6_000, Q1);
-        assert_eq!(l.due(6_000 + AFTER), [QuestReward { quest: Q1, award: 1, xp: 0.0, caps: 10 }]);
+        assert_eq!(l.due(6_000 + AFTER), [QuestReward { quest: Q1, award: 2, xp: 0.0, caps: 10 }]);
         // XP outside any result script (a quest script's RewardXP): once no completion
         // can claim it.
         l.gain(7_000, 40.0, 0);
         assert!(l.due(7_000 + BEFORE).is_empty());
-        assert_eq!(l.due(7_001 + BEFORE), [QuestReward { quest: SCRIPT_XP, award: 0, xp: 40.0, caps: 0 }]);
+        assert_eq!(l.due(7_001 + BEFORE), [QuestReward { quest: SCRIPT_XP, award: 3, xp: 40.0, caps: 0 }]);
     }
 
     /// Issue #8656: a loose XP gain is paid at once via `SCRIPT_XP` (caps stay held), and
@@ -964,7 +969,7 @@ mod tests {
         l.gain(100, 40.0, 75);
         assert_eq!(
             l.due(100),
-            vec![QuestReward { quest: SCRIPT_XP, award: 0, xp: 40.0, caps: 0 }],
+            vec![QuestReward { quest: SCRIPT_XP, award: 1, xp: 40.0, caps: 0 }],
             "loose XP goes immediately; caps wait for a completion"
         );
         assert!(l.due(105).is_empty(), "not emitted again while still inside BEFORE");
@@ -975,7 +980,7 @@ mod tests {
         l.completed(110, Q1);
         assert_eq!(
             l.early(110),
-            vec![QuestReward { quest: Q1, award: 1, xp: 60.0, caps: 100 }],
+            vec![QuestReward { quest: Q1, award: 2, xp: 60.0, caps: 100 }],
             "early lane carries only unsent XP and full caps"
         );
         assert!(l.due(110).is_empty(), "nothing loose left while completion window is open");
@@ -984,7 +989,7 @@ mod tests {
         l.gain(115, 15.0, 10);
         assert_eq!(
             l.due(110 + AFTER),
-            vec![QuestReward { quest: Q1, award: 1, xp: 75.0, caps: 110 }],
+            vec![QuestReward { quest: Q1, award: 2, xp: 75.0, caps: 110 }],
             "completion pays only unsent XP and all caps"
         );
         assert!(l.due(10_000).is_empty(), "each reward once");
@@ -1001,7 +1006,7 @@ mod tests {
         l.paying(None);
         assert_eq!(
             l.due(100),
-            vec![QuestReward { quest: SCRIPT_XP, award: 0, xp: 25.0, caps: 0 }],
+            vec![QuestReward { quest: SCRIPT_XP, award: 1, xp: 25.0, caps: 0 }],
             "held result-script XP goes at once; caps stay held"
         );
         assert!(l.due(101 + WAIT).is_empty(), "already-sent held XP is not sent again after WAIT");
@@ -1009,12 +1014,12 @@ mod tests {
         l.completed(2_000, Q1);
         assert_eq!(
             l.early(2_000),
-            vec![QuestReward { quest: Q1, award: 1, xp: 0.0, caps: 50 }],
+            vec![QuestReward { quest: Q1, award: 2, xp: 0.0, caps: 50 }],
             "early lane still delivers the held caps"
         );
         assert_eq!(
             l.due(2_000 + AFTER),
-            vec![QuestReward { quest: Q1, award: 1, xp: 0.0, caps: 50 }],
+            vec![QuestReward { quest: Q1, award: 2, xp: 0.0, caps: 50 }],
             "completion excludes already-sent XP and pays caps in full"
         );
 
@@ -1022,7 +1027,7 @@ mod tests {
         l.paying(Some(Q2));
         l.gain(3_000, 35.0, 0);
         l.paying(None);
-        assert_eq!(l.due(3_000), vec![QuestReward { quest: SCRIPT_XP, award: 0, xp: 35.0, caps: 0 }]);
+        assert_eq!(l.due(3_000), vec![QuestReward { quest: SCRIPT_XP, award: 3, xp: 35.0, caps: 0 }]);
         l.completed(3_100, Q2);
         assert!(l.early(3_100).is_empty());
         assert!(l.due(3_100 + AFTER).is_empty());
@@ -1035,7 +1040,7 @@ mod tests {
     fn expired_unclaimed_loose_gains_are_not_sent_twice() {
         let mut l = ledger();
         l.gain(100, 30.0, 20);
-        assert_eq!(l.due(100), vec![QuestReward { quest: SCRIPT_XP, award: 0, xp: 30.0, caps: 0 }]);
+        assert_eq!(l.due(100), vec![QuestReward { quest: SCRIPT_XP, award: 1, xp: 30.0, caps: 0 }]);
         assert!(l.due(100 + BEFORE).is_empty());
         assert!(l.due(101 + BEFORE).is_empty(), "expired loose gain is not sent a second time");
         assert!(l.due(1_000).is_empty());
@@ -1127,7 +1132,7 @@ mod tests {
         // Switching off after an immediate send does not re-send on expiry.
         l.send_loose_now = true;
         l.gain(700, 12.0, 0);
-        assert_eq!(l.due(700), vec![QuestReward { quest: SCRIPT_XP, award: 0, xp: 12.0, caps: 0 }]);
+        assert_eq!(l.due(700), vec![QuestReward { quest: SCRIPT_XP, award: 2, xp: 12.0, caps: 0 }]);
         l.send_loose_now = false;
         assert!(l.due(701 + BEFORE).is_empty(), "already-sent XP is not sent again on expiry");
     }
@@ -1446,6 +1451,25 @@ mod tests {
             }
             assert_eq!(g.player.xp, xp0 + 200.0, "early parts heard: {first_heard}, {second_heard}");
         }
+    }
+
+    /// Script XP heard live and again in a catch-up pays once; two script awards of the same
+    /// amount are two.
+    #[test]
+    fn replayed_script_xp_pays_once_and_equal_script_awards_both_pay() {
+        let mut l = ledger();
+        l.gain(100, 25.0, 0);
+        let mut due = l.due(100);
+        l.gain(101, 25.0, 0);
+        due.extend(l.due(101));
+        assert_eq!(due.len(), 2);
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        let xp0 = g.player.xp;
+        for r in due.iter().chain(&due) {
+            g.take_coop_award(r.quest, r.award, r.xp, r.caps).unwrap();
+        }
+        assert_eq!(g.player.xp, xp0 + 50.0);
     }
 
     /// Paid in two parts or whole, this player's XP factor gives the same total.
