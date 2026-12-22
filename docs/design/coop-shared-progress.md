@@ -132,21 +132,25 @@ reliable `Progress::Reward` for `AFTER` (60) frames so late-paying quest scripts
 To avoid a 1.2–1.4 s delay on guests, the host also sends the XP and caps already known at
 completion immediately on the optional kind-32 extension lane (`features/reward-early.wire`,
 feature `8652` revision `2`, optional; host-only `RewardEarly { quest, award, xp, caps }`,
-16-byte little-endian body, sent in three copies only to guests that negotiated `8652`).
+20-byte little-endian body (`award` is 64-bit), sent in three copies only to guests that negotiated `8652`).
 
 Each completion has an `award` number, the same in the early part, the full reliable
-`Progress::Reward` and a returning player's catch-up; a quest completed again has a new one.
-`TakenRewards` keeps what was paid per award: the early part pays once, the full amount pays
-the rest once, and nothing of the award is paid after that, in whatever order they come. The
-guest's copy of the host's quest stages takes no part in it: story pages travel apart from
-rewards, so the stage held when a reward comes may be an earlier or a later completion's. The
-fraction of an XP point the early part drops after the guest's perks is added to the rest. The
-host starts its numbers from the clock, so a guest that stays through the host's restart does
-not take a new award for an old one.
+`Progress::Reward` and a returning player's catch-up; a quest completed again has a new one, and
+so has each script XP award. Each run of a host starts its numbers at a random 64-bit one, so two
+hosts, or two runs of one, do not give the same number. The guest keeps what it was paid per
+award (`CoopAwards`): the early part pays once, the full amount pays the rest once, and nothing
+of the award is paid after that, in whatever order they come. The guest's copy of the host's
+quest stages takes no part in it: story pages travel apart from rewards, so the stage held when
+a reward comes may be an earlier or a later completion's. The fraction of an XP point the early
+part drops after the guest's perks is added to the rest.
+
+`CoopAwards` is saved with the character, as its XP and caps are, so a guest that loads a save
+is paid what that save lacks and no more. It keeps every award whose full amount has not come,
+and the last 4096 that were paid in full.
 
 The award number goes on the reliable stream (`Progress::Reward` tag 13) only to guests with
 `8652` revision `2`. Any other guest joins as before and gets the plain reward (tag 0) once the
-window closes, deduplicated by quest, stage and amount.
+window closes, deduplicated by quest, stage and amount (script XP is not).
 
 **Immediate script XP (#8656)** [design]: XP that the host's scripts give outside an open
 quest completion (loose gains outside any result script, and gains held for a paying quest's

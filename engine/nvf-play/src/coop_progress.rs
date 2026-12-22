@@ -93,7 +93,7 @@ pub enum Role {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shared {
     /// `award`: the host's number for it (0: none; `fnv_game::coop_rewards::QuestReward`).
-    Reward { quest: u32, award: u32, xp: u32, caps: u32 },
+    Reward { quest: u32, award: u64, xp: u32, caps: u32 },
     Save { stamp: u32, kind: SaveKind },
     Reload { stamp: u32 },
     /// A hand-out of the host's scripts (`fnv_game::coop_rewards`):
@@ -636,7 +636,7 @@ fn take_inbox(
         info!("co-op: {caught_up} catch-up messages from the host");
     }
     // Optional early quest completion rewards from the host (#8652): paid on first receipt
-    // and recorded in TakenRewards so the later reliable Shared::Reward pays only the remainder.
+    // and recorded in CoopAwards so the later reliable Shared::Reward pays only the remainder.
     let early_inbox = std::mem::take(&mut p.early_inbox);
     if p.role == Role::Guest {
         for r in early_inbox {
@@ -658,7 +658,7 @@ fn take_inbox(
             }
             let caps_i32 = r.caps.min(i32::MAX as u32) as i32;
             let taken = match sim.as_deref_mut() {
-                Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_early_reward(quest, r.award, f64::from(r.xp), caps_i32)),
+                Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_early_reward(r.award, f64::from(r.xp), caps_i32)),
                 None => Err("no simulation world".to_string()),
             };
             match taken {
@@ -1127,16 +1127,22 @@ fn holds_script_xp(p: &CoopProgress) -> bool {
     p.returns.away_sitting_out() || p.joint_peers.iter().any(|(id, &(_, on))| on && p.joint_sat_out.get(id).copied().unwrap_or(0) != 0)
 }
 
+/// A new run's ledger. Its award numbers start at a random one: a guest remembers those of
+/// other hosts and of this one's earlier runs.
+fn host_ledger() -> fnv_game::coop_rewards::RewardLedger {
+    let mut l = fnv_game::coop_rewards::RewardLedger::default();
+    l.on = true;
+    l.last_award = nvf_coop::net::new_token();
+    l
+}
+
 /// The host: rewards of the quests it completed, for the guests.
 fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut corner: Option<ResMut<crate::corner_messages::CornerMessages>>) {
     let Some(mut st) = script else { return };
     let Some(rt) = st.rt.as_mut() else { return };
     let host = p.role == Role::Host;
     if rt.game.coop_rewards.on != host {
-        rt.game.coop_rewards = fnv_game::coop_rewards::RewardLedger::default();
-        rt.game.coop_rewards.on = host;
-        // A guest that stayed through this host's restart remembers its last run's awards.
-        rt.game.coop_rewards.last_award = stamp();
+        rt.game.coop_rewards = if host { host_ledger() } else { fnv_game::coop_rewards::RewardLedger::default() };
     }
     // Joint progression (`fnv_game::coop_joint`): a guest tells the host its choice and
     // character once; the host keeps the game's guest list current and sends its offers.
@@ -1797,6 +1803,20 @@ mod tests {
             p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, t0);
             assert!(!p.returns.away_sitting_out());
         }
+    }
+
+    /// Two runs of a host (or two hosts) started at the same moment number the same quest's
+    /// completion apart.
+    #[test]
+    fn two_host_runs_never_give_the_same_award() {
+        let award = || {
+            let mut l = host_ledger();
+            l.gain(1, 100.0, 0);
+            l.completed(1, FormId(0x21A));
+            l.early(1)[0].award
+        };
+        let (a, b) = (award(), award());
+        assert!(a != 0 && b != 0 && a.abs_diff(b) > 1 << 20, "{a:#x} {b:#x}");
     }
 
     /// A reward's corner line names the quest as the player sees it, never by editor ID.

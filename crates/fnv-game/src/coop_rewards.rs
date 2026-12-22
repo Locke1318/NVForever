@@ -62,6 +62,7 @@
 
 use crate::game::Game;
 use fnv_sim::FormId;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Gains this many frames before a completion are its reward (about half a second).
@@ -78,7 +79,8 @@ pub const WAIT: u64 = 900;
 /// The "quest" of script XP no completion claimed (module notes).
 pub const SCRIPT_XP: FormId = FormId(0);
 
-/// Gains held for quests to complete kept at most (the oldest go first).
+/// Gains held for quests to complete kept at most, but for those with unsent XP (the oldest
+/// go first).
 const HELD_MAX: usize = 256;
 
 /// The caps item (main's `caravan::CAPS`).
@@ -107,7 +109,7 @@ pub struct QuestReward {
     pub quest: FormId,
     /// Which award this is, the same in its early part, its full amount and a replay of
     /// either (0: none). A quest completed again has a new one, and so has each script XP.
-    pub award: u32,
+    pub award: u64,
     /// XP as `RewardXP` was given it (before the host's perks changed it).
     pub xp: f64,
     pub caps: i32,
@@ -183,9 +185,9 @@ pub struct RewardLedger {
     /// [observed: buckallobill, in game, FNV 1.4.0.525]) showed neither line on the guest when the line rode the reward [design: a found bug].
     pub ended: Vec<(FormId, bool)>,
     batch: u32,
-    /// The last [`QuestReward::award`] given out. A host starts it where no earlier run of
-    /// its game can have been, so a guest that stayed never takes a new award for an old one.
-    pub last_award: u32,
+    /// The last [`QuestReward::award`] given out. Each run of a host starts it at a random
+    /// 64-bit number, so no two runs or hosts give the same award.
+    pub last_award: u64,
     /// The quest or object script running now outside any result script
     /// ([`RewardLedger::open_script`]).
     scripted: Option<ScriptRun>,
@@ -237,9 +239,14 @@ impl RewardLedger {
         }
         if let Some(q) = self.paying {
             self.held.push(HeldGain { frame, quest: q, xp, xp_sent: 0.0, caps });
-            // Pay of quests that never complete (the freeform ones) is not kept for ever.
+            // Pay of quests that never complete (the freeform ones) is not kept for ever: the
+            // oldest whose XP has gone to the guests goes. Unsent XP goes within [`WAIT`]
+            // (`due`), so it stays.
             if self.held.len() > HELD_MAX {
-                self.held.remove(0);
+                let older = self.held.len() - 1;
+                if let Some(i) = self.held[..older].iter().position(|h| h.xp <= h.xp_sent) {
+                    self.held.remove(i);
+                }
             }
             return;
         }
@@ -331,7 +338,7 @@ impl RewardLedger {
     }
 
     /// The number of a new award (never 0).
-    fn next_award(&mut self) -> u32 {
+    fn next_award(&mut self) -> u64 {
         self.last_award = self.last_award.wrapping_add(1).max(1);
         self.last_award
     }
@@ -437,22 +444,6 @@ impl RewardLedger {
 /// One quest's taken rewards: the host's stage when they were taken, and the `(xp, caps)` pairs.
 type TakenAt = (Option<i32>, BTreeSet<(u32, i32)>);
 
-/// What this guest was paid of one award ([`QuestReward::award`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct Paid {
-    /// Nominal XP and caps, before this player's perks.
-    xp: u32,
-    caps: i32,
-    /// The part of an XP point the early payment dropped, for the rest to add.
-    dropped: f64,
-    /// The full amount came: nothing more of this award is paid.
-    done: bool,
-}
-
-/// Awards remembered at most, the oldest forgotten first: more than the catch-up of a
-/// returning player can hold (nvf-play `Returns::KEEP_MAX`) [design].
-const AWARDS_MAX: usize = 4096;
-
 /// Per-session guard on a co-op guest against taking the same host quest reward twice
 /// within one completion (for example, a live broadcast delivery followed by a `Returns`
 /// catch-up replay after a `LOADING_CAP` pause or transient disconnect).
@@ -462,31 +453,26 @@ const AWARDS_MAX: usize = 4096;
 /// the host's stage for it changes or it restarts after ending, so a genuinely repeatable
 /// quest's later completion is still taken.
 ///
-/// A host that names its awards ([`QuestReward::award`], #8652) is not guessed at by stage:
-/// story pages travel apart from rewards, so the stage held here may be an earlier or a
-/// later completion's. Those are kept per award and no story change clears them.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// For a host that numbers no awards only: numbered ones go by [`CoopAwards`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TakenRewards {
     /// For each quest, the host's stage when its current completion's rewards were taken,
     /// and the `(xp, caps)` pairs already taken at that stage.
     by_quest: BTreeMap<FormId, TakenAt>,
-    /// What was paid of each award, by award (oldest first) and quest.
-    awards: BTreeMap<(u32, FormId), Paid>,
 }
 
 impl TakenRewards {
     /// Whether no rewards have been recorded in this session.
     pub fn is_empty(&self) -> bool {
-        self.by_quest.is_empty() && self.awards.is_empty()
+        self.by_quest.is_empty()
     }
 
     /// Forgets all recorded rewards (leaving a lobby).
     pub fn clear(&mut self) {
         self.by_quest.clear();
-        self.awards.clear();
     }
 
-    /// Forgets `quest`'s rewards recorded by stage (its host stage changed or it restarted).
+    /// Forgets `quest`'s recorded rewards (its host stage changed or it restarted).
     pub fn clear_quest(&mut self, quest: FormId) {
         self.by_quest.remove(&quest);
     }
@@ -542,16 +528,47 @@ impl TakenRewards {
         }
         entry.1.insert((xp, caps));
     }
+}
 
-    /// What was paid of `award` so far.
-    fn paid(&self, quest: FormId, award: u32) -> Paid {
-        self.awards.get(&(award, quest)).copied().unwrap_or_default()
+/// The early part this character was paid of an award.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+struct Paid {
+    /// Nominal XP and caps, before this player's perks.
+    xp: u32,
+    caps: i32,
+    /// The part of an XP point it dropped, for the rest to add.
+    dropped: f64,
+}
+
+/// Finished awards remembered at most, the first finished forgotten first: as many as a
+/// host's stream can bring before a catch-up repeats them (nvf-coop `rel::MAX_UNACKED`)
+/// [design].
+const AWARDS_MAX: usize = 4096;
+
+/// What a co-op guest's character was paid of the awards its hosts numbered
+/// ([`QuestReward::award`], #8652). Not by the host's quest stage: story pages travel apart
+/// from rewards, so the stage held here may be an earlier or a later completion's. Saved
+/// with the character, as its XP and caps are: a load takes both back to the same moment.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CoopAwards {
+    /// Awards whose full amount has not come yet. Never forgotten before it does.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    early: BTreeMap<u64, Paid>,
+    /// Awards paid in full, in the order they were.
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    done: VecDeque<u64>,
+}
+
+impl CoopAwards {
+    pub fn is_empty(&self) -> bool {
+        self.early.is_empty() && self.done.is_empty()
     }
 
-    fn record_paid(&mut self, quest: FormId, award: u32, paid: Paid) {
-        self.awards.insert((award, quest), paid);
-        while self.awards.len() > AWARDS_MAX {
-            self.awards.pop_first();
+    fn finish(&mut self, award: u64) {
+        self.early.remove(&award);
+        self.done.push_back(award);
+        if self.done.len() > AWARDS_MAX {
+            self.done.pop_front();
         }
     }
 }
@@ -574,27 +591,28 @@ impl Game<'_> {
     /// [`Self::take_coop_reward`] for one part of an award: `carry` is the fraction of a
     /// point an earlier part dropped. The XP given, and the fraction this one dropped.
     fn take_coop_reward_part(&mut self, xp: f64, caps: i32, carry: f64) -> Result<(f64, f64), String> {
-        let given = if xp > 0.0 { crate::experience::award_part(self, crate::experience::Source::Script, xp.trunc(), carry) } else { (0.0, 0.0) };
+        // The caps first: when they cannot be added, no XP is given either.
         if caps > 0 {
             let added = self.world.add_item(FormId::PLAYER_REF, CAPS, caps).map_err(|e| e.to_string())?;
             for (item, count) in added {
                 self.emit(crate::trace::EventKind::ItemAdded { to: FormId::PLAYER_REF, item, count, silent: false });
             }
         }
-        Ok(given)
+        Ok(if xp > 0.0 { crate::experience::award_part(self, crate::experience::Source::Script, xp.trunc(), carry) } else { (0.0, 0.0) })
     }
 
-    /// A co-op guest takes the early part of the host's `award` for `quest` (the optional
+    /// A co-op guest takes the early part of the host's `award` (the optional
     /// `RewardEarly` lane, #8652), once and only before the full amount came
     /// ([`Self::take_coop_award`] then pays the rest). The XP given; `None`: nothing taken.
-    pub fn take_coop_early_reward(&mut self, quest: FormId, award: u32, xp: f64, caps: i32) -> Result<Option<f64>, String> {
+    pub fn take_coop_early_reward(&mut self, award: u64, xp: f64, caps: i32) -> Result<Option<f64>, String> {
         let xp = xp.clamp(0.0, f64::from(u32::MAX)).trunc() as u32;
         let caps = caps.max(0);
-        if award == 0 || (xp == 0 && caps == 0) || self.coop_rewards_taken.paid(quest, award) != Paid::default() {
+        let awards = &self.player.coop_awards;
+        if award == 0 || (xp == 0 && caps == 0) || awards.early.contains_key(&award) || awards.done.contains(&award) {
             return Ok(None);
         }
         let (gained, dropped) = self.take_coop_reward_part(f64::from(xp), caps, 0.0)?;
-        self.coop_rewards_taken.record_paid(quest, award, Paid { xp, caps, dropped, done: false });
+        self.player.coop_awards.early.insert(award, Paid { xp, caps, dropped });
         Ok(Some(gained))
     }
 
@@ -602,18 +620,18 @@ impl Game<'_> {
     /// early part paid, once however often it comes (live, and again in a catch-up). The XP
     /// and caps given; `None`: nothing was left to take. A host that names no award (0) goes
     /// by [`Self::take_coop_quest_reward`].
-    pub fn take_coop_award(&mut self, quest: FormId, award: u32, xp: f64, caps: i32) -> Result<Option<(f64, i32)>, String> {
+    pub fn take_coop_award(&mut self, quest: FormId, award: u64, xp: f64, caps: i32) -> Result<Option<(f64, i32)>, String> {
         if award == 0 {
             return Ok(self.take_coop_quest_reward(quest, xp, caps)?.map(|gained| (gained, caps.max(0))));
         }
-        let paid = self.coop_rewards_taken.paid(quest, award);
-        if paid.done {
+        if self.player.coop_awards.done.contains(&award) {
             return Ok(None);
         }
+        let paid = self.player.coop_awards.early.get(&award).copied().unwrap_or_default();
         let xp = (xp.clamp(0.0, f64::from(u32::MAX)).trunc() as u32).saturating_sub(paid.xp);
         let caps = (caps.max(0) - paid.caps).max(0);
         let (gained, _) = self.take_coop_reward_part(f64::from(xp), caps, paid.dropped)?;
-        self.coop_rewards_taken.record_paid(quest, award, Paid { done: true, ..paid });
+        self.player.coop_awards.finish(award);
         Ok((xp > 0 || caps > 0).then_some((gained, caps)))
     }
 
@@ -1104,6 +1122,36 @@ mod tests {
         assert_eq!(sent_caps, 15 + 25 + 35 + 45);
     }
 
+    /// More result-script gains than the ledger keeps while XP waits for its quest: no XP is
+    /// lost, claimed or not, and caps no quest claims still do not pile up.
+    #[test]
+    fn a_full_ledger_loses_no_waiting_xp() {
+        let n = HELD_MAX as u64 + 44;
+        let mut l = ledger();
+        l.send_loose_now = false;
+        let fill = |l: &mut RewardLedger, from: u64| {
+            l.paying(Some(Q1));
+            for f in from..from + n {
+                l.gain(f, 1.0, 1);
+                assert!(l.due(f).is_empty());
+            }
+            l.paying(None);
+        };
+        fill(&mut l, 100);
+        l.completed(100 + n, Q1);
+        assert_eq!(l.due(100 + n + AFTER), [QuestReward { quest: Q1, award: 1, xp: n as f64, caps: n as i32 }]);
+
+        fill(&mut l, 2_000);
+        let sent: f64 = l.due(2_000 + n + WAIT).iter().map(|r| r.xp).sum();
+        assert_eq!(sent, n as f64);
+        l.send_loose_now = true;
+        l.paying(Some(Q2));
+        for f in 5_000..5_000 + n {
+            l.gain(f, 0.0, 1);
+        }
+        assert!(l.held.len() <= n as usize, "{}", l.held.len());
+    }
+
     /// Issue #8656: with `send_loose_now` off (e.g. a guest sitting out a questline),
     /// held and loose XP keep the old hold behaviour and go under the completing quest;
     /// toggling the switch mid-session never double-pays.
@@ -1338,8 +1386,8 @@ mod tests {
         let mut g = guest_game(&data, &forms, &refs);
         g.player.quest_sync.on = Some(false);
         let xp0 = g.player.xp;
-        assert_eq!(g.take_coop_early_reward(Q1, 1, 100.0, 0).unwrap(), Some(100.0));
-        assert_eq!(g.take_coop_early_reward(Q1, 1, 100.0, 0).unwrap(), None, "a second copy pays nothing");
+        assert_eq!(g.take_coop_early_reward(1, 100.0, 0).unwrap(), Some(100.0));
+        assert_eq!(g.take_coop_early_reward(1, 100.0, 0).unwrap(), None, "a second copy pays nothing");
         assert_eq!(g.take_coop_award(Q1, 1, 150.0, 0).unwrap(), Some((50.0, 0)), "the reliable reward pays the rest");
         assert_eq!(g.take_coop_award(Q1, 1, 150.0, 0).unwrap(), None, "a re-fire pays nothing");
         assert_eq!(g.player.xp, xp0 + 150.0);
@@ -1363,21 +1411,20 @@ mod tests {
         let (data, forms, refs) = empty_game();
         let mut g = guest_game(&data, &forms, &refs);
         let xp0 = g.player.xp;
-        assert_eq!(g.take_coop_early_reward(Q1, 7, 100.0, 0).unwrap(), Some(100.0));
-        assert_eq!(g.take_coop_early_reward(Q1, 7, 100.0, 0).unwrap(), None, "a second copy");
+        assert_eq!(g.take_coop_early_reward(7, 100.0, 0).unwrap(), Some(100.0));
+        assert_eq!(g.take_coop_early_reward(7, 100.0, 0).unwrap(), None, "a second copy");
         assert_eq!(g.take_coop_award(Q1, 7, 150.0, 0).unwrap(), Some((50.0, 0)));
         assert_eq!(g.take_coop_award(Q1, 7, 150.0, 0).unwrap(), None, "a catch-up replay");
         assert_eq!(g.player.xp, xp0 + 150.0);
         // All of it early.
-        assert_eq!(g.take_coop_early_reward(Q2, 8, 200.0, 0).unwrap(), Some(200.0));
+        assert_eq!(g.take_coop_early_reward(8, 200.0, 0).unwrap(), Some(200.0));
         assert_eq!(g.take_coop_award(Q2, 8, 200.0, 0).unwrap(), None);
         // None of it early.
         assert_eq!(g.take_coop_award(Q2, 9, 125.0, 0).unwrap(), Some((125.0, 0)));
         assert_eq!(g.player.xp, xp0 + 475.0);
-        // Leaving the lobby forgets them.
-        assert!(!g.coop_rewards_taken.is_empty());
+        // The same character back in the lobby was paid them already.
         g.coop_forget_host_quests();
-        assert!(g.coop_rewards_taken.is_empty());
+        assert_eq!(g.take_coop_award(Q2, 9, 125.0, 0).unwrap(), None);
     }
 
     /// Story pages that arrive between the two parts of an award (an earlier stage, a first
@@ -1388,13 +1435,13 @@ mod tests {
         let mut g = guest_game(&data, &forms, &refs);
         let xp0 = g.player.xp;
         story(&mut g, Q1, 10, false);
-        assert_eq!(g.take_coop_early_reward(Q1, 1, 100.0, 0).unwrap(), Some(100.0));
+        assert_eq!(g.take_coop_early_reward(1, 100.0, 0).unwrap(), Some(100.0));
         story(&mut g, Q1, 20, false);
         story(&mut g, Q1, 30, true);
         assert_eq!(g.take_coop_award(Q1, 1, 150.0, 0).unwrap(), Some((50.0, 0)));
         assert_eq!(g.player.xp, xp0 + 150.0);
 
-        assert_eq!(g.take_coop_early_reward(Q2, 2, 40.0, 0).unwrap(), Some(40.0));
+        assert_eq!(g.take_coop_early_reward(2, 40.0, 0).unwrap(), Some(40.0));
         story(&mut g, Q2, 5, false);
         story(&mut g, Q2, 0, false);
         assert_eq!(g.take_coop_award(Q2, 2, 60.0, 0).unwrap(), Some((20.0, 0)));
@@ -1409,10 +1456,10 @@ mod tests {
         let mut g = guest_game(&data, &forms, &refs);
         let xp0 = g.player.xp;
         assert_eq!(g.take_coop_award(Q1, 1, 150.0, 0).unwrap(), Some((150.0, 0)));
-        assert_eq!(g.take_coop_early_reward(Q1, 1, 100.0, 0).unwrap(), None);
+        assert_eq!(g.take_coop_early_reward(1, 100.0, 0).unwrap(), None);
         story(&mut g, Q1, 30, true);
         story(&mut g, Q1, 0, false);
-        assert_eq!(g.take_coop_early_reward(Q1, 1, 100.0, 0).unwrap(), None);
+        assert_eq!(g.take_coop_early_reward(1, 100.0, 0).unwrap(), None);
         assert_eq!(g.player.xp, xp0 + 150.0);
     }
 
@@ -1437,14 +1484,14 @@ mod tests {
             let mut g = guest_game(&data, &forms, &refs);
             let xp0 = g.player.xp;
             for r in first.iter().filter(|_| first_heard) {
-                g.take_coop_early_reward(r.quest, r.award, r.xp, r.caps).unwrap();
+                g.take_coop_early_reward(r.award, r.xp, r.caps).unwrap();
             }
             // The reset and the second completion's stage come before either full amount.
             story(&mut g, Q1, 100, true);
             story(&mut g, Q1, 0, false);
             story(&mut g, Q1, 100, true);
             for r in second.iter().filter(|_| second_heard) {
-                g.take_coop_early_reward(r.quest, r.award, r.xp, r.caps).unwrap();
+                g.take_coop_early_reward(r.award, r.xp, r.caps).unwrap();
             }
             for r in &due {
                 g.take_coop_award(r.quest, r.award, r.xp, r.caps).unwrap();
@@ -1482,24 +1529,86 @@ mod tests {
             whole.tweaks.xp_multiplier = 0.5;
             parts.tweaks.xp_multiplier = 0.5;
             whole.take_coop_award(Q1, 1, full, 0).unwrap();
-            parts.take_coop_early_reward(Q1, 1, early, 0).unwrap();
+            parts.take_coop_early_reward(1, early, 0).unwrap();
             parts.take_coop_award(Q1, 1, full, 0).unwrap();
             assert_eq!(parts.player.xp, whole.player.xp, "{early} of {full}");
         }
     }
 
-    /// Caps count apart from XP, and the oldest award is forgotten first at the bound.
+    /// Script XP that expired unclaimed, heard live and again in a catch-up, pays once; two
+    /// awards of the same amount are two.
     #[test]
-    fn awards_keep_xp_and_caps_and_stay_bounded() {
-        let mut taken = TakenRewards::default();
-        taken.record_paid(Q1, 1, Paid { xp: 100, caps: 40, ..Paid::default() });
-        assert_eq!(taken.paid(Q1, 1), Paid { xp: 100, caps: 40, ..Paid::default() });
-        assert_eq!(taken.paid(Q2, 1), Paid::default(), "another quest's");
-        for award in 2..=AWARDS_MAX as u32 + 1 {
-            taken.record_paid(Q1, award, Paid { done: true, ..Paid::default() });
+    fn replayed_expired_script_xp_pays_once_and_equal_awards_both_pay() {
+        let mut l = ledger();
+        l.gain(100, 25.0, 0);
+        let mut due = l.due(101 + BEFORE);
+        l.gain(200, 25.0, 0);
+        due.extend(l.due(201 + BEFORE));
+        assert_eq!(due.len(), 2);
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        let xp0 = g.player.xp;
+        for r in due.iter().chain(&due) {
+            g.take_coop_award(r.quest, r.award, r.xp, r.caps).unwrap();
         }
-        assert_eq!(taken.awards.len(), AWARDS_MAX);
-        assert_eq!(taken.paid(Q1, 1), Paid::default());
-        assert!(taken.paid(Q1, 2).done);
+        assert_eq!(g.player.xp, xp0 + 50.0);
+    }
+
+    /// Past the bound the first finished award is forgotten, whatever its number: never the
+    /// newest one, nor an early part whose full amount has not come.
+    #[test]
+    fn a_full_award_record_keeps_the_newest_and_the_unfinished() {
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        let first = 10_001;
+        assert_eq!(g.take_coop_early_reward(first - 1, 100.0, 0).unwrap(), Some(100.0));
+        for award in first..first + AWARDS_MAX as u64 {
+            g.player.coop_awards.finish(award);
+        }
+        // A new run of the host starts lower.
+        let xp0 = g.player.xp;
+        assert_eq!(g.take_coop_early_reward(101, 100.0, 0).unwrap(), Some(100.0));
+        assert_eq!(g.take_coop_award(Q1, 101, 150.0, 0).unwrap(), Some((50.0, 0)));
+        assert_eq!(g.take_coop_award(Q1, 101, 150.0, 0).unwrap(), None);
+        assert_eq!(g.player.xp, xp0 + 150.0);
+        assert_eq!(g.take_coop_award(Q1, first - 1, 150.0, 0).unwrap(), Some((50.0, 0)), "the unfinished one");
+        let awards = &g.player.coop_awards;
+        assert!(awards.early.is_empty());
+        assert_eq!((awards.done.len(), awards.done.front()), (AWARDS_MAX, Some(&(first + 2))));
+    }
+
+    /// The paid early part goes with the character's XP: into a save and back, into the
+    /// guest's own game, and back again with an earlier save.
+    #[test]
+    fn a_loaded_guest_is_paid_only_what_its_save_lacks() {
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        let xp0 = g.player.xp;
+        let own = g.snapshot();
+        assert_eq!(g.take_coop_early_reward(1, 100.0, 0).unwrap(), Some(100.0));
+        let early = g.snapshot();
+        assert_eq!(g.take_coop_award(Q1, 1, 150.0, 0).unwrap(), Some((50.0, 0)));
+        let full = g.snapshot();
+        for (mut saved, rest) in [(own.clone(), Some((150.0, 0))), (early.clone(), Some((50.0, 0))), (own.with_character_of(&early), Some((50.0, 0))), (full, None)] {
+            saved.player = serde_json::from_str(&serde_json::to_string(&saved.player).unwrap()).unwrap();
+            let world = fnv_sim::World::new(&forms, &refs, fnv_sim::SimConfig::default());
+            let mut back = Game::restore(&data, world, crate::game::GameConfig::default(), &saved).unwrap();
+            assert_eq!(back.take_coop_award(Q1, 1, 150.0, 0).unwrap(), rest);
+            assert_eq!(back.player.xp, xp0 + 150.0);
+        }
+    }
+
+    /// Caps that cannot be added (this game has no caps item) give no XP either, so the
+    /// award is still whole when it comes again.
+    #[test]
+    fn a_reward_whose_caps_fail_gives_nothing_and_stays_unpaid() {
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        let xp0 = g.player.xp;
+        assert!(g.take_coop_early_reward(1, 100.0, 5).is_err());
+        assert!(g.take_coop_award(Q1, 1, 150.0, 8).is_err());
+        assert_eq!(g.player.xp, xp0);
+        assert_eq!(g.take_coop_award(Q1, 1, 150.0, 0).unwrap(), Some((150.0, 0)));
+        assert_eq!(g.player.xp, xp0 + 150.0);
     }
 }
