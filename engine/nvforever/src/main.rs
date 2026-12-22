@@ -105,6 +105,7 @@ mod attack_anims;
 mod authored_pose;
 mod cell_buffer;
 mod cell_resets;
+mod change_ticks;
 mod cloud_noise;
 mod cloud_ground_carve;
 mod cloud_shadows;
@@ -3331,6 +3332,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(texture_streaming::TextureStreamingPlugin { read_ini: play_settings, benchmark: benchmarking });
             // The span profile (NVF_PLAY_TEST_PROFILE; nothing without it; profile.rs).
             app.add_plugins(profile::ProfilePlugin);
+            // One line per change-tick check, not one per idle system (change_ticks.rs).
+            app.add_plugins(change_ticks::ChangeTicksPlugin);
             app.add_plugins(frame_telemetry::FrameTelemetryPlugin(args.data().to_path_buf()));
             app.insert_resource(death_cam::DeathCam::with_imod(death_imod)).add_plugins(death_cam::DeathCamPlugin);
             // The player knocked down (player_knockdown.rs).
