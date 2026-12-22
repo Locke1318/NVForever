@@ -105,6 +105,9 @@ pub struct Gift {
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuestReward {
     pub quest: FormId,
+    /// Which award this is, the same in its early part, its full amount and a replay of
+    /// either (0: none, script XP). A quest completed again has a new one.
+    pub award: u32,
     /// XP as `RewardXP` was given it (before the host's perks changed it).
     pub xp: f64,
     pub caps: i32,
@@ -117,23 +120,10 @@ impl QuestReward {
     }
 }
 
-/// The part of a completed quest's reward already known before its [`AFTER`] window
-/// closes, yielded once per completion by [`RewardLedger::early`] for immediate
-/// best-effort delivery on the optional `RewardEarly` lane (#8652).
-#[derive(Debug, Clone, PartialEq)]
-pub struct EarlyReward {
-    pub quest: FormId,
-    pub stage: i32,
-    /// XP as `RewardXP` was given it (before the host's perks changed it).
-    pub xp: f64,
-    pub caps: i32,
-}
-
 /// A completed quest whose reward window is still open inside [`RewardLedger`].
 #[derive(Debug, Clone)]
 struct OpenReward {
     reward: QuestReward,
-    stage: i32,
     until: u64,
     early_sent: bool,
 }
@@ -193,6 +183,9 @@ pub struct RewardLedger {
     /// [observed: buckallobill, in game, FNV 1.4.0.525]) showed neither line on the guest when the line rode the reward [design: a found bug].
     pub ended: Vec<(FormId, bool)>,
     batch: u32,
+    /// The last [`QuestReward::award`] given out. A host starts it where no earlier run of
+    /// its game can have been, so a guest that stayed never takes a new award for an old one.
+    pub last_award: u32,
     /// The quest or object script running now outside any result script
     /// ([`RewardLedger::open_script`]).
     scripted: Option<ScriptRun>,
@@ -212,6 +205,7 @@ impl Default for RewardLedger {
             gifts: Vec::new(),
             ended: Vec::new(),
             batch: 0,
+            last_award: 0,
             scripted: None,
         }
     }
@@ -340,17 +334,12 @@ impl RewardLedger {
     /// last [`BEFORE`] frames (held for another quest or not: a result script may pay,
     /// move one quest on and complete another), and those of the next [`AFTER`].
     pub fn completed(&mut self, frame: u64, quest: FormId) {
-        self.completed_at(frame, quest, 0);
-    }
-
-    /// [`Self::completed`], recording the host quest's `stage` at completion for
-    /// [`Self::early`].
-    pub fn completed_at(&mut self, frame: u64, quest: FormId, stage: i32) {
         if !self.on {
             return;
         }
         self.ended.push((quest, false));
-        let mut r = QuestReward { quest, xp: 0.0, caps: 0 };
+        self.last_award = self.last_award.wrapping_add(1).max(1);
+        let mut r = QuestReward { quest, award: self.last_award, xp: 0.0, caps: 0 };
         self.held.retain(|h| {
             let mine = h.quest == quest || h.frame.saturating_add(BEFORE) >= frame;
             if mine {
@@ -368,7 +357,7 @@ impl RewardLedger {
             }
             !mine
         });
-        self.open.push(OpenReward { reward: r, stage, until: frame + AFTER, early_sent: false });
+        self.open.push(OpenReward { reward: r, until: frame + AFTER, early_sent: false });
     }
 
     /// The part of each open completion's reward already known at `frame` (before its
@@ -376,12 +365,12 @@ impl RewardLedger {
     /// optional `RewardEarly` lane (#8652). Completions that have not yet paid any whole
     /// XP or caps wait so a script paying on a later frame still goes early; completions
     /// whose window has already closed (`until <= frame`) are left for [`Self::due`].
-    pub fn early(&mut self, frame: u64) -> Vec<EarlyReward> {
+    pub fn early(&mut self, frame: u64) -> Vec<QuestReward> {
         let mut out = Vec::new();
         for o in &mut self.open {
             if !o.early_sent && frame < o.until && o.reward.quest != SCRIPT_XP && (o.reward.xp >= 1.0 || o.reward.caps > 0) {
                 o.early_sent = true;
-                out.push(EarlyReward { quest: o.reward.quest, stage: o.stage, xp: o.reward.xp, caps: o.reward.caps });
+                out.push(o.reward.clone());
             }
         }
         out
@@ -434,66 +423,72 @@ impl RewardLedger {
             }
         });
         if loose > 0.0 {
-            out.push(QuestReward { quest: SCRIPT_XP, xp: loose, caps: 0 });
+            out.push(QuestReward { quest: SCRIPT_XP, award: 0, xp: loose, caps: 0 });
         }
         out
     }
 }
 
-/// Per-quest state inside [`TakenRewards`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct QuestRewardGuard {
-    /// The host's stage when its current completion's reliable rewards were taken.
-    stage: Option<i32>,
-    /// `(xp, caps)` pairs already taken via the reliable path at `stage`.
-    taken: BTreeSet<(u32, i32)>,
-    /// Early payment received on the optional `RewardEarly` lane: `(stage, (paid_xp, paid_caps))`.
-    early: Option<(i32, (u32, i32))>,
+/// One quest's taken rewards: the host's stage when they were taken, and the `(xp, caps)` pairs.
+type TakenAt = (Option<i32>, BTreeSet<(u32, i32)>);
+
+/// What this guest was paid of one award ([`QuestReward::award`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Paid {
+    /// Nominal XP and caps, before this player's perks.
+    xp: u32,
+    caps: i32,
+    /// The part of an XP point the early payment dropped, for the rest to add.
+    dropped: f64,
+    /// The full amount came: nothing more of this award is paid.
+    done: bool,
 }
 
-impl QuestRewardGuard {
-    fn is_empty(&self) -> bool {
-        self.taken.is_empty() && self.early.is_none()
-    }
-}
+/// Awards remembered at most, the oldest forgotten first: more than the catch-up of a
+/// returning player can hold (nvf-play `Returns::KEEP_MAX`) [design].
+const AWARDS_MAX: usize = 4096;
 
 /// Per-session guard on a co-op guest against taking the same host quest reward twice
 /// within one completion (for example, a live broadcast delivery followed by a `Returns`
-/// catch-up replay after a `LOADING_CAP` pause or transient disconnect, or an early
-/// `RewardEarly` packet followed by the reliable `Progress::Reward`).
+/// catch-up replay after a `LOADING_CAP` pause or transient disconnect).
 ///
 /// Keyed per quest (`quest != SCRIPT_XP`) by `(host_stage, xp, caps)`, where `host_stage`
-/// is the host's stage for `quest` in [`Game::coop_host_story`], plus an optional early
-/// `(stage, (paid_xp, paid_caps))` record for the optional `RewardEarly` lane (#8652).
-/// Cleared for a quest when the host's stage for it changes or it restarts after ending,
-/// so a genuinely repeatable quest's later completion is still taken.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// is the host's stage for `quest` in [`Game::coop_host_story`]. Cleared for a quest when
+/// the host's stage for it changes or it restarts after ending, so a genuinely repeatable
+/// quest's later completion is still taken.
+///
+/// A host that names its awards ([`QuestReward::award`], #8652) is not guessed at by stage:
+/// story pages travel apart from rewards, so the stage held here may be an earlier or a
+/// later completion's. Those are kept per award and no story change clears them.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct TakenRewards {
-    /// Per-quest taken reliable rewards and early payment records.
-    by_quest: BTreeMap<FormId, QuestRewardGuard>,
+    /// For each quest, the host's stage when its current completion's rewards were taken,
+    /// and the `(xp, caps)` pairs already taken at that stage.
+    by_quest: BTreeMap<FormId, TakenAt>,
+    /// What was paid of each award, by award (oldest first) and quest.
+    awards: BTreeMap<(u32, FormId), Paid>,
 }
 
 impl TakenRewards {
     /// Whether no rewards have been recorded in this session.
     pub fn is_empty(&self) -> bool {
-        self.by_quest.is_empty()
+        self.by_quest.is_empty() && self.awards.is_empty()
     }
 
     /// Forgets all recorded rewards (leaving a lobby).
     pub fn clear(&mut self) {
         self.by_quest.clear();
+        self.awards.clear();
     }
 
-    /// Forgets `quest`'s recorded rewards (its host stage changed or it restarted).
+    /// Forgets `quest`'s rewards recorded by stage (its host stage changed or it restarted).
     pub fn clear_quest(&mut self, quest: FormId) {
         self.by_quest.remove(&quest);
     }
 
     /// Updates `quest`'s guard when the host's story entry for `quest` changes: clears it
-    /// when a previously ended quest restarts or the stage moves away from the recorded
-    /// stage, preserves an early payment when the host's story catches up to that early
-    /// payment's stage, and binds an earlier stage-less record when the first story entry
-    /// arrives already ended.
+    /// when the stage moves or a previously ended quest restarts, and binds an earlier
+    /// stage-less record when the first story entry arrives already ended.
     pub fn note_host_quest_change(
         &mut self,
         quest: FormId,
@@ -501,33 +496,13 @@ impl TakenRewards {
         new: &crate::coop::HostQuestState,
     ) {
         match old {
-            Some(o) if o.ended && !new.ended => {
+            Some(o) if o.stage != new.stage || (o.ended && !new.ended) => {
                 self.clear_quest(quest);
             }
-            Some(o) if o.stage != new.stage => {
-                if let Some(entry) = self.by_quest.get_mut(&quest) {
-                    if entry.stage != Some(new.stage) {
-                        entry.stage = None;
-                        entry.taken.clear();
-                    }
-                    if entry.early.is_some_and(|(s, _)| s != new.stage) {
-                        entry.early = None;
-                    }
-                    if entry.is_empty() {
-                        self.by_quest.remove(&quest);
-                    }
-                }
-            }
             None if new.ended => {
-                if let Some(entry) = self.by_quest.get_mut(&quest) {
-                    if entry.stage.is_none() && !entry.taken.is_empty() {
-                        entry.stage = Some(new.stage);
-                    }
-                    if entry.early.is_some_and(|(s, _)| s != new.stage) {
-                        entry.early = None;
-                    }
-                    if entry.is_empty() {
-                        self.by_quest.remove(&quest);
+                if let Some((stage, _)) = self.by_quest.get_mut(&quest) {
+                    if stage.is_none() {
+                        *stage = Some(new.stage);
                     }
                 }
             }
@@ -546,50 +521,7 @@ impl TakenRewards {
         }
         self.by_quest
             .get(&quest)
-            .is_some_and(|g| g.stage == stage && g.taken.contains(&(xp, caps)))
-    }
-
-    /// Whether an early reward for `(quest, stage)` was already received.
-    pub fn has_early(&self, quest: FormId, stage: i32) -> bool {
-        if quest == SCRIPT_XP {
-            return false;
-        }
-        self.by_quest
-            .get(&quest)
-            .is_some_and(|g| g.early.is_some_and(|(s, _)| s == stage))
-    }
-
-    /// Whether any reliable completion reward for `quest` was already taken at `stage`.
-    pub fn has_any_at(&self, quest: FormId, stage: i32) -> bool {
-        if quest == SCRIPT_XP {
-            return false;
-        }
-        self.by_quest
-            .get(&quest)
-            .is_some_and(|g| g.stage == Some(stage) && !g.taken.is_empty())
-    }
-
-    /// Returns `(early_stage, paid_xp, paid_caps)` when an early payment is held for
-    /// `quest` matching the guest's current `host_state` (same stage, or while the host's
-    /// story has not yet caught up to an ended state).
-    pub fn early_paid(&self, quest: FormId, host_state: Option<&crate::coop::HostQuestState>) -> Option<(i32, u32, i32)> {
-        if quest == SCRIPT_XP {
-            return None;
-        }
-        let (early_stage, (xp, caps)) = self.by_quest.get(&quest)?.early?;
-        let matches = match host_state {
-            Some(s) => s.stage == early_stage || !s.ended,
-            None => true,
-        };
-        matches.then_some((early_stage, xp, caps))
-    }
-
-    /// Records an early payment `(quest, stage) -> (xp, caps)`. No-op for [`SCRIPT_XP`].
-    pub fn record_early(&mut self, quest: FormId, stage: i32, xp: u32, caps: i32) {
-        if quest == SCRIPT_XP {
-            return;
-        }
-        self.by_quest.entry(quest).or_default().early = Some((stage, (xp, caps)));
+            .is_some_and(|(recorded_stage, taken)| *recorded_stage == stage && taken.contains(&(xp, caps)))
     }
 
     /// Records `(quest, stage, xp, caps)` as taken for `stage`. If `quest` had entries
@@ -598,15 +530,24 @@ impl TakenRewards {
         if quest == SCRIPT_XP {
             return;
         }
-        let entry = self.by_quest.entry(quest).or_default();
-        if entry.stage != stage {
-            entry.stage = stage;
-            entry.taken.clear();
-            if entry.early.is_some_and(|(s, _)| Some(s) != stage) {
-                entry.early = None;
-            }
+        let entry = self.by_quest.entry(quest).or_insert_with(|| (stage, BTreeSet::new()));
+        if entry.0 != stage {
+            entry.0 = stage;
+            entry.1.clear();
         }
-        entry.taken.insert((xp, caps));
+        entry.1.insert((xp, caps));
+    }
+
+    /// What was paid of `award` so far.
+    fn paid(&self, quest: FormId, award: u32) -> Paid {
+        self.awards.get(&(award, quest)).copied().unwrap_or_default()
+    }
+
+    fn record_paid(&mut self, quest: FormId, award: u32, paid: Paid) {
+        self.awards.insert((award, quest), paid);
+        while self.awards.len() > AWARDS_MAX {
+            self.awards.pop_first();
+        }
     }
 }
 
@@ -622,75 +563,72 @@ impl Game<'_> {
     /// gives it (this player's perks change it, `crate::experience::award`), and the
     /// caps added as `AddItem` adds them (the "added" note shows). The XP given.
     pub fn take_coop_reward(&mut self, xp: f64, caps: i32) -> Result<f64, String> {
-        let gained = if xp > 0.0 { crate::experience::award(self, crate::experience::Source::Script, xp.trunc()) } else { 0.0 };
+        Ok(self.take_coop_reward_part(xp, caps, 0.0)?.0)
+    }
+
+    /// [`Self::take_coop_reward`] for one part of an award: `carry` is the fraction of a
+    /// point an earlier part dropped. The XP given, and the fraction this one dropped.
+    fn take_coop_reward_part(&mut self, xp: f64, caps: i32, carry: f64) -> Result<(f64, f64), String> {
+        let given = if xp > 0.0 { crate::experience::award_part(self, crate::experience::Source::Script, xp.trunc(), carry) } else { (0.0, 0.0) };
         if caps > 0 {
             let added = self.world.add_item(FormId::PLAYER_REF, CAPS, caps).map_err(|e| e.to_string())?;
             for (item, count) in added {
                 self.emit(crate::trace::EventKind::ItemAdded { to: FormId::PLAYER_REF, item, count, silent: false });
             }
         }
-        Ok(gained)
+        Ok(given)
     }
 
-    /// A co-op guest takes an early completion reward from the host on the optional
-    /// `RewardEarly` lane (#8652): pays `xp` and `caps` on the first receipt for
-    /// `(quest, stage)` and records them in [`TakenRewards`] so the later reliable
-    /// `Progress::Reward` pays only the remainder. Duplicate copies for `(quest, stage)`
-    /// (or an early packet arriving after the reliable completion at `stage` was already
-    /// taken) return `Ok(None)`.
-    pub fn take_coop_early_reward(&mut self, quest: FormId, stage: i32, xp: f64, caps: i32) -> Result<Option<f64>, String> {
-        let xp_key = xp.clamp(0.0, f64::from(u32::MAX)).trunc() as u32;
-        let caps_key = caps.max(0);
-        if quest == SCRIPT_XP || (xp_key == 0 && caps_key == 0) {
+    /// A co-op guest takes the early part of the host's `award` for `quest` (the optional
+    /// `RewardEarly` lane, #8652), once and only before the full amount came
+    /// ([`Self::take_coop_award`] then pays the rest). The XP given; `None`: nothing taken.
+    pub fn take_coop_early_reward(&mut self, quest: FormId, award: u32, xp: f64, caps: i32) -> Result<Option<f64>, String> {
+        let xp = xp.clamp(0.0, f64::from(u32::MAX)).trunc() as u32;
+        let caps = caps.max(0);
+        if award == 0 || (xp == 0 && caps == 0) || self.coop_rewards_taken.paid(quest, award) != Paid::default() {
             return Ok(None);
         }
-        if self.coop_rewards_taken.has_early(quest, stage) || self.coop_rewards_taken.has_any_at(quest, stage) {
-            return Ok(None);
-        }
-        let gained = self.take_coop_reward(f64::from(xp_key), caps_key)?;
-        self.coop_rewards_taken.record_early(quest, stage, xp_key, caps_key);
+        let (gained, dropped) = self.take_coop_reward_part(f64::from(xp), caps, 0.0)?;
+        self.coop_rewards_taken.record_paid(quest, award, Paid { xp, caps, dropped, done: false });
         Ok(Some(gained))
+    }
+
+    /// A co-op guest takes the full amount of the host's `award` for `quest`, less what its
+    /// early part paid, once however often it comes (live, and again in a catch-up). The XP
+    /// and caps given; `None`: nothing was left to take. A host that names no award (0) goes
+    /// by [`Self::take_coop_quest_reward`].
+    pub fn take_coop_award(&mut self, quest: FormId, award: u32, xp: f64, caps: i32) -> Result<Option<(f64, i32)>, String> {
+        if award == 0 {
+            return Ok(self.take_coop_quest_reward(quest, xp, caps)?.map(|gained| (gained, caps.max(0))));
+        }
+        let paid = self.coop_rewards_taken.paid(quest, award);
+        if paid.done {
+            return Ok(None);
+        }
+        let xp = (xp.clamp(0.0, f64::from(u32::MAX)).trunc() as u32).saturating_sub(paid.xp);
+        let caps = (caps.max(0) - paid.caps).max(0);
+        let (gained, _) = self.take_coop_reward_part(f64::from(xp), caps, paid.dropped)?;
+        self.coop_rewards_taken.record_paid(quest, award, Paid { done: true, ..paid });
+        Ok((xp > 0 || caps > 0).then_some((gained, caps)))
     }
 
     /// A co-op guest takes the host's reward for `quest` at most once per completion
     /// ([`TakenRewards`]): returns `Ok(None)` when the same `(quest, host_stage, xp,
     /// caps)` was already taken this session (e.g. a duplicate `Shared::Reward` or a
-    /// catch-up replay alongside a live delivery) or when an early `RewardEarly` payment
-    /// already covered the full amount, and `Ok(Some((gained_xp, caps_paid)))` when a
-    /// non-zero amount (or remainder) was awarded.
+    /// catch-up replay alongside a live delivery), and `Ok(Some(gained))` when awarded.
     ///
     /// Script XP with no quest ([`SCRIPT_XP`]) has no quest stage and is always taken so
     /// repeated identical-amount script awards (such as speech checks) are not blocked.
-    pub fn take_coop_quest_reward_parts(&mut self, quest: FormId, xp: f64, caps: i32) -> Result<Option<(f64, i32)>, String> {
-        let host_state = self.coop_host_story.quests.get(&quest);
-        let stage = host_state.map(|s| s.stage);
+    pub fn take_coop_quest_reward(&mut self, quest: FormId, xp: f64, caps: i32) -> Result<Option<f64>, String> {
+        let stage = self.coop_host_story.quests.get(&quest).map(|s| s.stage);
         let xp_key = xp.clamp(0.0, f64::from(u32::MAX)).trunc() as u32;
         let caps_key = caps.max(0);
         if self.coop_rewards_taken.has(quest, stage, xp_key, caps_key) {
             return Ok(None);
         }
-        if let Some((early_stage, paid_xp, paid_caps)) = self.coop_rewards_taken.early_paid(quest, host_state) {
-            let rem_xp = xp_key.saturating_sub(paid_xp);
-            let rem_caps = caps_key.saturating_sub(paid_caps).max(0);
-            let record_stage = Some(early_stage);
-            if rem_xp == 0 && rem_caps == 0 {
-                self.coop_rewards_taken.record(quest, record_stage, xp_key, caps_key);
-                self.coop_rewards_taken.record_early(quest, early_stage, paid_xp.max(xp_key), paid_caps.max(caps_key));
-                return Ok(None);
-            }
-            let gained = self.take_coop_reward(f64::from(rem_xp), rem_caps)?;
-            self.coop_rewards_taken.record(quest, record_stage, xp_key, caps_key);
-            self.coop_rewards_taken.record_early(quest, early_stage, paid_xp.max(xp_key), paid_caps.max(caps_key));
-            return Ok(Some((gained, rem_caps)));
-        }
         let gained = self.take_coop_reward(xp, caps)?;
         self.coop_rewards_taken.record(quest, stage, xp_key, caps_key);
-        Ok(Some((gained, caps_key)))
-    }
-
-    /// [`Self::take_coop_quest_reward_parts`], returning only the XP gained.
-    pub fn take_coop_quest_reward(&mut self, quest: FormId, xp: f64, caps: i32) -> Result<Option<f64>, String> {
-        Ok(self.take_coop_quest_reward_parts(quest, xp, caps)?.map(|(gained, _)| gained))
+        Ok(Some(gained))
     }
 
     /// Updates the guest's taken-reward guard when the host's story entry for `quest`
@@ -936,7 +874,7 @@ mod tests {
         l.paying(None);
         l.gain(400, 50.0, 0);
         l.completed(400, Q1);
-        assert_eq!(l.due(400 + AFTER), vec![QuestReward { quest: Q1, xp: 50.0, caps: 50 }]);
+        assert_eq!(l.due(400 + AFTER), vec![QuestReward { quest: Q1, award: 1, xp: 50.0, caps: 50 }]);
         // Held caps are given once.
         l.completed(500, Q1);
         assert_eq!(l.due(500 + AFTER), vec![]);
@@ -951,7 +889,7 @@ mod tests {
         l.gain(100, 75.0, 0);
         l.paying(None);
         l.completed(100, Q1);
-        assert_eq!(l.due(100 + AFTER), vec![QuestReward { quest: Q1, xp: 75.0, caps: 25 }]);
+        assert_eq!(l.due(100 + AFTER), vec![QuestReward { quest: Q1, award: 1, xp: 75.0, caps: 25 }]);
         l.completed(300, Q2);
         assert_eq!(l.due(300 + AFTER), vec![]);
     }
@@ -983,15 +921,15 @@ mod tests {
         l.gain(200, 100.0, 0);
         l.gain(200, 0.0, 150);
         l.completed(201, Q1);
-        assert_eq!(l.due(201 + AFTER - 1), [QuestReward { quest: SCRIPT_XP, xp: 25.0, caps: 0 }], "only the older script XP while the window is open");
+        assert_eq!(l.due(201 + AFTER - 1), [QuestReward { quest: SCRIPT_XP, award: 0, xp: 25.0, caps: 0 }], "only the older script XP while the window is open");
         // The quest script pays on its next run.
         l.gain(205, 50.0, 25);
-        assert_eq!(l.due(201 + AFTER), [QuestReward { quest: Q1, xp: 150.0, caps: 175 }]);
+        assert_eq!(l.due(201 + AFTER), [QuestReward { quest: Q1, award: 1, xp: 150.0, caps: 175 }]);
         assert!(l.due(10_000).is_empty(), "each reward once");
         // Gains after the window are not that quest's: script XP of their own.
         l.gain(400, 10.0, 0);
         l.completed(400 + BEFORE + 1, Q2);
-        assert_eq!(l.due(10_000), [QuestReward { quest: SCRIPT_XP, xp: 10.0, caps: 0 }], "a quest that gave nothing has no reward");
+        assert_eq!(l.due(10_000), [QuestReward { quest: SCRIPT_XP, award: 0, xp: 10.0, caps: 0 }], "a quest that gave nothing has no reward");
     }
 
     #[test]
@@ -1005,16 +943,16 @@ mod tests {
         l.gain(100, 25.0, 10);
         l.paying(None);
         assert!(l.due(100 + WAIT).is_empty(), "it waits for its quest");
-        assert_eq!(l.due(101 + WAIT), [QuestReward { quest: SCRIPT_XP, xp: 25.0, caps: 0 }]);
+        assert_eq!(l.due(101 + WAIT), [QuestReward { quest: SCRIPT_XP, award: 0, xp: 25.0, caps: 0 }]);
         assert!(l.due(5_000).is_empty(), "once");
         // The caps still wait for the quest's completion; the XP went already.
         l.completed(6_000, Q1);
-        assert_eq!(l.due(6_000 + AFTER), [QuestReward { quest: Q1, xp: 0.0, caps: 10 }]);
+        assert_eq!(l.due(6_000 + AFTER), [QuestReward { quest: Q1, award: 1, xp: 0.0, caps: 10 }]);
         // XP outside any result script (a quest script's RewardXP): once no completion
         // can claim it.
         l.gain(7_000, 40.0, 0);
         assert!(l.due(7_000 + BEFORE).is_empty());
-        assert_eq!(l.due(7_001 + BEFORE), [QuestReward { quest: SCRIPT_XP, xp: 40.0, caps: 0 }]);
+        assert_eq!(l.due(7_001 + BEFORE), [QuestReward { quest: SCRIPT_XP, award: 0, xp: 40.0, caps: 0 }]);
     }
 
     /// Issue #8656: a loose XP gain is paid at once via `SCRIPT_XP` (caps stay held), and
@@ -1026,7 +964,7 @@ mod tests {
         l.gain(100, 40.0, 75);
         assert_eq!(
             l.due(100),
-            vec![QuestReward { quest: SCRIPT_XP, xp: 40.0, caps: 0 }],
+            vec![QuestReward { quest: SCRIPT_XP, award: 0, xp: 40.0, caps: 0 }],
             "loose XP goes immediately; caps wait for a completion"
         );
         assert!(l.due(105).is_empty(), "not emitted again while still inside BEFORE");
@@ -1034,10 +972,10 @@ mod tests {
         // A completion within BEFORE adds its own XP and caps: early() and due() exclude
         // the 40 XP already paid and keep all caps.
         l.gain(110, 60.0, 25);
-        l.completed_at(110, Q1, 50);
+        l.completed(110, Q1);
         assert_eq!(
             l.early(110),
-            vec![EarlyReward { quest: Q1, stage: 50, xp: 60.0, caps: 100 }],
+            vec![QuestReward { quest: Q1, award: 1, xp: 60.0, caps: 100 }],
             "early lane carries only unsent XP and full caps"
         );
         assert!(l.due(110).is_empty(), "nothing loose left while completion window is open");
@@ -1046,7 +984,7 @@ mod tests {
         l.gain(115, 15.0, 10);
         assert_eq!(
             l.due(110 + AFTER),
-            vec![QuestReward { quest: Q1, xp: 75.0, caps: 110 }],
+            vec![QuestReward { quest: Q1, award: 1, xp: 75.0, caps: 110 }],
             "completion pays only unsent XP and all caps"
         );
         assert!(l.due(10_000).is_empty(), "each reward once");
@@ -1063,20 +1001,20 @@ mod tests {
         l.paying(None);
         assert_eq!(
             l.due(100),
-            vec![QuestReward { quest: SCRIPT_XP, xp: 25.0, caps: 0 }],
+            vec![QuestReward { quest: SCRIPT_XP, award: 0, xp: 25.0, caps: 0 }],
             "held result-script XP goes at once; caps stay held"
         );
         assert!(l.due(101 + WAIT).is_empty(), "already-sent held XP is not sent again after WAIT");
 
-        l.completed_at(2_000, Q1, 100);
+        l.completed(2_000, Q1);
         assert_eq!(
             l.early(2_000),
-            vec![EarlyReward { quest: Q1, stage: 100, xp: 0.0, caps: 50 }],
+            vec![QuestReward { quest: Q1, award: 1, xp: 0.0, caps: 50 }],
             "early lane still delivers the held caps"
         );
         assert_eq!(
             l.due(2_000 + AFTER),
-            vec![QuestReward { quest: Q1, xp: 0.0, caps: 50 }],
+            vec![QuestReward { quest: Q1, award: 1, xp: 0.0, caps: 50 }],
             "completion excludes already-sent XP and pays caps in full"
         );
 
@@ -1084,8 +1022,8 @@ mod tests {
         l.paying(Some(Q2));
         l.gain(3_000, 35.0, 0);
         l.paying(None);
-        assert_eq!(l.due(3_000), vec![QuestReward { quest: SCRIPT_XP, xp: 35.0, caps: 0 }]);
-        l.completed_at(3_100, Q2, 100);
+        assert_eq!(l.due(3_000), vec![QuestReward { quest: SCRIPT_XP, award: 0, xp: 35.0, caps: 0 }]);
+        l.completed(3_100, Q2);
         assert!(l.early(3_100).is_empty());
         assert!(l.due(3_100 + AFTER).is_empty());
         assert!(l.due(5_000).is_empty());
@@ -1097,7 +1035,7 @@ mod tests {
     fn expired_unclaimed_loose_gains_are_not_sent_twice() {
         let mut l = ledger();
         l.gain(100, 30.0, 20);
-        assert_eq!(l.due(100), vec![QuestReward { quest: SCRIPT_XP, xp: 30.0, caps: 0 }]);
+        assert_eq!(l.due(100), vec![QuestReward { quest: SCRIPT_XP, award: 0, xp: 30.0, caps: 0 }]);
         assert!(l.due(100 + BEFORE).is_empty());
         assert!(l.due(101 + BEFORE).is_empty(), "expired loose gain is not sent a second time");
         assert!(l.due(1_000).is_empty());
@@ -1146,14 +1084,14 @@ mod tests {
         l.paying(Some(Q1));
         l.gain(120, 50.0, 0);
         l.paying(None);
-        l.completed_at(120, Q1, 100);
+        l.completed(120, Q1);
         drain(&mut l, 120, &mut sent_xp, &mut sent_caps);
         l.gain(125, 60.0, 45);
         drain(&mut l, 125, &mut sent_xp, &mut sent_caps);
         drain(&mut l, 120 + AFTER, &mut sent_xp, &mut sent_caps);
 
         // Q2 completing later must not re-pay what Q1 already claimed.
-        l.completed_at(300, Q2, 100);
+        l.completed(300, Q2);
         drain(&mut l, 300 + AFTER, &mut sent_xp, &mut sent_caps);
         drain(&mut l, 5_000, &mut sent_xp, &mut sent_caps);
 
@@ -1178,18 +1116,18 @@ mod tests {
         l.gain(490, 15.0, 10);
         assert!(l.due(490).is_empty(), "loose XP waits BEFORE frames while switch is off");
 
-        l.completed_at(500, Q1, 100);
-        assert_eq!(l.early(500), vec![EarlyReward { quest: Q1, stage: 100, xp: 40.0, caps: 60 }]);
+        l.completed(500, Q1);
+        assert_eq!(l.early(500), vec![QuestReward { quest: Q1, award: 1, xp: 40.0, caps: 60 }]);
         assert_eq!(
             l.due(500 + AFTER),
-            vec![QuestReward { quest: Q1, xp: 40.0, caps: 60 }],
+            vec![QuestReward { quest: Q1, award: 1, xp: 40.0, caps: 60 }],
             "completion claims full held and recent XP under Q1"
         );
 
         // Switching off after an immediate send does not re-send on expiry.
         l.send_loose_now = true;
         l.gain(700, 12.0, 0);
-        assert_eq!(l.due(700), vec![QuestReward { quest: SCRIPT_XP, xp: 12.0, caps: 0 }]);
+        assert_eq!(l.due(700), vec![QuestReward { quest: SCRIPT_XP, award: 0, xp: 12.0, caps: 0 }]);
         l.send_loose_now = false;
         assert!(l.due(701 + BEFORE).is_empty(), "already-sent XP is not sent again on expiry");
     }
@@ -1202,7 +1140,7 @@ mod tests {
         l.gain(11, 0.0, 30);
         l.completed(12, Q2);
         l.gain(13, 200.0, 0);
-        assert_eq!(l.due(12 + AFTER), [QuestReward { quest: Q1, xp: 100.0, caps: 30 }, QuestReward { quest: Q2, xp: 200.0, caps: 0 }]);
+        assert_eq!(l.due(12 + AFTER), [QuestReward { quest: Q1, award: 1, xp: 100.0, caps: 30 }, QuestReward { quest: Q2, award: 2, xp: 200.0, caps: 0 }]);
     }
 
     #[test]
@@ -1352,8 +1290,8 @@ mod tests {
         assert!(!taken.has(Q2, Some(0), 100, 50));
     }
 
-    /// `RewardLedger::early` yields each completion's already-known XP/caps once with its
-    /// completion stage, while `RewardLedger::due` still emits the full amount after `AFTER`.
+    /// `RewardLedger::early` yields each completion's already-known XP/caps once
+    /// under its award, while `RewardLedger::due` still emits the full amount after `AFTER`.
     #[test]
     fn ledger_early_yields_known_part_once_while_due_keeps_full_amount() {
         let mut l = ledger();
@@ -1362,11 +1300,11 @@ mod tests {
         l.gain(100, 0.0, 50);
         l.paying(None);
         l.gain(200, 100.0, 0);
-        l.completed_at(201, Q1, 100);
+        l.completed(201, Q1);
 
         assert_eq!(
             l.early(201),
-            vec![EarlyReward { quest: Q1, stage: 100, xp: 100.0, caps: 50 }],
+            vec![QuestReward { quest: Q1, award: 1, xp: 100.0, caps: 50 }],
             "early yields known part immediately"
         );
         assert!(l.early(201).is_empty(), "each completion's early part is yielded once");
@@ -1375,16 +1313,16 @@ mod tests {
         // A quest script adds more XP/caps during the AFTER window: due() carries the FULL sum.
         l.gain(205, 50.0, 25);
         assert!(l.early(205).is_empty(), "early is not emitted a second time");
-        assert_eq!(l.due(201 + AFTER), vec![QuestReward { quest: Q1, xp: 150.0, caps: 75 }]);
+        assert_eq!(l.due(201 + AFTER), vec![QuestReward { quest: Q1, award: 1, xp: 150.0, caps: 75 }]);
 
         // A completion with 0 gains at completion waits; if a script pays on frame + 2, early
         // yields it then (still well before AFTER).
-        l.completed_at(400, Q2, 50);
+        l.completed(400, Q2);
         assert!(l.early(400).is_empty(), "nothing known yet");
         l.gain(402, 75.0, 0);
-        assert_eq!(l.early(402), vec![EarlyReward { quest: Q2, stage: 50, xp: 75.0, caps: 0 }]);
+        assert_eq!(l.early(402), vec![QuestReward { quest: Q2, award: 2, xp: 75.0, caps: 0 }]);
         assert!(l.early(403).is_empty(), "once");
-        assert_eq!(l.due(400 + AFTER), vec![QuestReward { quest: Q2, xp: 75.0, caps: 0 }]);
+        assert_eq!(l.due(400 + AFTER), vec![QuestReward { quest: Q2, award: 2, xp: 75.0, caps: 0 }]);
     }
 
     /// #8656: a guest with quest sync off (design §3 takes every reward then) pays the early
@@ -1395,84 +1333,149 @@ mod tests {
         let mut g = guest_game(&data, &forms, &refs);
         g.player.quest_sync.on = Some(false);
         let xp0 = g.player.xp;
-        let done = crate::coop::HostQuestState { stage: 100, ended: true, ..Default::default() };
-        g.coop_host_story.quests.insert(Q1, done);
-        assert_eq!(g.take_coop_early_reward(Q1, 100, 100.0, 0).unwrap(), Some(100.0));
-        assert_eq!(g.take_coop_early_reward(Q1, 100, 100.0, 0).unwrap(), None, "a second copy pays nothing");
-        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), Some(50.0), "the reliable reward pays the rest");
-        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), None, "a re-fire pays nothing");
+        assert_eq!(g.take_coop_early_reward(Q1, 1, 100.0, 0).unwrap(), Some(100.0));
+        assert_eq!(g.take_coop_early_reward(Q1, 1, 100.0, 0).unwrap(), None, "a second copy pays nothing");
+        assert_eq!(g.take_coop_award(Q1, 1, 150.0, 0).unwrap(), Some((50.0, 0)), "the reliable reward pays the rest");
+        assert_eq!(g.take_coop_award(Q1, 1, 150.0, 0).unwrap(), None, "a re-fire pays nothing");
         assert_eq!(g.player.xp, xp0 + 150.0);
     }
 
-    /// Guest early-reward timing (#8652):
-    /// - early (full or partial) then reliable full pays the full amount once;
-    /// - full without early pays once;
-    /// - three early copies pay once;
-    /// - a re-fired reliable Reward pays zero;
-    /// - a repeatable quest's next completion (stage change / reset) pays again.
+    fn host_quest(stage: i32, ended: bool) -> crate::coop::HostQuestState {
+        crate::coop::HostQuestState { stage, running: !ended, ended, ..Default::default() }
+    }
+
+    /// The host's story entry for `quest` moves on this guest, as a story page moves it.
+    fn story(g: &mut Game, quest: FormId, stage: i32, ended: bool) {
+        let new = host_quest(stage, ended);
+        let old = g.coop_host_story.quests.insert(quest, new.clone());
+        g.coop_note_host_quest_change(quest, old.as_ref(), &new);
+    }
+
+    /// The early part pays once whatever its copies, the full amount pays the rest once,
+    /// and with every early copy lost it pays the whole.
     #[test]
-    fn early_reward_remainder_dedupe_and_repeatable_quest() {
+    fn an_award_pays_its_early_part_then_the_rest_once() {
         let (data, forms, refs) = empty_game();
         let mut g = guest_game(&data, &forms, &refs);
         let xp0 = g.player.xp;
-        let pre = crate::coop::HostQuestState { stage: 50, running: true, ended: false, ..Default::default() };
-        let done = crate::coop::HostQuestState { stage: 100, ended: true, ..Default::default() };
-        let reset = crate::coop::HostQuestState { stage: 0, running: true, ended: false, ..Default::default() };
+        assert_eq!(g.take_coop_early_reward(Q1, 7, 100.0, 0).unwrap(), Some(100.0));
+        assert_eq!(g.take_coop_early_reward(Q1, 7, 100.0, 0).unwrap(), None, "a second copy");
+        assert_eq!(g.take_coop_award(Q1, 7, 150.0, 0).unwrap(), Some((50.0, 0)));
+        assert_eq!(g.take_coop_award(Q1, 7, 150.0, 0).unwrap(), None, "a catch-up replay");
+        assert_eq!(g.player.xp, xp0 + 150.0);
+        // All of it early.
+        assert_eq!(g.take_coop_early_reward(Q2, 8, 200.0, 0).unwrap(), Some(200.0));
+        assert_eq!(g.take_coop_award(Q2, 8, 200.0, 0).unwrap(), None);
+        // None of it early.
+        assert_eq!(g.take_coop_award(Q2, 9, 125.0, 0).unwrap(), Some((125.0, 0)));
+        assert_eq!(g.player.xp, xp0 + 475.0);
+        // Leaving the lobby forgets them.
+        assert!(!g.coop_rewards_taken.is_empty());
+        g.coop_forget_host_quests();
+        assert!(g.coop_rewards_taken.is_empty());
+    }
 
-        // 1. Three early copies arrive BEFORE host story updates (50 -> 100): pays once.
-        g.coop_host_story.quests.insert(Q1, pre.clone());
-        assert_eq!(g.take_coop_early_reward(Q1, 100, 100.0, 0).unwrap(), Some(100.0));
-        assert_eq!(g.take_coop_early_reward(Q1, 100, 100.0, 0).unwrap(), None, "second copy ignored");
-        assert_eq!(g.take_coop_early_reward(Q1, 100, 100.0, 0).unwrap(), None, "third copy ignored");
-        assert_eq!(g.player.xp, xp0 + 100.0);
-
-        // Host story catches up from stage 50 -> 100 (ended): early record for 100 is preserved.
-        g.coop_host_story.quests.insert(Q1, done.clone());
-        g.coop_note_host_quest_change(Q1, Some(&pre), &done);
-
-        // Reliable Reward arrives with full amount (150 XP = 100 early + 50 later): pays only 50 remainder.
-        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), Some(50.0));
+    /// Story pages that arrive between the two parts of an award (an earlier stage, a first
+    /// entry still running, a reset) do not make its early part count again.
+    #[test]
+    fn late_story_stages_between_early_and_full_reward_pay_the_award_once() {
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        let xp0 = g.player.xp;
+        story(&mut g, Q1, 10, false);
+        assert_eq!(g.take_coop_early_reward(Q1, 1, 100.0, 0).unwrap(), Some(100.0));
+        story(&mut g, Q1, 20, false);
+        story(&mut g, Q1, 30, true);
+        assert_eq!(g.take_coop_award(Q1, 1, 150.0, 0).unwrap(), Some((50.0, 0)));
         assert_eq!(g.player.xp, xp0 + 150.0);
 
-        // Re-fired reliable Reward pays zero; late early copy also pays zero.
-        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), None);
-        assert_eq!(g.take_coop_early_reward(Q1, 100, 100.0, 0).unwrap(), None);
+        assert_eq!(g.take_coop_early_reward(Q2, 2, 40.0, 0).unwrap(), Some(40.0));
+        story(&mut g, Q2, 5, false);
+        story(&mut g, Q2, 0, false);
+        assert_eq!(g.take_coop_award(Q2, 2, 60.0, 0).unwrap(), Some((20.0, 0)));
+        assert_eq!(g.player.xp, xp0 + 210.0);
+    }
+
+    /// An early copy that arrives after the full amount pays nothing, with no story entry
+    /// yet or whatever came since.
+    #[test]
+    fn an_early_copy_after_the_full_reward_pays_nothing() {
+        let (data, forms, refs) = empty_game();
+        let mut g = guest_game(&data, &forms, &refs);
+        let xp0 = g.player.xp;
+        assert_eq!(g.take_coop_award(Q1, 1, 150.0, 0).unwrap(), Some((150.0, 0)));
+        assert_eq!(g.take_coop_early_reward(Q1, 1, 100.0, 0).unwrap(), None);
+        story(&mut g, Q1, 30, true);
+        story(&mut g, Q1, 0, false);
+        assert_eq!(g.take_coop_early_reward(Q1, 1, 100.0, 0).unwrap(), None);
         assert_eq!(g.player.xp, xp0 + 150.0);
+    }
 
-        // 2. Early already paid the entire reward (200 XP): reliable full (200 XP) pays 0 and marks taken.
-        g.coop_host_story.quests.insert(Q2, done.clone());
-        assert_eq!(g.take_coop_early_reward(Q2, 100, 200.0, 0).unwrap(), Some(200.0));
-        assert_eq!(g.take_coop_quest_reward(Q2, 200.0, 0).unwrap(), None, "remainder is zero");
-        assert_eq!(g.take_coop_quest_reward(Q2, 200.0, 0).unwrap(), None, "re-fire is zero");
-        assert_eq!(g.player.xp, xp0 + 350.0);
+    /// Two completions of a repeatable quest inside one reward window each pay their own
+    /// amount, whichever early parts arrive; equal amounts are two awards.
+    #[test]
+    fn a_quest_completed_twice_within_one_window_pays_both_awards() {
+        let mut l = ledger();
+        l.gain(100, 100.0, 0);
+        l.completed(100, Q1);
+        let first = l.early(100);
+        l.completed(130, Q1);
+        l.gain(130, 100.0, 0);
+        let second = l.early(130);
+        let due = l.due(130 + AFTER);
+        assert_eq!((first.len(), second.len(), due.len()), (1, 1, 2));
+        assert_eq!((first[0].award, second[0].award), (due[0].award, due[1].award));
+        assert_ne!(due[0].award, due[1].award);
 
-        // 3. Repeatable quest Q1 resets (100 ended -> 0 running) and completes at 100 again: pays again.
-        g.coop_host_story.quests.insert(Q1, reset.clone());
-        g.coop_note_host_quest_change(Q1, Some(&done), &reset);
-        assert_eq!(g.take_coop_early_reward(Q1, 100, 150.0, 0).unwrap(), Some(150.0));
-        g.coop_host_story.quests.insert(Q1, done.clone());
-        g.coop_note_host_quest_change(Q1, Some(&reset), &done);
-        assert_eq!(g.take_coop_quest_reward(Q1, 150.0, 0).unwrap(), None, "full already paid early");
-        assert_eq!(g.player.xp, xp0 + 500.0);
+        for (first_heard, second_heard) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (data, forms, refs) = empty_game();
+            let mut g = guest_game(&data, &forms, &refs);
+            let xp0 = g.player.xp;
+            for r in first.iter().filter(|_| first_heard) {
+                g.take_coop_early_reward(r.quest, r.award, r.xp, r.caps).unwrap();
+            }
+            // The reset and the second completion's stage come before either full amount.
+            story(&mut g, Q1, 100, true);
+            story(&mut g, Q1, 0, false);
+            story(&mut g, Q1, 100, true);
+            for r in second.iter().filter(|_| second_heard) {
+                g.take_coop_early_reward(r.quest, r.award, r.xp, r.caps).unwrap();
+            }
+            for r in &due {
+                g.take_coop_award(r.quest, r.award, r.xp, r.caps).unwrap();
+            }
+            assert_eq!(g.player.xp, xp0 + 200.0, "early parts heard: {first_heard}, {second_heard}");
+        }
+    }
 
-        // 4. Full without any early part (all early copies lost / old host) on a new stage pays once.
-        let stage200 = crate::coop::HostQuestState { stage: 200, ended: true, ..Default::default() };
-        g.coop_host_story.quests.insert(Q1, stage200.clone());
-        g.coop_note_host_quest_change(Q1, Some(&done), &stage200);
-        assert_eq!(g.take_coop_quest_reward(Q1, 125.0, 0).unwrap(), Some(125.0));
-        assert_eq!(g.take_coop_quest_reward(Q1, 125.0, 0).unwrap(), None);
-        // A late UDP early copy arriving after reliable completion at stage 200 pays zero.
-        assert_eq!(g.take_coop_early_reward(Q1, 200, 125.0, 0).unwrap(), None);
-        assert_eq!(g.player.xp, xp0 + 625.0);
+    /// Paid in two parts or whole, this player's XP factor gives the same total.
+    #[test]
+    fn an_early_part_does_not_change_the_xp_credited() {
+        let (data, forms, refs) = empty_game();
+        for (early, full) in [(1.0, 2.0), (101.0, 202.0), (3.0, 3.0), (1.0, 4.0)] {
+            let mut whole = guest_game(&data, &forms, &refs);
+            let mut parts = guest_game(&data, &forms, &refs);
+            whole.tweaks.xp_multiplier = 0.5;
+            parts.tweaks.xp_multiplier = 0.5;
+            whole.take_coop_award(Q1, 1, full, 0).unwrap();
+            parts.take_coop_early_reward(Q1, 1, early, 0).unwrap();
+            parts.take_coop_award(Q1, 1, full, 0).unwrap();
+            assert_eq!(parts.player.xp, whole.player.xp, "{early} of {full}");
+        }
+    }
 
-        // 5. TakenRewards early caps + saturation check directly.
+    /// Caps count apart from XP, and the oldest award is forgotten first at the bound.
+    #[test]
+    fn awards_keep_xp_and_caps_and_stay_bounded() {
         let mut taken = TakenRewards::default();
-        taken.record_early(Q1, 100, 100, 40);
-        assert!(taken.has_early(Q1, 100));
-        assert_eq!(taken.early_paid(Q1, Some(&done)), Some((100, 100, 40)));
-        // Moving host stage to 200 clears early for 100.
-        taken.note_host_quest_change(Q1, Some(&done), &stage200);
-        assert!(!taken.has_early(Q1, 100));
-        assert_eq!(taken.early_paid(Q1, Some(&stage200)), None);
+        taken.record_paid(Q1, 1, Paid { xp: 100, caps: 40, ..Paid::default() });
+        assert_eq!(taken.paid(Q1, 1), Paid { xp: 100, caps: 40, ..Paid::default() });
+        assert_eq!(taken.paid(Q2, 1), Paid::default(), "another quest's");
+        for award in 2..=AWARDS_MAX as u32 + 1 {
+            taken.record_paid(Q1, award, Paid { done: true, ..Paid::default() });
+        }
+        assert_eq!(taken.awards.len(), AWARDS_MAX);
+        assert_eq!(taken.paid(Q1, 1), Paid::default());
+        assert!(taken.paid(Q1, 2).done);
     }
 }

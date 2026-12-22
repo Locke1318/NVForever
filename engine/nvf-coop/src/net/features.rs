@@ -12,7 +12,8 @@ pub(super) const PARTY_GUEST_MENU: u32 = 8122;
 pub(super) const ITEM_USE: u32 = 7758;
 pub(super) const CHAT: u32 = 8124;
 /// Early quest completion rewards (#8652): host-only [`super::Msg::RewardEarly`] on the
-/// kind-32 lane, sent in three copies so guests get quest XP/caps at once.
+/// kind-32 lane, sent in three copies so guests get quest XP/caps at once, and the award
+/// number on the reliable [`crate::progress::Progress::Reward`] that pays the rest.
 pub(super) const REWARD_EARLY: u32 = 8652;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));

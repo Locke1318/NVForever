@@ -92,7 +92,8 @@ pub enum Role {
 /// Shared progression between the games (nvf-coop `progress::Progress`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shared {
-    Reward { quest: u32, xp: u32, caps: u32 },
+    /// `award`: the host's number for it (0: none; `fnv_game::coop_rewards::QuestReward`).
+    Reward { quest: u32, award: u32, xp: u32, caps: u32 },
     Save { stamp: u32, kind: SaveKind },
     Reload { stamp: u32 },
     /// A hand-out of the host's scripts (`fnv_game::coop_rewards`):
@@ -640,11 +641,11 @@ fn take_inbox(
             }
             let caps_i32 = r.caps.min(i32::MAX as u32) as i32;
             let taken = match sim.as_deref_mut() {
-                Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_early_reward(quest, r.stage, f64::from(r.xp), caps_i32)),
+                Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_early_reward(quest, r.award, f64::from(r.xp), caps_i32)),
                 None => Err("no simulation world".to_string()),
             };
             match taken {
-                Ok(None) => info!("co-op: the host's early reward for {name} (stage {}, {} XP, {} caps): already taken", r.stage, r.xp, r.caps),
+                Ok(None) => info!("co-op: the host's early reward for {name} (award {}, {} XP, {} caps): already taken", r.award, r.xp, r.caps),
                 Ok(Some(gained)) => {
                     let shown = rt.game.data.quests.get(&quest).and_then(|d| d.name.clone()).filter(|n| !n.trim().is_empty());
                     say(&mut corner, reward_line(&host, shown.as_deref(), gained, r.caps));
@@ -655,7 +656,7 @@ fn take_inbox(
     }
     for (id, what) in inbox {
         match what {
-            Shared::Reward { quest, xp, caps } if p.role == Role::Guest && id == 0 => {
+            Shared::Reward { quest, award, xp, caps } if p.role == Role::Guest && id == 0 => {
                 let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
                     warn!("co-op: a quest reward came before the scripts run: {xp} XP, {caps} caps lost");
                     continue;
@@ -679,7 +680,7 @@ fn take_inbox(
                 // never reached its Pip-Boy [design: a found bug]).
                 let caps_i32 = caps.min(i32::MAX as u32) as i32;
                 let taken = match sim.as_deref_mut() {
-                    Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_quest_reward_parts(FormId(quest), xp as f64, caps_i32)),
+                    Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_award(FormId(quest), award, xp as f64, caps_i32)),
                     None => Err("no simulation world".to_string()),
                 };
                 match taken {
@@ -1108,6 +1109,8 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
     if rt.game.coop_rewards.on != host {
         rt.game.coop_rewards = fnv_game::coop_rewards::RewardLedger::default();
         rt.game.coop_rewards.on = host;
+        // A guest that stayed through this host's restart remembers its last run's awards.
+        rt.game.coop_rewards.last_award = stamp();
     }
     // Joint progression (`fnv_game::coop_joint`): a guest tells the host its choice and
     // character once; the host keeps the game's guest list current and sends its offers.
@@ -1215,14 +1218,14 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
         } else {
             info!("co-op: {} completed: {} XP and {} caps to the guests", rt.game.data.name(r.quest), r.xp, r.caps);
         }
-        p.outbox.push(Shared::Reward { quest: r.quest.0, xp: r.xp.max(0.0) as u32, caps: r.caps.max(0) as u32 });
+        p.outbox.push(Shared::Reward { quest: r.quest.0, award: r.award, xp: r.xp.max(0.0) as u32, caps: r.caps.max(0) as u32 });
     }
     for r in rt.game.coop_rewards.early(rt.game.frame) {
         let xp = r.xp.clamp(0.0, f64::from(u32::MAX)).trunc() as u32;
         let caps = r.caps.max(0) as u32;
         if xp > 0 || caps > 0 {
-            info!("co-op: {} completed (early, stage {}): {} XP and {} caps to the guests", rt.game.data.name(r.quest), r.stage, xp, caps);
-            p.early_outbox.push(nvf_coop::reward_early::RewardEarly { quest: r.quest.0, stage: r.stage, xp, caps });
+            info!("co-op: {} completed (early, award {}): {} XP and {} caps to the guests", rt.game.data.name(r.quest), r.award, xp, caps);
+            p.early_outbox.push(nvf_coop::reward_early::RewardEarly { quest: r.quest.0, award: r.award, xp, caps });
         }
     }
     // Kept for the players away, and the host warned while one dropped just now.
@@ -1709,7 +1712,7 @@ mod tests {
         let w = r.record(&stage(40, vec![5, 10, 20, 30]), name, t0 + Duration::from_secs(10));
         assert_eq!(w, vec!["Rowan dropped 10 s ago: they get Bye Bye Love when they are back".to_string()]);
         assert!(r.record(&stage(50, vec![5, 10, 20, 30, 40]), name, t0 + Duration::from_secs(12)).is_empty(), "once per quest");
-        assert!(r.record(&Shared::Reward { quest: 0x19, xp: 100, caps: 0 }, name, t0 + Duration::from_secs(70)).is_empty(), "past the minute: no warning");
+        assert!(r.record(&Shared::Reward { quest: 0x19, award: 5, xp: 100, caps: 0 }, name, t0 + Duration::from_secs(70)).is_empty(), "past the minute: no warning");
         assert!(r.record(&Shared::Save { stamp: 1, kind: SaveKind::Auto }, name, t0).is_empty());
         // Back with a new id (a new join, same character): all three, in order, for it alone.
         let joint2: BTreeMap<u8, (u64, bool)> = [(3, (0xAAAA, true)), (2, (0xBBBB, true))].into();
@@ -1721,7 +1724,7 @@ mod tests {
         assert_eq!(back[0].id, 3);
         let to3 = |w: Shared| Shared::For { to: 3, what: Box::new(w) };
         let st = |s: i32, prior: Vec<i32>| Shared::Stage { quest: 0x21A, stage: s, line: 0, line_end: false, prior, to: 0b1000 };
-        assert_eq!(back[0].items, vec![to3(st(40, vec![5, 10, 20, 30])), to3(st(50, vec![5, 10, 20, 30, 40])), to3(Shared::Reward { quest: 0x19, xp: 100, caps: 0 })]);
+        assert_eq!(back[0].items, vec![to3(st(40, vec![5, 10, 20, 30])), to3(st(50, vec![5, 10, 20, 30, 40])), to3(Shared::Reward { quest: 0x19, award: 5, xp: 100, caps: 0 })]);
         assert_eq!(r.away(), 0);
         // Back without sharing quest progress: rewards only.
         let (_, _) = r.track(&joint2, &[2].into(), &names2, t0);

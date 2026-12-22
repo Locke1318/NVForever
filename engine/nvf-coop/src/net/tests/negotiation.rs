@@ -948,7 +948,7 @@ fn mixed_builds_share_state_and_only_send_negotiated_reward_early() {
         let both = host_early && guest_early && !rev_mismatch;
         assert_eq!(host.supports(addr(2), features::REWARD_EARLY), both);
         assert_eq!(guest.supports(addr(1), features::REWARD_EARLY), both);
-        let r = RewardEarly { quest: 0x0010_4C1D, stage: 100, xp: 250, caps: 50 };
+        let r = RewardEarly { quest: 0x0010_4C1D, award: 100, xp: 250, caps: 50 };
         let before = host.sent.borrow().clone();
         assert!(host.send_reward_early(r));
         assert!(!guest.send_reward_early(r), "host-only message");
@@ -983,7 +983,7 @@ fn mixed_lobby_sends_reward_early_only_to_agreed_guest_and_drops_unagreed_receiv
     assert_eq!(unsupported.id(), Some(2));
     assert!(host.supports(addr(2), features::REWARD_EARLY));
     assert!(!host.supports(addr(3), features::REWARD_EARLY));
-    let r = RewardEarly { quest: 0x0010_4C1D, stage: 100, xp: 300, caps: 25 };
+    let r = RewardEarly { quest: 0x0010_4C1D, award: 100, xp: 300, caps: 25 };
     let sent_to_unsupported = host.sent.borrow().get(&addr(3)).copied();
     assert!(host.send_reward_early(r));
     assert_eq!(host.sent.borrow().get(&addr(3)).copied(), sent_to_unsupported, "no bytes sent to unsupported guest");
@@ -999,4 +999,56 @@ fn mixed_lobby_sends_reward_early_only_to_agreed_guest_and_drops_unagreed_receiv
     host.handle(&raw, addr(3), now);
     assert_eq!(host.bad_messages(2), bad);
     assert!(reward_earlies(&host.take_events()).is_empty());
+}
+
+/// A lobby of a guest with award numbers, one without the feature and one of another
+/// revision of it: each gets every reward once, live and in a catch-up, in the form it reads.
+#[test]
+fn a_reward_names_its_award_only_to_a_guest_that_agreed() {
+    use crate::progress::Progress;
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let mut guests = [guest(&hub, 2), guest(&hub, 3), guest(&hub, 4)];
+    guests[1].offer.without_reward_early();
+    guests[2].offer.bump_revision(features::REWARD_EARLY);
+    let mut now = Instant::now();
+    guests.iter_mut().for_each(|g| g.tick(now));
+    host.tick(now);
+    guests.iter_mut().for_each(|g| g.tick(now));
+    let reward = |award| Progress::Reward { quest: 0x0010_4C1D, award, xp: 150, caps: 25 };
+    let caught_up = |to, award| Progress::For { to, what: Box::new(reward(award)) };
+    assert!(host.send_reliable(None, reward(9).encode()));
+    for to in 1..=3 {
+        assert!(host.send_reliable(Some(to), caught_up(to, 9).encode()));
+    }
+    now += Duration::from_millis(10);
+    host.tick(now);
+    for (g, (to, award)) in guests.iter_mut().zip([(1, 9), (2, 0), (3, 0)]) {
+        g.tick(now);
+        assert_eq!(g.id(), Some(to));
+        let got: Vec<_> = g.take_events().into_iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item) } else { None }).collect();
+        assert_eq!(got, vec![reward(award).encode(), caught_up(to, award).encode()], "guest {to}");
+    }
+}
+
+/// A numbered reward on a link that did not agree to it is dropped, and what follows is not.
+#[test]
+fn an_unagreed_numbered_reward_is_dropped_and_the_stream_goes_on() {
+    use crate::progress::Progress;
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let mut guest = guest(&hub, 2);
+    guest.offer.without_reward_early();
+    let mut now = Instant::now();
+    guest.tick(now);
+    host.tick(now);
+    guest.tick(now);
+    let after = Progress::Reload { stamp: 1 }.encode();
+    assert!(host.peers[0].rel.push(Progress::Reward { quest: 1, award: 1, xp: 1, caps: 0 }.encode()));
+    assert!(host.peers[0].rel.push(after.clone()));
+    now += Duration::from_millis(10);
+    host.tick(now);
+    guest.tick(now);
+    let got: Vec<_> = guest.take_events().into_iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item) } else { None }).collect();
+    assert_eq!(got, vec![after]);
 }

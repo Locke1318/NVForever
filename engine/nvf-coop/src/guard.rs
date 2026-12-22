@@ -1217,7 +1217,7 @@ mod tests {
         use crate::reward_early::RewardEarly;
         let mut g = Guard::default();
         let now = Instant::now();
-        let mut msg = Msg::RewardEarly(RewardEarly { quest: 0x0010_4C1D, stage: 100, xp: 250, caps: 50 });
+        let mut msg = Msg::RewardEarly(RewardEarly { quest: 0x0010_4C1D, award: 100, xp: 250, caps: 50 });
         assert_eq!(check(&mut g, &mut msg, now), refused(Reason::HostOnly));
         assert_eq!(g.bad(1), 1);
         assert_eq!(g.stats().dropped, vec![(Kind::RewardEarly, Reason::HostOnly, 1)]);
