@@ -1876,15 +1876,19 @@ struct Peer {
     /// The space the puppet was drawn in.
     drawn_in: Option<Place>,
     failed: bool,
-    /// The attack and reload counters played up to (None until the first state: those
-    /// before it are not played).
-    played: Option<(u16, u16)>,
+    /// The attack counter played up to (None until the first drawable state).
+    played_attack: Option<u16>,
+    /// Reload counter at the last drawable state in this visit.
+    seen_reload: Option<u16>,
     /// The block-hit count played up to (None until the first state).
     blocked: Option<u8>,
     /// When its last attack was played (seconds of `Time`).
     attacked_at: Option<f32>,
-    /// When its last non-melee reload started (seconds of `Time`).
-    reloaded_at: Option<f32>,
+    /// The drawn gun that started the latest reload and when it started (seconds of `Time`).
+    reload_hold: Option<(FormId, f32)>,
+    /// Its game started again: the next state is a new run's, whose reload counter says
+    /// nothing against the old one's.
+    counts_anew: bool,
     /// Its look, once heard: `Some(None)` for the player record's own (no character
     /// creator look).
     look: Option<Option<Look>>,
@@ -1919,20 +1923,27 @@ struct Peer {
 }
 
 impl Peer {
-    /// Play at most one of each new action. The first state only establishes the counters.
-    fn new_actions(&mut self, attacks: u16, reloads: u16, melee: bool, now: f32) -> (bool, bool) {
-        let Some((a, r)) = self.played.replace((attacks, reloads)) else {
-            return (false, false);
-        };
-        let attacked = attacks != a;
-        let reloaded = reloads != r && !melee;
+    /// Play at most one of each new action. With no baseline, only record the counter. `gun`
+    /// is the gun drawn now: only one can start a reload, and its pose hold ends with it.
+    fn new_actions(&mut self, attacks: u16, reloads: u16, gun: Option<FormId>, now: f32) -> (bool, bool) {
+        let attacked = self.played_attack.replace(attacks).is_some_and(|a| attacks != a);
+        let reload_changed = self.seen_reload.replace(reloads).is_some_and(|r| reloads != r);
         if attacked {
             self.attacked_at = Some(now);
         }
-        if reloaded {
-            self.reloaded_at = Some(now);
+        self.reload_hold = self.reload_hold.filter(|&(weapon, at)| Some(weapon) == gun && now - at < RELOAD_HOLD);
+        if let Some(weapon) = gun.filter(|_| reload_changed) {
+            self.reload_hold = Some((weapon, now));
+            (attacked, true)
+        } else {
+            (attacked, false)
         }
-        (attacked, reloaded)
+    }
+
+    /// The next state's reload counter is only noted: reloads before it are not played.
+    fn reset_reload(&mut self) {
+        self.seen_reload = None;
+        self.reload_hold = None;
     }
 
     /// The reference its puppet is drawn with: its actor's on the host, else
@@ -1951,6 +1962,7 @@ impl Peer {
     /// stay behind, frozen where it was; [`draw`] takes every body of its references away
     /// first ([`Peer::purge`]).
     fn undraw(&mut self) {
+        self.reset_reload();
         self.root = None;
         self.spawned = false;
         self.drawn_in = None;
@@ -2661,8 +2673,13 @@ fn take_events(
             Event::JoinRejected(err) => {
                 refusal = Some(err);
             }
-            // (A guest's restart: `guest_started_over` forgot its sessions above.)
-            Event::Restarted { .. } => {}
+            // (A guest's restart: `guest_started_over` forgot its sessions above.) Its game
+            // counts its reloads from the start again.
+            Event::Restarted { id } => {
+                if let Some(p) = coop.peers.get_mut(&id) {
+                    p.counts_anew = true;
+                }
+            }
             Event::Joined { id, name } => {
                 let p = coop.peers.entry(id).or_default();
                 if !name.is_empty() && p.character.is_none() {
@@ -2686,6 +2703,9 @@ fn take_events(
                 let p = coop.peers.entry(id).or_default();
                 if p.newest().is_some_and(|was| was.loading()) != state.loading() {
                     info!("co-op: {} {}", label(id, &p.name), if state.loading() { "is behind a loading screen: its copy leaves this place" } else { "is out of its loading screen" });
+                }
+                if std::mem::take(&mut p.counts_anew) || state.loading() {
+                    p.reset_reload();
                 }
                 note_loading(p, state.loading(), now);
                 p.samples.push_back((now, state));
@@ -2782,6 +2802,11 @@ fn take_events(
                 }
             }
             Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone => {
+                if matches!(e, Event::HostRestarting) {
+                    if let Some(p) = coop.peers.get_mut(&0) {
+                        p.counts_anew = true;
+                    }
+                }
                 if let Some(n) = coop.host_event(&e) {
                     notes.push(n);
                 }
@@ -3244,6 +3269,7 @@ fn draw(
             p.drawn_in = Some(here);
         }
         let Some(e) = p.root.filter(|_| visible) else {
+            p.reset_reload();
             fighters.set_puppet(reference, None);
             continue;
         };
@@ -5485,13 +5511,14 @@ fn act(
         lo.set_sneaking(sneaking);
     }
     let melee = is_melee(world, weapon);
-    let (attacked, reloaded) = p.new_actions(s.attacks, s.reloads, melee, now);
+    let gun = weapon.filter(|_| drawn && !melee);
+    let (attacked, reloaded) = p.new_actions(s.attacks, s.reloads, gun, now);
     // Its block took a blow since the last state (none played for those before the first).
     let block_hit = block_pulse(&mut p.blocked, s.blocks, u8::MAX);
     let blocking = drawn && s.more & net::more_flag::BLOCKING != 0;
     let fighting = puppet_fights(
         drawn, s.has(flag::AIMING), blocking, attacked,
-        p.attacked_at.map(|t| now - t), p.reloaded_at.map(|t| now - t),
+        p.attacked_at.map(|t| now - t), p.reload_hold.map(|(_, t)| now - t),
     );
     let sights = s.has(flag::SIGHTS);
     // The attack clips play only on an actor with an aim (attack_anims::start).
@@ -5544,11 +5571,12 @@ mod tests {
     #[test]
     fn hip_reload_holds_the_pose_only_for_the_clip() {
         let mut p = Peer::default();
-        assert_eq!(p.new_actions(2, 4, false, 0.0), (false, false));
-        assert_eq!(p.reloaded_at, None);
-        assert_eq!(p.new_actions(2, 5, false, 1.0), (false, true));
-        assert_eq!(p.new_actions(2, 5, false, 2.0), (false, false));
-        let raised = |now: f32| puppet_fights(true, false, false, false, None, p.reloaded_at.map(|t| now - t));
+        let gun = Some(FormId(1));
+        assert_eq!(p.new_actions(2, 4, gun, 0.0), (false, false));
+        assert_eq!(p.reload_hold, None);
+        assert_eq!(p.new_actions(2, 5, gun, 1.0), (false, true));
+        assert_eq!(p.new_actions(2, 5, gun, 2.0), (false, false));
+        let raised = |now: f32| puppet_fights(true, false, false, false, None, p.reload_hold.map(|(_, t)| now - t));
         assert!(raised(1.0));
         assert!(raised(1.0 + RELOAD_HOLD - 0.01));
         assert!(!raised(1.0 + RELOAD_HOLD));
@@ -5557,10 +5585,27 @@ mod tests {
     #[test]
     fn melee_reload_does_not_hold_the_pose() {
         let mut p = Peer::default();
-        p.new_actions(0, 0, true, 0.0);
-        assert_eq!(p.new_actions(0, 1, true, 1.0), (false, false));
-        assert_eq!(p.reloaded_at, None);
-        assert_eq!(p.new_actions(0, 1, false, 2.0), (false, false));
+        p.new_actions(0, 0, None, 0.0);
+        assert_eq!(p.new_actions(0, 1, None, 1.0), (false, false));
+        assert_eq!(p.reload_hold, None);
+        assert_eq!(p.new_actions(0, 1, Some(FormId(1)), 2.0), (false, false));
+    }
+
+    #[test]
+    fn a_reload_hold_ends_on_weapon_change_or_a_visibility_gap() {
+        let mut p = Peer::default();
+        let gun = Some(FormId(1));
+        p.new_actions(0, 0, gun, 0.0);
+        assert_eq!(p.new_actions(0, 1, gun, 0.5), (false, true));
+        assert_eq!(p.new_actions(0, 1, Some(FormId(2)), 1.0), (false, false));
+        assert_eq!(p.reload_hold, None);
+        assert_eq!(p.new_actions(0, 2, gun, 1.5), (false, true));
+        assert_eq!(p.new_actions(0, 3, None, 2.0), (false, false));
+        assert_eq!(p.reload_hold, None);
+        assert_eq!(p.new_actions(0, 3, gun, 2.5), (false, false));
+        p.undraw();
+        assert_eq!(p.new_actions(0, 4, gun, 3.0), (false, false));
+        assert_eq!(p.new_actions(0, 5, gun, 3.5), (false, true));
     }
 
     #[test]
