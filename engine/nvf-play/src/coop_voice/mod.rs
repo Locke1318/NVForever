@@ -663,7 +663,7 @@ mod tests {
         let player = Player { heading: 0.0, pitch: 0.0, eye_height: 64.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None };
         let mut app = App::new();
         app.insert_resource(phys)
-            .insert_resource(player.clone())
+            .insert_resource(player)
             .init_resource::<Time<Real>>()
             .init_resource::<SfxSettings>()
             .init_resource::<Occlusion>()
