@@ -76,7 +76,7 @@ pub enum Progress {
     /// gets its `xp` (as `RewardXP` gives it) and `caps`. `award` (0: none) is the host's
     /// number for it, the same in its early part ([`crate::reward_early`]) and a catch-up;
     /// it goes only to guests that agreed to that feature ([`reward_without_award`]).
-    Reward { quest: u32, award: u32, xp: u32, caps: u32 },
+    Reward { quest: u32, award: u64, xp: u32, caps: u32 },
     /// The sender saved. From the host: every guest saves its own game the same `kind`
     /// ([`Progress::MANUAL`], [`Progress::QUICK`], [`Progress::AUTO`],
     /// [`Progress::SYSTEM`]). From a guest: the host may bring its autosave forward
@@ -318,9 +318,10 @@ fn put_progress(b: &mut Vec<u8>, what: &Progress) {
         }
         Progress::Reward { quest, award, xp, caps } => {
             b.push(AWARD_TAG);
-            for v in [quest, award, xp, caps] {
-                b.extend_from_slice(&v.to_le_bytes());
-            }
+            b.extend_from_slice(&quest.to_le_bytes());
+            b.extend_from_slice(&award.to_le_bytes());
+            b.extend_from_slice(&xp.to_le_bytes());
+            b.extend_from_slice(&caps.to_le_bytes());
         }
         Progress::Save { stamp, kind } => {
             b.push(1);
@@ -465,7 +466,7 @@ fn get_progress(r: &mut Reader) -> Option<Progress> {
             Progress::Spawn { found, interior, cell, feet: [v[0], v[1], v[2]], yaw: v[3] }
         }
         AWARD_TAG => {
-            let (quest, award, xp, caps) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
+            let (quest, award, xp, caps) = (r.u32()?, u64_of(r)?, r.u32()?, r.u32()?);
             if award == 0 {
                 return None;
             }
@@ -813,7 +814,7 @@ mod tests {
     fn all() -> Vec<Progress> {
         vec![
             Progress::Reward { quest: 0x0010_4C1D, award: 0, xp: 250, caps: 100 },
-            Progress::Reward { quest: 0x0010_4C1D, award: u32::MAX, xp: 250, caps: 100 },
+            Progress::Reward { quest: 0x0010_4C1D, award: u64::MAX, xp: 250, caps: 100 },
             Progress::Save { stamp: u32::MAX, kind: Progress::SYSTEM },
             Progress::Reload { stamp: 7 },
             Progress::Gift { batch: 3, item: 0x0011_A208, count: 24, quest: 0x0010_4C1E, stage: 50 },
@@ -876,7 +877,7 @@ mod tests {
         }
         // An award of 0 in the numbered form is not read.
         let mut none = reward(9).encode();
-        none[6..10].fill(0);
+        none[6..14].fill(0);
         assert_eq!(decode(&none), None);
     }
 

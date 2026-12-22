@@ -7,7 +7,7 @@
 //!
 //! - [`RewardEarly`]: the completed quest FormID, the host's number for this award (its
 //!   reliable `Progress::Reward` has the same), and the XP and caps known so far.
-//! - [`encode`] / [`decode`]: the bounded 16-byte message body (after the kind-32 extension
+//! - [`encode`] / [`decode`]: the bounded 20-byte message body (after the kind-32 extension
 //!   envelope).
 //! - [`Receiver`]: bounded burst deduplication on `(quest, award)` within
 //!   [`crate::net::COPY_WINDOW`], so the three UDP copies produce a single event.
@@ -18,8 +18,8 @@ use std::time::Instant;
 use crate::net::COPY_WINDOW;
 
 /// Exact body length of an encoded [`RewardEarly`] inside a kind-32 extension envelope:
-/// `quest` (`u32` LE), `award` (`u32` LE), `xp` (`u32` LE), `caps` (`u32` LE) [design].
-pub const BODY_LEN: usize = 16;
+/// `quest` (`u32` LE), `award` (`u64` LE), `xp` (`u32` LE), `caps` (`u32` LE) [design].
+pub const BODY_LEN: usize = 20;
 
 /// Extension envelope payloads are capped at 1024 bytes (`docs/design/coop-net-core.md`).
 const _: () = assert!(BODY_LEN <= 1024);
@@ -31,7 +31,7 @@ const SEEN_MAX: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RewardEarly {
     pub quest: u32,
-    pub award: u32,
+    pub award: u64,
     pub xp: u32,
     pub caps: u32,
 }
@@ -50,9 +50,9 @@ pub fn encode(r: &RewardEarly) -> Option<[u8; BODY_LEN]> {
     }
     let mut out = [0u8; BODY_LEN];
     out[0..4].copy_from_slice(&r.quest.to_le_bytes());
-    out[4..8].copy_from_slice(&r.award.to_le_bytes());
-    out[8..12].copy_from_slice(&r.xp.to_le_bytes());
-    out[12..16].copy_from_slice(&r.caps.to_le_bytes());
+    out[4..12].copy_from_slice(&r.award.to_le_bytes());
+    out[12..16].copy_from_slice(&r.xp.to_le_bytes());
+    out[16..20].copy_from_slice(&r.caps.to_le_bytes());
     Some(out)
 }
 
@@ -63,9 +63,9 @@ pub fn decode(b: &[u8]) -> Option<RewardEarly> {
     }
     let r = RewardEarly {
         quest: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
-        award: u32::from_le_bytes([b[4], b[5], b[6], b[7]]),
-        xp: u32::from_le_bytes([b[8], b[9], b[10], b[11]]),
-        caps: u32::from_le_bytes([b[12], b[13], b[14], b[15]]),
+        award: u64::from_le_bytes([b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11]]),
+        xp: u32::from_le_bytes([b[12], b[13], b[14], b[15]]),
+        caps: u32::from_le_bytes([b[16], b[17], b[18], b[19]]),
     };
     valid(&r).then_some(r)
 }
@@ -74,7 +74,7 @@ pub fn decode(b: &[u8]) -> Option<RewardEarly> {
 /// copies for the same `(quest, award)` within [`COPY_WINDOW`].
 #[derive(Default)]
 pub struct Receiver {
-    seen: VecDeque<(Instant, u32, u32)>,
+    seen: VecDeque<(Instant, u32, u64)>,
 }
 
 impl Receiver {
@@ -110,7 +110,7 @@ mod tests {
             RewardEarly { quest: 0x0010_4C1D, award: 100, xp: 250, caps: 50 },
             RewardEarly { quest: 1, award: 2, xp: 10, caps: 0 },
             RewardEarly { quest: 0xFFFF_FFFF, award: 3, xp: 0, caps: 1 },
-            RewardEarly { quest: 42, award: u32::MAX, xp: u32::MAX, caps: u32::MAX },
+            RewardEarly { quest: 42, award: u64::MAX, xp: u32::MAX, caps: u32::MAX },
         ] {
             let bytes = encode(&r).unwrap();
             assert_eq!(bytes.len(), BODY_LEN);
@@ -126,10 +126,10 @@ mod tests {
         zero_quest[0..4].copy_from_slice(&0u32.to_le_bytes());
         assert!(decode(&zero_quest).is_none());
         let mut zero_award = encode(&RewardEarly { quest: 1, award: 10, xp: 50, caps: 0 }).unwrap();
-        zero_award[4..8].fill(0);
+        zero_award[4..12].fill(0);
         assert!(decode(&zero_award).is_none());
         let mut zero_pay = encode(&RewardEarly { quest: 1, award: 10, xp: 50, caps: 0 }).unwrap();
-        zero_pay[8..16].fill(0);
+        zero_pay[12..20].fill(0);
         assert!(decode(&zero_pay).is_none());
         // Short, over-length, and > 1024 garbage bodies are rejected.
         assert!(decode(&[]).is_none());
