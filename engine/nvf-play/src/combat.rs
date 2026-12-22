@@ -158,6 +158,7 @@ use crate::{space, PlaySet, PlayState, PlayWorld};
 pub(crate) mod hit_effects;
 pub mod held_grenade_probe;
 mod projectile_launch;
+mod script_weapon_stats;
 mod session_effects;
 mod turret_death;
 mod projectile_launch_probe;
@@ -2910,6 +2911,10 @@ impl Plugin for CombatPlugin {
             .init_resource::<crate::dismember::Dismemberment>()
             .add_message::<crate::dismember::Dismembered>()
             .add_systems(Startup, init_combat)
+            // Before Activation, so the attacks see what the console, a load or the last
+            // frame's scripts set; after Scripts, so the Pip-Boy shows this frame's.
+            .add_systems(Update, script_weapon_stats::sync.after(PlaySet::Physics).before(PlaySet::Activation).run_if(resource_exists::<Combat>))
+            .add_systems(Update, script_weapon_stats::sync.after(PlaySet::Scripts).before(PlaySet::Ui).run_if(resource_exists::<Combat>))
             .add_systems(Update, sync_localized_dt_dr.before(PlaySet::Input).run_if(resource_exists::<Combat>))
             .add_systems(
                 Update,

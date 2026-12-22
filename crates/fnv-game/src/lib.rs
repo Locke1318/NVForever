@@ -197,6 +197,7 @@ pub mod nvse_dialogue;
 pub mod nvse_vheyes;
 pub mod nvse_one111;
 pub mod one111_combat_effects;
+mod weapon_stats;
 pub mod nvse_jg1;
 pub mod nvse_jg2;
 pub mod nvse_jg3;

@@ -19,6 +19,10 @@ pub(crate) struct FieldOverrides {
     weapon_model_stamp_cache: std::sync::atomic::AtomicU64,
     /// [`next_revision`] at the last insert or removal of a weapon-model key; 0 before any.
     weapon_model_rev: u64,
+    /// The weapon-stat keys set ([`crate::weapon_stats::is_weapon_stat_key`]) and a
+    /// [`next_revision`] taken when one last changed value; 0 before any.
+    weapon_stat_keys: std::collections::BTreeSet<(FormId, String)>,
+    weapon_stat_rev: u64,
 }
 
 impl Default for FieldOverrides {
@@ -29,6 +33,8 @@ impl Default for FieldOverrides {
             weapon_model_stamp_dirty: std::sync::atomic::AtomicBool::new(false),
             weapon_model_stamp_cache: std::sync::atomic::AtomicU64::new(0),
             weapon_model_rev: 0,
+            weapon_stat_keys: std::collections::BTreeSet::new(),
+            weapon_stat_rev: 0,
         }
     }
 }
@@ -62,6 +68,10 @@ impl FieldOverrides {
         if is_wm {
             self.weapon_model_keys.insert(k.clone());
         }
+        if crate::weapon_stats::is_weapon_stat_key(&k.1) && self.map.get(&k) != Some(&v) {
+            self.weapon_stat_keys.insert(k.clone());
+            self.weapon_stat_rev = next_revision();
+        }
         let prev = self.map.insert(k, v);
         if is_wm {
             self.weapon_model_stamp_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -72,12 +82,26 @@ impl FieldOverrides {
 
     pub(crate) fn remove(&mut self, k: &(FormId, String)) -> Option<XVal> {
         let prev = self.map.remove(k);
+        if self.weapon_stat_keys.remove(k) {
+            self.weapon_stat_rev = next_revision();
+        }
         if prev.is_some() && Self::is_weapon_model_key(&k.1) {
             self.weapon_model_keys.remove(k);
             self.weapon_model_stamp_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
             self.weapon_model_rev = next_revision();
         }
         prev
+    }
+
+    /// A number that changes when a weapon-stat key changes value, not when a script sets
+    /// the same value again: 0 while none was ever set.
+    #[inline]
+    pub(crate) fn weapon_stat_rev(&self) -> u64 {
+        self.weapon_stat_rev
+    }
+
+    pub(crate) fn weapon_stat_keys(&self) -> impl Iterator<Item = &(FormId, String)> {
+        self.weapon_stat_keys.iter()
     }
 
     /// The revision of the weapon-model keys (`MODL/` among them): 0 while none was ever
@@ -920,7 +944,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
     };
     // Setters: `Set… value [form]` (SetBaseItemValue: `form value`) change the field the
     // matching getter reads, for the session [documented: their pages; hypothesis: not
-    // saved, and only the getters see the change, not combat or the menus].
+    // saved]. The weapon stats among them reach combat and the menus (`crate::weapon_stats`).
     if let Some(rest) = name.strip_prefix("set") {
         let get = format!("get{rest}");
         let (value, form_at) = if name == "setbaseitemvalue" { (args.get(1), 0) } else { (args.first(), 1) };
