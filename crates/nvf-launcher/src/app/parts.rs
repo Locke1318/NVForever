@@ -28,26 +28,37 @@ pub fn default_icon() -> Option<IconData> {
     eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon-64.png")).ok()
 }
 
-/// At start, before the window is built (main.rs): the icon of the theme `NVForever.ini`
-/// names, if it has one that loads; `None` for the NVForever icon. The same rules and caps as
-/// every other picture (the file is read in place, no link followed).
-pub fn start_icon() -> Option<IconData> {
-    let home = EngineHome::user()?;
-    let text = std::fs::read_to_string(home.config_file()).ok()?;
-    let id = ini_get(&text, LAUNCHER, "Theme")?;
-    let dir = custom::dir(&home.root);
-    let (all, _) = custom::scan(&dir, false);
-    let custom::Lookup::Custom(theme) = custom::lookup(&all, &id) else { return None };
-    let Some(Ok(Want::InFolder(path))) = part_in_folder(&dir, &theme.folder, theme, ICON_PART) else { return None };
-    let (bytes, _) = pic::read_file_with(&path, true, &mut || {}).ok()?;
-    let d = pic::decode(&bytes, custom::ICON_SIDE).ok()?;
-    Some(IconData { rgba: super::pictures::straight(&d.rgba), width: d.width, height: d.height })
+/// Gives the window `icon`.
+#[cfg(not(windows))]
+fn set_window_icon(ctx: &egui::Context, _frame: &eframe::Frame, icon: Arc<IconData>) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(icon)));
+}
+
+/// Gives the window `icon`. Windows holds two for a window: the title bar shows the small one and
+/// Alt+Tab the large one [documented: Microsoft Learn, "WM_SETICON message"], which is the
+/// taskbar's too (winit's name for it). egui's command sets the small one only, so both are set
+/// here, each at the size it is drawn at (16 and 32 px at 100 %), as eframe does for the icon the
+/// window opens with.
+#[cfg(windows)]
+fn set_window_icon(_ctx: &egui::Context, frame: &eframe::Frame, icon: Arc<IconData>) {
+    use image::{imageops, RgbaImage};
+    use winit::{platform::windows::WindowExtWindows, window::Icon};
+    let Some(window) = frame.winit_window() else { return };
+    let Some(picture) = RgbaImage::from_raw(icon.width, icon.height, icon.rgba.clone()) else { return };
+    let sized = |side: f64| {
+        let side = (side * window.scale_factor()).round() as u32;
+        Icon::from_rgba(imageops::resize(&picture, side, side, imageops::FilterType::Lanczos3).into_raw(), side, side).ok()
+    };
+    if let (Some(small), Some(large)) = (sized(16.0), sized(32.0)) {
+        window.set_window_icon(Some(small));
+        window.set_taskbar_icon(Some(large));
+    }
 }
 
 impl App {
-    /// Once per frame, before anything is drawn: what each picture wants, the looks the buttons
-    /// draw this frame (the draft's while Show is on, else the theme in use's), and the window
-    /// icon. A picture nobody wants any more is dropped, so its texture is freed.
+    /// Once per frame, before anything is drawn: what each picture wants, and the looks the buttons
+    /// draw this frame (the draft's while Show is on, else the theme in use's). A picture nobody
+    /// wants any more is dropped, so its texture is freed.
     pub(super) fn part_pictures(&mut self, ctx: &egui::Context) {
         let home = self.home.as_ref().map(|h| h.root.clone());
         let themes = self.themes_dir();
@@ -70,12 +81,19 @@ impl App {
             });
         }
         button_look::set(looks);
-        let icon = self.pictures.icon_in_use();
-        let key = icon.as_ref().map(|(g, _)| *g);
-        if key != self.pictures.icon_sent {
-            let data = icon.map(|(_, i)| i).or_else(|| default_icon().map(std::sync::Arc::new));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(data));
-            self.pictures.icon_sent = key;
+    }
+
+    /// Once per frame: gives the window the icon of the theme in use once it has loaded, or
+    /// NVForever's own back.
+    pub(super) fn window_icon(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        // On Windows eframe sets the icon the window opened with in the first frame that finds the
+        // window active, over any set before it, so a theme's waits for the focus.
+        if cfg!(windows) && ctx.input(|i| i.viewport().focused) != Some(true) {
+            return;
+        }
+        let Some(icon) = self.pictures.icon_change() else { return };
+        if let Some(icon) = icon.or_else(|| default_icon().map(Arc::new)) {
+            set_window_icon(ctx, frame, icon);
         }
     }
 

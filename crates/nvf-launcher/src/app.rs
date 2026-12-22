@@ -19,7 +19,7 @@ mod parts;
 mod pictures;
 pub(crate) mod scan;
 mod themes;
-pub use parts::{default_icon, start_icon};
+pub use parts::default_icon;
 use nvf_settings_layout::menu;
 use eframe::egui::{self, load::Bytes, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -2049,7 +2049,7 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let title = match &self.profile_pick {
             Some(name) if self.page == Page::Mods => format!("NVForever Launcher — {name}"),
             _ => "NVForever Launcher".into(),
@@ -2064,6 +2064,7 @@ impl eframe::App for App {
             theme::scanlines(ctx, self.scanlines);
         }
         self.background_picture(ctx);
+        self.window_icon(ctx, frame);
         if let Some(inbox) = &mut self.inbox {
             ctx.request_repaint_after(Duration::from_secs(1));
             if self.code_mods.can_receive_cli() {

@@ -103,7 +103,8 @@ on Windows, a path and **Use** elsewhere).
 - The label sits on a plate in the button's colour, only as solid as it needs to be to stay
   readable (4.5:1). On a picture that is easy to read on, there is no plate.
 - **Window icon** replaces the launcher's icon, in the title bar and the taskbar, while the theme
-  is in use. Without one the NVForever icon is back. Some Linux desktops (Wayland ones) do not let
+  is in use. The launcher opens with the NVForever icon and shows yours as soon as it has loaded.
+  Without one the NVForever icon is back. Some Linux desktops (Wayland ones) do not let
   a program set its window icon; there it stays NVForever's. The logo in the top bar does not change.
 - **Show** draws the pictures across the launcher while you edit; **Save & Apply** copies them into
   the theme's folder (`button-play.png`, `button-play-hover.png`, `icon.png` and so on).
@@ -179,5 +180,3 @@ the launcher copied there, the only kind it ever replaces or deletes.
 - The game's own menus and HUD.
 - The fonts and the NVForever logo.
 - The Android launcher, which stays Classic.
-
-Button pictures and your own window icon are planned but not built yet (#6949).

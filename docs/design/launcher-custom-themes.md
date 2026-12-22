@@ -306,10 +306,13 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
   - A theme with no button pictures draws exactly as before (a test compares the shapes with egui's own
     button).
 - **Window icon** (built, #7134): theme.json's `icon` is `{ "file", "copied" }` (file `icon.<ext>`,
-  `icon-<n>.<ext>`). `main.rs` reads the INI and the theme's icon before the window is built (the one
-  picture read at start, decoded inline with the same caps; no link is followed), else NVForever's icon.
-  The window gets the new icon (an egui viewport command) once it has loaded, when the theme in use
-  changes or is saved: a theme without an icon puts NVForever's icon back. The editor shows the icon as a
+  `icon-<n>.<ext>`). The window opens with NVForever's icon and `main.rs` reads no picture file, so one
+  that hangs or breaks the decoder cannot keep the launcher from opening. The theme's icon takes its
+  place once the loader has it: a moment after the start, or when the theme in use changes or is saved. A
+  theme without an icon, or with one that does not load, puts NVForever's icon back. The window gets the
+  icon through an egui viewport command, which on Windows changes the title bar's icon only; there the
+  launcher sets the title bar's and the taskbar's through winit, in a frame where the window has the
+  focus (eframe sets the icon the window opened with in the first such frame). The editor shows the icon as a
   thumbnail and says that some Linux desktops (Wayland ones) do not let a program set its window icon. The
   NVForever logo in the top bar is not swappable.
 - **The editor** has a "Button pictures and window icon" section in Advanced mode, under the background

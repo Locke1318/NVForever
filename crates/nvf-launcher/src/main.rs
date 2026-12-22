@@ -37,9 +37,9 @@ fn main() -> eframe::Result {
         .with_inner_size([1180.0, 760.0])
         .with_min_inner_size([900.0, 560.0]);
 
-    // The icon of the theme the INI names (#7134), else NVForever's own; the window switches it
-    // when a theme is saved or chosen.
-    if let Some(icon) = nvf_launcher::start_icon().or_else(nvf_launcher::default_icon) {
+    // NVForever's own icon. A theme's (#7134) replaces it once the picture loader has read it
+    // (src/app/parts.rs `window_icon`), so no picture file can keep the launcher from opening.
+    if let Some(icon) = nvf_launcher::default_icon() {
         viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };

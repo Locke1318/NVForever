@@ -102,8 +102,9 @@ pub(super) struct Pictures {
     floor: Option<(Palette, Color32, Color32, Floor)>,
     /// The texture of the frame drawn, and why the picture of the theme on screen is hidden.
     pub(super) hidden: Option<Reason>,
-    /// The generation of the custom icon last sent to the window (`None`: NVForever's own).
-    pub(super) icon_sent: Option<u64>,
+    /// The generation of the custom icon the window has (`None`: NVForever's own, which it
+    /// opens with).
+    icon_sent: Option<u64>,
 }
 
 impl Pictures {
@@ -717,12 +718,24 @@ impl Pictures {
     }
 
     /// The window icon of the theme in use: its pixels and the generation they were loaded in.
-    pub(super) fn icon_in_use(&self) -> Option<(u64, Arc<egui::IconData>)> {
+    fn icon_in_use(&self) -> Option<(u64, Arc<egui::IconData>)> {
         let s = &self.parts[0][custom::ICON_PART];
         match (s.load, &s.icon) {
             (Load::Ready, Some(i)) => Some((s.generation, i.clone())),
             _ => None,
         }
+    }
+
+    /// The icon the window needs now, when it has another one: the theme in use's once it has
+    /// loaded, `Some(None)` for NVForever's own. Counted as given.
+    pub(super) fn icon_change(&mut self) -> Option<Option<Arc<egui::IconData>>> {
+        let icon = self.icon_in_use();
+        let generation = icon.as_ref().map(|(g, _)| *g);
+        if generation == self.icon_sent {
+            return None;
+        }
+        self.icon_sent = generation;
+        Some(icon.map(|(_, i)| i))
     }
 
     /// The draft's picture `index`: how far it has got, and its bytes when it was picked.
@@ -819,5 +832,56 @@ mod tests {
         let c = Want::InFolder("/t/B/background.png".into());
         assert_eq!(a.folder(), b.folder());
         assert_ne!(a.folder(), c.folder());
+    }
+
+    /// The window opens with NVForever's icon (main.rs) and only the loader reads a theme's: one
+    /// that loads replaces it, one that does not leaves it, and a theme without one puts it back.
+    #[test]
+    fn the_window_icon_waits_for_the_loader() {
+        let root = std::env::temp_dir().join(format!("nvf-window-icon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for folder in ["Good", "Broken"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 200, 30, 255])).save(root.join("Good/icon.png")).unwrap();
+        std::fs::write(root.join("Broken/icon.png"), b"not a picture").unwrap();
+        let ctx = egui::Context::default();
+        let mut p = Pictures { max_side: 2048, ..Pictures::default() };
+        let wants = |p: &mut Pictures, folder: Option<&str>| {
+            let file = folder.map(|f| Ok(Want::InFolder(root.join(f).join("icon.png"))));
+            p.want_part(false, custom::ICON_PART, file, Some(&root), &ctx);
+        };
+        // Runs frames until the loader has answered; every change of icon they asked for.
+        let settle = |p: &mut Pictures| {
+            let start = std::time::Instant::now();
+            let mut changes = Vec::new();
+            loop {
+                let loading = p.loading();
+                changes.extend(p.icon_change());
+                if !loading {
+                    return changes;
+                }
+                assert!(start.elapsed() < Duration::from_secs(20), "the loader did not answer");
+                std::thread::sleep(Duration::from_millis(5));
+                p.poll(&ctx);
+            }
+        };
+        assert_eq!(settle(&mut p).len(), 0, "a theme without an icon keeps the one the window opened with");
+        wants(&mut p, Some("Good"));
+        assert!(p.icon_change().is_none(), "nothing changes before the loader has the picture");
+        let given = settle(&mut p);
+        let [Some(icon)] = &given[..] else { panic!("one change, to the theme's icon: {}", given.len()) };
+        assert_eq!((icon.width, icon.height), (8, 8));
+        assert!(icon.rgba.as_chunks::<4>().0.iter().all(|c| *c == [10, 200, 30, 255]));
+        assert!(p.icon_change().is_none(), "given once");
+        // A theme whose icon does not load: NVForever's is back, once.
+        wants(&mut p, Some("Broken"));
+        assert!(matches!(settle(&mut p)[..], [None]));
+        wants(&mut p, Some("Good"));
+        assert!(matches!(settle(&mut p)[..], [Some(_)]));
+        wants(&mut p, None);
+        assert!(matches!(settle(&mut p)[..], [None]));
+        drop(p);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
