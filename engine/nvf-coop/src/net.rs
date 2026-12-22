@@ -878,10 +878,8 @@ pub enum Event {
     /// a new stream from the host on a guest, id 0): what was sent on it before may be
     /// lost, so the layer above sends its whole state again.
     RelReset { id: u8 },
-    /// The host recognized a guest's new run, or an observer accepted a restarted
-    /// state sequence. The player's counters start over. A guest reconnecting
-    /// with a known token alone does not establish a new run.
-    /// A normal sequence wrap is still forward progress.
+    /// The host recognized a new run for guest `id` by a new token or a local
+    /// port handoff. The guest's counters start over.
     Restarted { id: u8 },
     /// Some of the host's NPCs, as it draws them (guests only).
     Npcs(Vec<NpcState>),
@@ -2591,7 +2589,6 @@ impl Session {
                 p.last_heard = now;
                 let back = std::mem::take(&mut p.lost);
                 let stale = p.last_seq.is_some_and(|s| !fresh(seq, s));
-                let restarted = !stale && p.last_seq.is_some_and(|s| !newer(seq, s));
                 if !stale {
                     p.last_seq = Some(seq);
                 }
@@ -2602,9 +2599,6 @@ impl Session {
                     self.push_event(Event::Back(peer));
                 }
                 if !stale {
-                    if restarted {
-                        self.push_event(Event::Restarted { id: peer });
-                    }
                     self.push_event(Event::State { id: peer, state });
                 }
             }
@@ -5443,6 +5437,15 @@ mod tests {
         assert!(fresh(8, 7) && !fresh(7, 8) && !fresh(7, 7));
         assert!(fresh(1, 5000));
         assert!(fresh(0, u32::MAX));
+    }
+
+    #[test]
+    fn a_sequence_gap_does_not_tell_an_observer_that_a_guest_restarted() {
+        let (_, _, mut observer, now) = host_with_raw_guest();
+        observer.guest_handle(Msg::State { id: 2, seq: 5000, state: state(1.0) }, addr(1), now);
+        observer.take_events();
+        observer.guest_handle(Msg::State { id: 2, seq: 1, state: state(2.0) }, addr(1), now);
+        assert_eq!(observer.take_events(), vec![Event::State { id: 2, state: state(2.0) }]);
     }
 
     /// A guest whose packets stop is lost, not dropped, and gets its own id back when it

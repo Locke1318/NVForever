@@ -1103,6 +1103,19 @@ impl Coop {
             .collect()
     }
 
+    /// Discard the old run's positions and action counts. Retire its body too so a
+    /// clip already playing cannot continue while we wait for the first new state.
+    fn restart_peer(&mut self, id: u8, fighters: &mut Fighters) {
+        if let Some(p) = self.peers.get_mut(&id) {
+            fighters.set_puppet(p.reference(id), None);
+            p.undraw();
+            p.samples.clear();
+            p.played_attack = None;
+            p.attacked_at = None;
+            p.blocked = None;
+        }
+    }
+
     /// Open a lobby on `port` ([`connect::host_link`]) with the host's choices: an online
     /// code is asked for, else the router, for an address code. `again`: the online code and
     /// secret of the lobby a load restarted, taken back; the address code of one is kept.
@@ -1993,9 +2006,6 @@ struct Peer {
     attacked_at: Option<f32>,
     /// The drawn gun that started the latest reload and when it started (seconds of `Time`).
     reload_hold: Option<(FormId, f32)>,
-    /// Its game started again: the next state is a new run's, whose reload counter says
-    /// nothing against the old one's.
-    counts_anew: bool,
     /// Its look, once heard: `Some(None)` for the player record's own (no character
     /// creator look).
     look: Option<Option<Look>>,
@@ -2780,13 +2790,7 @@ fn take_events(
             Event::JoinRejected(err) => {
                 refusal = Some(err);
             }
-            // (A guest's restart: `guest_started_over` forgot its sessions above.) Its game
-            // counts its reloads from the start again.
-            Event::Restarted { id } => {
-                if let Some(p) = coop.peers.get_mut(&id) {
-                    p.counts_anew = true;
-                }
-            }
+            Event::Restarted { id } => coop.restart_peer(id, &mut fighters),
             Event::Joined { id, name } => {
                 let p = coop.peers.entry(id).or_default();
                 if !name.is_empty() && p.character.is_none() {
@@ -2811,7 +2815,7 @@ fn take_events(
                 if p.newest().is_some_and(|was| was.loading()) != state.loading() {
                     info!("co-op: {} {}", label(id, &p.name), if state.loading() { "is behind a loading screen: its copy leaves this place" } else { "is out of its loading screen" });
                 }
-                if std::mem::take(&mut p.counts_anew) || state.loading() {
+                if state.loading() {
                     p.reset_reload();
                 }
                 note_loading(p, state.loading(), now);
@@ -2910,9 +2914,7 @@ fn take_events(
             }
             Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone => {
                 if matches!(e, Event::HostRestarting) {
-                    if let Some(p) = coop.peers.get_mut(&0) {
-                        p.counts_anew = true;
-                    }
+                    coop.restart_peer(0, &mut fighters);
                 }
                 if let Some(n) = coop.host_event(&e) {
                     notes.push(n);
@@ -5674,6 +5676,34 @@ fn state_line(id: u8, s: &PlayerState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restarted_guests_stand_in_uses_only_the_new_run() {
+        let mut coop = Coop::new("Host".into());
+        let place = Place::Interior(1);
+        let gun = Some(FormId(1));
+        let p = coop.peers.entry(1).or_default();
+        p.samples.push_back((1.0, PlayerState::at(place, [10.0, 0.0, 0.0], 0.0)));
+        p.new_actions(4, 3, gun, 0.0);
+        assert_eq!(p.new_actions(5, 4, gun, 1.0), (true, true));
+        p.blocked = Some(3);
+
+        coop.restart_peer(1, &mut Fighters::default());
+        let p = coop.peers.get_mut(&1).unwrap();
+        assert!(p.purge);
+        assert!(p.drawn_at(1.5).is_none());
+        assert!(p.attacked_at.is_none() && p.reload_hold.is_none());
+
+        let after = PlayerState::at(place, [90.0, 0.0, 0.0], 0.0);
+        p.samples.push_back((2.0, after));
+        assert_eq!(p.drawn_at(1.5), Some((place, after.feet, after.yaw)));
+        assert_eq!(p.new_actions(0, 0, gun, 2.0), (false, false));
+        assert!(!block_pulse(&mut p.blocked, 0, u8::MAX));
+        assert_eq!(p.new_actions(1, 0, gun, 2.1), (true, false));
+        assert_eq!(p.new_actions(1, 1, gun, 2.2), (false, true));
+        assert_eq!(p.new_actions(1, 1, gun, 2.3), (false, false));
+        assert!(block_pulse(&mut p.blocked, 1, u8::MAX));
+    }
 
     #[test]
     fn hip_reload_holds_the_pose_only_for_the_clip() {
