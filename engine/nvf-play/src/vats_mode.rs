@@ -1958,8 +1958,13 @@ fn read_keys(
     }
     // Classic VATS checks for a target in `update` before drawing a holstered weapon
     // (`vats.draw_weapon`); Dead Eye draws at once.
+    let waiting_for_host = lobby.as_ref().is_some_and(|l| l.waiting_for_vats_style_lock());
+    if waiting_for_host && vats.phase == Phase::Off && vats.rt.is_none() {
+        vats.keys.toggle = false;
+    }
     let requested_draw = std::mem::take(&mut vats.draw_weapon);
-    let draw_now = requested_draw || (vats.keys.toggle && classic::in_use(style.as_deref().copied().unwrap_or_default(), lobby.as_deref()) != VatsStyle::Classic);
+    let draw_now = !waiting_for_host
+        && (requested_draw || (vats.keys.toggle && classic::in_use(style.as_deref().copied().unwrap_or_default(), lobby.as_deref()) != VatsStyle::Classic));
     if vats.phase == Phase::Off && playing && draw_now && !control.weapon_out && !locks.fighting && !drinking {
         control.weapon_out = true;
         vats.drew_weapon = true;
@@ -2071,6 +2076,7 @@ fn update(
 ) {
     let ClassicIn { style, lobby, slowdown, kill_cam, cameras, p4b } = settings;
     let style = &classic::in_use(*style, lobby.as_deref());
+    let waiting_for_host = lobby.as_ref().is_some_and(|l| l.waiting_for_vats_style_lock());
     let frustum = cameras.single().ok().and_then(|(c, t)| EntryFrustum::from_camera(c, t));
     let v = &mut *vats;
     let was_firing = v.phase == Phase::Firing;
@@ -2130,6 +2136,8 @@ fn update(
         Some("the player died")
     } else if held {
         Some("a conversation or a script's menu began")
+    } else if v.phase == Phase::Drawing && waiting_for_host {
+        Some("waiting for the host's V.A.T.S. style lock")
     } else if v.phase == Phase::Drawing && !control.weapon_out {
         Some("the weapon was put away")
     } else if v.phase == Phase::Drawing && v.drawing_at.is_some_and(|t| v.now - t > f64::from(DRAW_LIMIT)) {
@@ -2171,9 +2179,9 @@ fn update(
                 v.regen_mult = Some(m);
             }
             // Real Time starts or ends at once; a drink in hand turns the start down as the rest.
-            if keys.toggle && (v.rt.is_some() || (*style == VatsStyle::RealTime && !drinking)) {
+            if keys.toggle && (v.rt.is_some() || (!waiting_for_host && *style == VatsStyle::RealTime && !drinking)) {
                 v.rt_ask = true;
-            } else if keys.toggle {
+            } else if keys.toggle && !waiting_for_host {
                 let allowed = playing && !dead && !held && !locks.fighting;
                 if allowed && drinking {
                     info!("vats mode: turned down, {}", crate::seamless::fade::LockHolder::Drink.why());
@@ -6487,6 +6495,25 @@ mod tests {
         assert_eq!(classic_app.world().resource::<VatsMode>().phase, Phase::Off);
         assert!(!classic_app.world().resource::<PlayerControl>().weapon_out);
         assert!(classic_app.world().resource::<VatsMode>().keys.toggle);
+    }
+
+    #[test]
+    fn a_joining_guest_waits_for_the_hosts_style_before_drawing() {
+        use crate::{bindings::InputDevice, lobby_settings::LobbySettings, pad::device::tests::control_button};
+
+        let device = InputDevice::KeyboardMouse;
+        for host_rows in [Some(Vec::new()), Some(vec![("vats-style-lock".into(), "Off".into())]), None] {
+            let waiting = host_rows.as_ref().is_some_and(Vec::is_empty);
+            let mut lobby = LobbySettings::default();
+            lobby.set_session(host_rows.is_some());
+            lobby.set_host(host_rows);
+            let (mut app, pad) = menu_key_app(device, VatsMode::default());
+            app.insert_resource(lobby).insert_resource(VatsStyle::DeadEye);
+            control_button(&mut app, pad, device, Control::Vats, true);
+            app.update();
+            assert_eq!(app.world().resource::<PlayerControl>().weapon_out, !waiting);
+            assert_eq!(app.world().resource::<VatsMode>().phase, if waiting { Phase::Off } else { Phase::Drawing });
+        }
     }
 
     #[test]

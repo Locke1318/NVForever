@@ -302,6 +302,15 @@ fn locked(w: &World) -> Option<&'static str> {
     w.get_resource::<crate::lobby_settings::LobbySettings>()?.vats_style_lock().map(|_| LOCKED)
 }
 
+fn slowdown_status(world: &World) -> Option<&'static str> {
+    let chosen = world.resource::<VatsStyle>();
+    let lobby = world.get_resource::<crate::lobby_settings::LobbySettings>();
+    let style = in_use(*chosen, lobby);
+    crate::settings_layout::needs("vats-slowdown").into_iter()
+        .find(|rule| !rule.choices.contains(&style.name()))
+        .map(|rule| rule.why)
+}
+
 fn style_pick(w: &mut World, name: &str) -> bool {
     match VatsStyle::by_name(name) {
         Some(s) => {
@@ -369,8 +378,8 @@ pub fn register(app: &mut App) {
             ask_keep: false,
         },
     );
-    // Only the classic style slows the world [design: the menu overhaul, greyed otherwise]:
-    // `settings_layout::NEEDS_CHOICE`, shared with the launcher.
+    // Apply the shared rule to the style actually in use while the game is running.
+    crate::settings::set_needs_in_game(app, "vats-slowdown", slowdown_status);
 }
 
 #[cfg(test)]
@@ -437,6 +446,38 @@ mod tests {
         l.set_host(Some(vec![("vats-style-lock".into(), "Mark and Fire".into())]));
         world.insert_resource(l);
         assert_eq!(locked(&world), Some(LOCKED), "the player's own row is greyed");
+    }
+
+    #[test]
+    fn slowdown_availability_follows_the_lobby_lock_without_changing_the_saved_style() {
+        use crate::{lobby_settings::LobbySettings, settings::Settings};
+
+        let mut app = App::new();
+        register(&mut app);
+        app.insert_resource(VatsStyle::DeadEye);
+        let mut lobby = LobbySettings::default();
+        lobby.set_session(true);
+        lobby.set_host(Some(vec![("vats-style-lock".into(), "Classic".into())]));
+        app.insert_resource(lobby);
+        let status = |world: &World| {
+            let settings = world.resource::<Settings>();
+            settings.disabled_status(world, settings.index("vats-slowdown").unwrap())
+        };
+        assert_eq!(status(app.world()), None, "the host selected Classic");
+
+        let mut lobby = app.world_mut().resource_mut::<LobbySettings>();
+        lobby.set_host(Some(vec![("vats-style-lock".into(), "Off".into())]));
+        assert_eq!(status(app.world()), Some("Classic V.A.T.S. only."));
+        *app.world_mut().resource_mut::<VatsStyle>() = VatsStyle::Classic;
+        app.world_mut().resource_mut::<LobbySettings>()
+            .set_host(Some(vec![("vats-style-lock".into(), "Real Time".into())]));
+        assert_eq!(status(app.world()), Some("Classic V.A.T.S. only."));
+
+        let mut lobby = app.world_mut().resource_mut::<LobbySettings>();
+        lobby.set_session(false);
+        lobby.set_host(None);
+        assert_eq!(status(app.world()), None, "the personal Classic preference applies again");
+        assert_eq!(*app.world().resource::<VatsStyle>(), VatsStyle::Classic);
     }
 
     #[test]

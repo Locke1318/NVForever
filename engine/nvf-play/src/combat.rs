@@ -2008,6 +2008,11 @@ impl Combat {
         self.cycle.as_ref().is_some_and(Cycle::reloading)
     }
 
+    /// The current shot has begun its wind-up and is waiting for the clip's Hit key.
+    pub(crate) fn player_winding_up(&self) -> bool {
+        self.cycle.as_ref().is_some_and(|cycle| matches!(cycle.phase, fnv_combat::attack::Phase::WindUp { .. }))
+    }
+
     /// The player's gun's magazine for VATS mode's queue (#6480): the rounds loaded, the
     /// spare rounds carried of its ammunition and the rounds a shot takes (0 for a weapon
     /// that spends none, regenerates its rounds, or under god mode: those always fire).

@@ -288,8 +288,10 @@ with three tabs; Back closes it to the pause menu. The Co-op screen has no Lobby
   player's own "V.A.T.S. style" row is greyed ("The lobby's V.A.T.S. style lock is on."); the player's own choice is kept and
   counts again when the lock is Off or the session ends (`nvf_play::vats_classic::in_use`) [design: the fork owner
   2026-12-11]. The row uses the negotiated required wire feature `vats-style-lock`
-  (`engine/nvf-coop/features/vats-style-lock.wire`).
+  (issue #5257, revision 1, `engine/nvf-coop/features/vats-style-lock.wire`).
   A build without it refuses to join because it would drop the unknown lobby key and keep its own style.
+  [design] A joining guest can start V.A.T.S. once the host's style row arrives, including when
+  it says Off. The time slowdown setting follows the effective style while in the game.
 - **Progression**: a guest's own switch, Quest Sync (and its Questlines): whether the host's quest progress
   also counts in the guest's own save (`quest-sync`; a guest in a lobby with a character has it as the Quest
   Sync button, the same answer). It does nothing for the host of an open lobby and is greyed there. The rest

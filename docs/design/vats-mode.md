@@ -1386,8 +1386,10 @@ marking targets [design: the fork owner 2026-12-10]. `nvf_play::vats_mode::realt
   It is lit with the classic style's highlight (nvforever `vats_highlight`) and its name and
   chance (§17) are drawn on it as the one label. Other co-op players are never lit.
 - Guns: with a part lit and the trigger held, every round the weapon fires on its own
-  firing cycle goes at the part (`VatsMode::take_rt_aim`, read by `crate::combat::fire`):
-  a semi-automatic's each pull, an automatic's whole stream while held [design: 2026-12-11,
+  firing cycle goes at the part (`VatsMode::take_rt_aim`, read by `crate::combat::fire`).
+  [design] A released pull keeps its aim and roll as long as the shot is still winding up,
+  even if the crosshair leaves the lit part. A semi-automatic fires on each pull, and an
+  automatic fires while held [design: 2026-12-11,
   "hold to fire"]. Nothing about the cycle changes (no forced shot, spin-up kept). Each
   round is rolled on the chance shown at that moment (§17.4; the roll is drawn when the
   part is lit and kept until a round leaves with it): a hit goes straight at the part with

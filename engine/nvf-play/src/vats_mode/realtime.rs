@@ -86,8 +86,8 @@ pub(super) struct Rt {
     pub blow: Option<(u32, [f32; 3], f32, bool)>,
     /// The aim and outcome of a trigger pull still to leave: a weapon with a wind-up
     /// (`fire_delay`) fires some frames after the pull, which a quick tap has let go of
-    /// by then. Kept [`TAP_SECS`], dropped when a round leaves.
-    tap: Option<(f64, [f32; 3], Out)>,
+    /// by then. Kept while the firing cycle winds up, dropped when a round leaves.
+    tap: Option<([f32; 3], Out)>,
 }
 
 impl Rt {
@@ -101,19 +101,22 @@ impl Rt {
         self.tap = None;
     }
 
-    /// Remember the aim and outcome of the pull held at `now`.
-    fn latch(&mut self, now: f64, aim: [f32; 3], out: Out) {
-        self.tap = Some((now, aim, out));
+    /// Remember the aim and outcome of the held pull.
+    fn latch(&mut self, aim: [f32; 3], out: Out) {
+        self.tap = Some((aim, out));
     }
 
-    /// The pull's aim and outcome while a wind-up can still fire it, after the trigger let go.
-    fn tapped(&self, now: f64) -> Option<([f32; 3], Out)> {
-        self.tap.as_ref().filter(|(at, ..)| (0.0..=TAP_SECS).contains(&(now - at))).map(|(_, aim, out)| (*aim, out.clone()))
+    /// Restore a pending shot's aim and roll even if the player has moved off the part.
+    fn wind_up_aim(&mut self, winding_up: bool) -> Option<[f32; 3]> {
+        self.shown = None;
+        if !winding_up {
+            self.tap = None;
+        }
+        let (aim, out) = self.tap.as_ref()?;
+        self.shown = Some(out.clone());
+        Some(*aim)
     }
 }
-
-/// How long a trigger pull's aim is kept for a weapon that fires after a wind-up (seconds).
-const TAP_SECS: f64 = 0.5;
 
 /// Whether leaving puts the weapon away: it was drawn to enter and nothing was fired.
 fn holsters_on_leave(drew: bool, fired: u32) -> bool {
@@ -260,8 +263,9 @@ pub(super) fn frame(
     let ask = std::mem::take(&mut v.rt_ask);
     let Some(combat) = combat else { return };
     let playing = *state.get() == PlayState::Playing;
+    let waiting_for_host = lobby.as_ref().is_some_and(|l| l.waiting_for_vats_style_lock());
     if v.rt.is_none() {
-        if !ask || v.phase != Phase::Off {
+        if !ask || v.phase != Phase::Off || waiting_for_host {
             return;
         }
         // On: a gun or a melee weapon in hand [design: the fork owner 2026-12-11,
@@ -341,7 +345,7 @@ pub(super) fn frame(
         Some("a script disabled fighting")
     } else if !control.weapon_out || v.weapon.as_ref().map(|w| w.id) != combat.player_weapon() {
         Some("the weapon left the hand")
-    } else if crate::vats_classic::in_use(*style, lobby.as_deref()) != VatsStyle::RealTime {
+    } else if waiting_for_host || classic::in_use(*style, lobby.as_deref()) != VatsStyle::RealTime {
         // The host's lock changed to another style, or the player's own did, while it ran.
         Some("the V.A.T.S. style changed")
     } else {
@@ -398,7 +402,8 @@ pub(super) fn frame(
     if let Some((u, draws)) = fresh {
         rt.next = Some(Roll { u, draws });
     }
-    rt.shown = None;
+    // A released pull already winding up still has an aim even with no limb lit now.
+    v.rt_aim = rt.wind_up_aim(combat.player_winding_up());
     rt.blow = None;
     let (Some((actor, i)), Some(roll)) = (lit, rt.next.clone()) else { return };
     let (point, chance, name, part) = {
@@ -420,13 +425,6 @@ pub(super) fn frame(
         return;
     }
     if !control.trigger {
-        // A pull let go while the weapon winds up still fires at what it was aimed at.
-        if let Some(rt) = v.rt.as_mut() {
-            if let Some((aim, out)) = rt.tapped(v.now) {
-                rt.shown = Some(out);
-                v.rt_aim = Some(aim);
-            }
-        }
         return;
     }
     let aim = if hit {
@@ -443,9 +441,8 @@ pub(super) fn frame(
         })
     };
     v.rt_aim = Some(aim);
-    let now = v.now;
     if let Some(rt) = v.rt.as_mut() {
-        rt.latch(now, aim, shown.clone());
+        rt.latch(aim, shown.clone());
         rt.shown = Some(shown);
     }
 }
@@ -455,15 +452,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_pull_let_go_in_a_wind_up_still_fires_at_its_aim() {
-        let out = Out { name: "n".into(), part: "p".into(), chance: 50.0, rolled: 10.0, hit: true, rounds: 1 };
+    fn a_released_pull_keeps_its_aim_and_ap_charge_until_the_wind_up_fires() {
+        let out = Out { name: "target".into(), part: "part".into(), chance: 50.0, rolled: 10.0, hit: true, rounds: 1 };
+        let aim = [1.0, 2.0, 3.0];
         let mut rt = Rt::default();
-        assert!(rt.tapped(1.0).is_none(), "nothing pulled");
-        rt.latch(1.0, [1.0, 2.0, 3.0], out);
-        assert_eq!(rt.tapped(1.3).map(|(a, o)| (a, o.rolled)), Some(([1.0, 2.0, 3.0], 10.0)), "the wind-up still runs");
-        assert!(rt.tapped(1.6).is_none(), "too late for any wind-up");
+        assert_eq!(rt.wind_up_aim(true), None, "nothing pulled yet");
+        rt.latch(aim, out.clone());
+
+        use fnv_combat::attack::{Cycle, Event, Input, Phase, Timing};
+
+        let timing = Timing { interval: 1.0, fire_delay: 0.75, reload: 1.0, spin_up: 0.0, rounds: None, attach: None };
+        let mut cycle = Cycle::new(&Default::default(), timing, true, 1);
+        let tuning = Default::default();
+        let step = |cycle: &mut Cycle, trigger, dt| cycle.step(&tuning, Input { trigger, reload: false, dt, carried: 0 });
+        assert!(step(&mut cycle, true, 0.01).is_empty());
+        assert!(step(&mut cycle, false, 0.60).is_empty());
+        assert_eq!(rt.wind_up_aim(matches!(cycle.phase, Phase::WindUp { .. })), Some(aim), "still pending after the former latch expired");
+        let events = step(&mut cycle, false, 0.20);
+        assert!(events.iter().any(|e| matches!(e, Event::Fired { .. })));
         rt.fired(1);
-        assert!(rt.tapped(1.1).is_none(), "the round left; the pull is spent");
+        assert_eq!(rt.out.len(), 1);
+        assert_eq!(rt.out[0].rolled, 10.0);
+        assert_eq!(rt.wind_up_aim(true), None, "the round left");
+
+        rt.latch(aim, out);
+        assert_eq!(rt.wind_up_aim(false), None, "the wind-up was cancelled");
+        assert_eq!(rt.wind_up_aim(true), None, "the next shot cannot reuse its aim");
     }
 
     #[test]

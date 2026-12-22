@@ -409,6 +409,11 @@ impl LobbySettings {
         self.session = session;
     }
 
+    /// A guest has a session but is still waiting for the host's V.A.T.S. style row.
+    pub(crate) fn waiting_for_vats_style_lock(&self) -> bool {
+        self.session && self.host.as_ref().is_some_and(|rows| !rows.contains_key("vats-style-lock"))
+    }
+
     /// The host's V.A.T.S. style lock (`vats-style-lock`) in a co-op session: the style the
     /// V.A.T.S. key starts for every player, the host too; `None` while it is Off or out of
     /// a session (`crate::vats_classic::in_use`) [design: the fork owner 2026-12-11, "the
