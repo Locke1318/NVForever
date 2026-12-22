@@ -2734,7 +2734,7 @@ impl Session {
                         if was.is_some() {
                             self.rel = Reliable::new();
                             // A host started again counts its NPCs' acts from the start.
-                            self.acts_in.forget_npcs();
+                            self.acts_in.forget_npcs(now);
                         }
                         self.host_epoch = Some(epoch);
                         self.push_event(Event::RelReset { id: 0 });

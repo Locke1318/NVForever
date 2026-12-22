@@ -333,6 +333,8 @@ pub(super) struct Repl {
     pub host_npcs: Vec<NpcState>,
     /// The host's: what its NPCs did since the last tick, for the guests near them ([`acts`]).
     pub npc_acts: Vec<nvf_coop::acts::Act>,
+    /// A guest's: acts of NPCs no pose came of yet, and when they were heard.
+    early_acts: Vec<(nvf_coop::acts::Act, f32)>,
     /// The host's: its hurt NPCs' Health as `share_npcs` last read it ([`Vitals`]), by
     /// reference, and when (seconds of `Time`).
     pub host_vitals: HashMap<u32, Vitals>,
@@ -1488,8 +1490,10 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
             Event::Acts { acts, .. } => {
                 for a in &acts {
                     if let nvf_coop::acts::Who::Npc(n) = a.who {
-                        if let Some(t) = coop.npcs.get_mut(&n) {
-                            t.acts.told(a, now);
+                        match coop.npcs.get_mut(&n) {
+                            Some(t) => t.acts.told(a, now),
+                            // One that came near: its first pose is behind this.
+                            None => r.early_acts.push((*a, now)),
                         }
                     }
                 }
@@ -1497,6 +1501,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
             Event::RelReset { .. } => {
                 info!("replication: the host's stream starts again");
                 r.hit_companions_in = None;
+                r.early_acts.clear();
                 // Its NPCs' attack counts may start again with it.
                 for t in coop.npcs.values_mut() {
                     t.acts = acts::CopyActs::default();
@@ -1743,6 +1748,9 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         info!("co-op trace: {:08X} pose heard at {now:.3}: ({:.0}, {:.0}, {:.0})", p.reference, n.feet[0], n.feet[1], n.feet[2]);
                     }
                     let t = coop.npcs.entry(p.reference).or_default();
+                    for (a, at) in r.early_acts.extract_if(.., |(a, _)| a.who == nvf_coop::acts::Who::Npc(p.reference)) {
+                        t.acts.told(&a, at);
+                    }
                     if t.samples.back().is_some_and(|(at, was)| {
                         was.space != n.space
                             || (now - *at > NPC_GAP && Vec3::from_array(was.feet).distance(Vec3::from_array(n.feet)) > NPC_JUMP)
@@ -1756,6 +1764,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
             _ => {}
         }
     }
+    r.early_acts.retain(|(_, at)| now - at < acts::WAIT);
     guest_drops(link, r, sim, phys, now);
     // The perks and traits of this game's character, for the host's scripts that run for
     // it (a perk trigger it walks into that asks `player.HasPerk`).

@@ -153,85 +153,85 @@ pub(super) struct CopyActs {
     /// The newest pose's attack count (None until the first pose: the attacks before it are
     /// not played).
     seen: Option<u8>,
-    /// The newest attack told or counted: what comes to its count is that one again.
-    known: Option<u8>,
+    /// The attacks told whose count no pose came to yet: a pose that does counts them.
+    ahead: Vec<u8>,
+    /// The host tells this one's acts, so one only counted may still be told.
+    lane: bool,
     waiting: VecDeque<Waiting>,
 }
 
-/// How far count `a` is past `b` on the wrapping count; `None`: not past it.
-fn past(a: u8, b: u8) -> Option<u8> {
-    Some(a.wrapping_sub(b)).filter(|d| (1..128).contains(d))
+/// Whether count `a` is past `b` on the wrapping count.
+fn past(a: u8, b: u8) -> bool {
+    (1..128).contains(&a.wrapping_sub(b))
 }
 
 impl CopyActs {
     /// Told by the host.
     pub fn told(&mut self, a: &Act, now: f32) {
+        self.lane = true;
         match a.what {
             What::Attack(k) => {
                 let count = a.count as u8;
-                if self.known.is_some_and(|known| past(count, known).is_none()) {
+                if self.seen.is_some_and(|seen| !past(count, seen)) {
                     // Its pose came first: the plain attack waiting for it is this one.
                     if let Some(w) = self.waiting.iter_mut().find(|w| w.count == count && w.did == Did::Attack(None)) {
                         w.did = Did::Attack(Some(k));
                     }
                     return;
                 }
-                self.known = Some(count);
+                self.ahead.push(count);
                 self.waiting.push_back(Waiting { count, since: now, did: Did::Attack(Some(k)) });
             }
             What::Reload { round } => self.waiting.push_back(Waiting { count: 0, since: now, did: Did::Reload(round) }),
         }
     }
 
-    /// A pose came with this attack count: a count past what was told is a plain attack.
+    /// A pose came with this attack count: one or more attacks, and a plain one is played for
+    /// them if none was told.
     pub fn counted(&mut self, count: u8, now: f32) {
-        let Some(seen) = self.seen.replace(count) else {
-            if self.known.is_none_or(|known| past(known, count).is_none()) {
-                self.known = Some(count);
-            }
-            return;
-        };
-        let known = self.known.unwrap_or(seen);
-        // The pose behind what was told: its count is on its way there.
-        if count == seen || count.wrapping_sub(seen) <= known.wrapping_sub(seen) {
+        let seen = self.seen.replace(count);
+        let told = self.ahead.len();
+        self.ahead.retain(|&a| past(a, count));
+        if told != self.ahead.len() || seen.is_none_or(|seen| seen == count) {
             return;
         }
-        self.known = Some(count);
-        self.waiting.push_back(Waiting { count, since: now, did: Did::Attack(None) });
+        // Before the later ones told ahead of it.
+        let at = self.waiting.iter().position(|w| matches!(w.did, Did::Attack(_)) && past(w.count, count)).unwrap_or(self.waiting.len());
+        self.waiting.insert(at, Waiting { count, since: now, did: Did::Attack(None) });
     }
 
     /// What its copy begins now, in the order the host's NPC did it. `drawn`, `melee`: its
     /// weapon is out, and is a melee one, by its newest state. What was told ahead of the
-    /// state it needs waits for that.
+    /// state it needs waits for that, and is not played with another kind of weapon.
     pub fn next(&mut self, now: f32, drawn: bool, melee: bool) -> Option<Did> {
         self.waiting.retain(|w| now - w.since < WAIT);
-        // Shots faster than this game's frames are one.
+        if !drawn {
+            // Without the lane nothing says it is on its way out: not played, as before it.
+            if !self.lane {
+                self.waiting.clear();
+            }
+            return None;
+        }
         let shot = |w: &Waiting| matches!(w.did, Did::Attack(k) if k.map_or(!melee, |k| k.kind == attack::SHOT));
-        while self.waiting.len() > 1 && self.waiting.iter().take(2).all(shot) {
+        let fits = |w: &Waiting| match w.did {
+            Did::Reload(_) => !melee,
+            Did::Attack(k) => k.is_none_or(|k| (k.kind == attack::SHOT) != melee),
+        };
+        // Shots faster than this game's frames are one, and what the weapon before did is
+        // over once the next one is used.
+        while let (Some(a), Some(b)) = (self.waiting.front(), self.waiting.get(1)) {
+            if !(shot(a) && shot(b) || !fits(a) && fits(b)) {
+                break;
+            }
             self.waiting.pop_front();
         }
-        let w = self.waiting.front()?;
-        let ready = match w.did {
-            Did::Reload(_) => drawn && !melee,
-            Did::Attack(Some(k)) => drawn && ((k.kind == attack::SHOT) != melee || now - w.since >= WAIT_WEAPON),
-            Did::Attack(None) if drawn => true,
-            // Nothing says it is on its way out: not played, as before the lane.
-            Did::Attack(None) => {
-                self.waiting.pop_front();
-                return None;
-            }
-        };
-        ready.then(|| self.waiting.pop_front()).flatten().map(|w| w.did)
+        self.waiting.front().is_some_and(fits).then(|| self.waiting.pop_front()).flatten().map(|w| w.did)
     }
 }
 
 /// How long something told waits for its weapon to be out, seconds [design: an attack shown
 /// later than this answers nothing on the screen].
-const WAIT: f32 = 1.0;
-/// How long an attack told as a shot or a blow waits for a weapon of that kind, seconds; then
-/// it plays with the one there is [design: the weapon goes on the reliable stream, a few
-/// packets behind at most].
-const WAIT_WEAPON: f32 = 0.25;
+pub(super) const WAIT: f32 = 1.0;
 
 #[cfg(test)]
 mod tests {
@@ -407,13 +407,48 @@ mod tests {
         assert_eq!(c.next(1.1, true, false), None);
         assert_eq!(plays(&mut c, 1.1, true), [POWER]);
         c.told(&act(5, attack::POWER), 2.0);
-        assert_eq!(plays(&mut c, 2.0 + WAIT_WEAPON, false), [POWER], "no such weapon comes: with the one there is");
+        assert_eq!((c.next(2.9, true, false), c.next(3.0, true, true)), (None, None), "no such weapon came: never with another");
         // A reload before the gun is out, and one too old.
         c.told(&reload(false), 3.0);
         assert_eq!(c.next(3.1, false, false), None);
         assert_eq!(plays(&mut c, 3.2, false), [Did::Reload(false)]);
         c.told(&reload(false), 4.0);
         assert_eq!(plays(&mut c, 4.0 + WAIT, false), []);
+    }
+
+    /// Its pose came first, with its weapon still away: what it was may be on its way.
+    #[test]
+    fn an_attack_counted_while_undrawn_waits_to_be_told() {
+        let mut c = CopyActs::default();
+        c.counted(1, 0.0);
+        c.told(&act(2, attack::POWER), 0.0);
+        c.counted(2, 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), [POWER]);
+        c.counted(3, 0.1);
+        assert_eq!(c.next(0.1, false, true), None);
+        c.told(&act(3, attack::POWER), 0.2);
+        assert_eq!(plays(&mut c, 0.3, true), [POWER]);
+    }
+
+    /// One told of was lost: it still plays, plain, before the one after it.
+    #[test]
+    fn an_attack_lost_is_not_covered_by_the_next() {
+        let mut c = CopyActs::default();
+        c.counted(0, 0.0);
+        c.told(&act(2, attack::POWER), 0.0);
+        c.counted(1, 0.0);
+        c.counted(2, 0.0);
+        assert_eq!(plays(&mut c, 0.0, true), [PLAIN, POWER]);
+    }
+
+    /// What the weapon before did does not hold up the one there is now.
+    #[test]
+    fn a_reload_of_the_gun_put_away_is_dropped() {
+        let mut c = CopyActs::default();
+        c.counted(0, 0.0);
+        c.told(&reload(false), 0.0);
+        c.told(&act(1, attack::POWER), 0.05);
+        assert_eq!(plays(&mut c, 0.1, true), [POWER]);
     }
 
     /// Heard in one frame, they play in the host's order, a frame each; a burst faster than

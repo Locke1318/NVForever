@@ -40,9 +40,9 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
 - The copy plays what it is told in the host's order, one a frame, and each attack once,
   whether it is told or its pose counts it first. An attack counted and not told (a lost
   packet) is a plain one.
-- What is told ahead of the state it needs waits for it: up to a second for the weapon to be
-  out, and a quarter of one for a weapon of the right kind (it goes on the reliable stream);
-  then it plays with the weapon there is.
+- What is told ahead of the state it needs waits for it, up to a second: its first pose, the
+  weapon to be out, and a weapon of the right kind (it goes on the reliable stream). It never
+  plays with another kind.
 - The host's stream starting again starts the counts again, from its first pose after that.
 - A player's shots, power attacks and reloads are in its state already; the lane adds which
   swing it was, from the clip its own game played.

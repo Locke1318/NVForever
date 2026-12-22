@@ -16,7 +16,7 @@
 //!   attacks; the NPCs are the host's.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::guard::Rate;
 use crate::item_use::{newer, RESYNC};
@@ -184,6 +184,10 @@ pub fn check(sender: u8, acts: &[Act]) -> bool {
     acts.iter().all(|a| a.who == Who::Player(sender) && matches!(a.what, What::Attack(_)))
 }
 
+/// How long after an act a new stream cannot be a new game's [design: a game takes longer to
+/// load].
+const JUST_NOW: Duration = Duration::from_secs(1);
+
 /// The order and duplicate check on the acts heard: one run of counts per actor and tag.
 #[derive(Default)]
 pub struct Receiver {
@@ -214,9 +218,11 @@ impl Receiver {
         self.last.retain(|(who, _), _| *who != Who::Player(player));
     }
 
-    /// Forget the host's NPCs (its stream started again, and their counts may have).
-    pub fn forget_npcs(&mut self) {
-        self.last.retain(|(who, _), _| !matches!(who, Who::Npc(_)));
+    /// Forget the host's NPCs (its stream started again, and their counts may have). Not one
+    /// heard [`JUST_NOW`]: a host game started again cannot be that quick, so the same one
+    /// goes on, and a late copy of that act is no new one.
+    pub fn forget_npcs(&mut self, now: Instant) {
+        self.last.retain(|(who, _), (_, at)| !matches!(who, Who::Npc(_)) || now.saturating_duration_since(*at) < JUST_NOW);
     }
 
     /// Forget every actor (the host's game started again, or this guest moved to another).
@@ -228,7 +234,6 @@ impl Receiver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     fn swing(who: Who, count: u16) -> Act {
         Act { who, count, what: What::Attack(Attack { kind: attack::SWING, swing: Swing { group: 7, form_b: true }, turn: 4 }) }
@@ -315,7 +320,7 @@ mod tests {
         r.forget(1);
         assert!(take(&mut r, player, 0, t));
         assert!(take(&mut r, player, 5, t));
-        r.forget_npcs();
+        r.forget_npcs(t + JUST_NOW);
         assert!(take(&mut r, npc, 0, t) && !take(&mut r, player, 5, t), "the players' counts are not the host's");
         r.clear();
         assert!(take(&mut r, npc, 0, t));
