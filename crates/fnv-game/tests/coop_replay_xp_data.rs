@@ -1,8 +1,5 @@
-//! A character's claimed co-op stages replayed into its own save pay no reward again
-//! (#8804), over FalloutNV.esm's own records. The ledger is the one in the player's log
-//! (Assault-Tiger's report): VMQ01 (They Went That-a-Way) stages 50 and 100, VMS20 (Boulder
-//! City Showdown) stages 20 and 100, VMQTops (Ring-a-Ding-Ding!) stage 10, claimed in that
-//! order. Their load replayed it, and a script paid "+100 XP" on the first frame after.
+//! Replay the claim sequence from #8804 against locally installed quest records.
+//! The issue reports duplicate script XP after loading the character's own save.
 //!
 //! Needs the game data, never in the repository: set `FNVLAB_DATA_DIR` to the game's
 //! `Data` folder. Without it the test prints why it was skipped and passes.
@@ -53,15 +50,19 @@ fn own_world<'a>(l: &'a Loaded, claims: &[(&str, i32)]) -> Game<'a> {
     g
 }
 
-/// The XP gained by replaying `claims` and running `frames` frames after.
-fn gained(l: &Loaded, claims: &[(&str, i32)], frames: usize) -> f64 {
+/// Check each case independently, including the load and the first five gameplay frames.
+fn assert_unpaid(l: &Loaded, claims: &[(&str, i32)]) {
     let mut g = own_world(l, claims);
     let before = g.player.xp;
     g.replay_claims();
-    for _ in 0..frames {
-        g.tick();
+    for (edid, stage) in claims {
+        assert!(g.quest_state(quest(l, edid)).stages_done.contains(stage), "{edid} {stage} was not applied");
     }
-    g.player.xp - before
+    g.loading = true;
+    g.frames(2);
+    g.loading = false;
+    g.frames(5);
+    assert_eq!(g.player.xp, before, "replaying {claims:?} changed XP");
 }
 
 const LEDGER: [(&str, i32); 5] = [("VMQ01", 50), ("VMS20", 20), ("VMS20", 100), ("VMQ01", 100), ("VMQTops", 10)];
@@ -73,8 +74,8 @@ fn replaying_a_ledger_pays_no_xp_on_the_load_or_the_first_frames() {
         return;
     };
     let l = load(&dir);
-    // Each claimed stage alone, so a failure names the paying one.
-    let each: Vec<String> = LEDGER.iter().map(|(q, s)| format!("{q} {s}: {:+}", gained(&l, &[(q, *s)], 5))).collect();
-    let all = gained(&l, &LEDGER, 5);
-    assert_eq!(all, 0.0, "the whole ledger replayed paid {all} XP; alone: {each:?}");
+    assert_unpaid(&l, &LEDGER);
+    for claim in LEDGER {
+        assert_unpaid(&l, &[claim]);
+    }
 }
