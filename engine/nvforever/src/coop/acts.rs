@@ -92,7 +92,7 @@ pub(super) fn copied_attack(actor: u32, weapon: Option<FormId>, melee: bool, sig
     }
     .filter(|_| melee);
     // A power attack takes the turn too: a creature without the clip plays one of the others.
-    let swing = (melee && (power.is_none() || turn.is_some())).then(|| SwingPick {
+    let swing = (melee && (power.is_none() || turn.is_some())).then_some(SwingPick {
         next: match told.swing.group {
             Swing::RIGHT => Some(NextAttack::Right),
             Swing::LEFT => Some(NextAttack::Left),
