@@ -320,7 +320,10 @@ mod tests {
         r.forget(1);
         assert!(take(&mut r, player, 0, t));
         assert!(take(&mut r, player, 5, t));
-        r.forget_npcs(t + JUST_NOW);
+        // Not forgotten: it was heard just now, so the same game goes on.
+        r.forget_npcs(t + RESYNC);
+        assert!(!take(&mut r, npc, 0, t + RESYNC));
+        r.forget_npcs(t + RESYNC + JUST_NOW);
         assert!(take(&mut r, npc, 0, t) && !take(&mut r, player, 5, t), "the players' counts are not the host's");
         r.clear();
         assert!(take(&mut r, npc, 0, t));
