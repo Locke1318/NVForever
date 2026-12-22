@@ -1175,6 +1175,7 @@ fn draw_scale_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, sca
         },
         BackgroundColor(Color::BLACK.with_alpha(0.92)),
         BorderColor::all(border),
+        bevy::ui::FocusPolicy::Block,
         GlobalZIndex(114),
     ))
     .with_children(|box_root| {
@@ -1227,6 +1228,7 @@ fn draw_list_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, list
         },
         BackgroundColor(Color::BLACK.with_alpha(0.92)),
         BorderColor::all(border),
+        bevy::ui::FocusPolicy::Block,
         GlobalZIndex(114),
     ))
     .with_children(|box_root| {
@@ -1277,6 +1279,7 @@ fn draw_text_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, draf
         },
         BackgroundColor(Color::BLACK.with_alpha(0.92)),
         BorderColor::all(border),
+        bevy::ui::FocusPolicy::Block,
         GlobalZIndex(114),
     ))
     .with_children(|box_root| {
@@ -1308,6 +1311,7 @@ fn draw_keybind_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox) {
         },
         BackgroundColor(Color::BLACK.with_alpha(0.92)),
         BorderColor::all(border),
+        bevy::ui::FocusPolicy::Block,
         GlobalZIndex(114),
     ))
     .with_children(|box_root| {
@@ -1785,7 +1789,7 @@ pub(super) fn native_mods_input_system(
     mut state: ResMut<NativeMcmState>,
     launch: Option<Res<Launch>>,
     mut script: Option<ResMut<crate::script::ScriptState>>,
-    clicks: Query<&NativeMcmButton, Added<bevy::ui::Pressed>>,
+    clicks: Query<(&PointerState, &NativeMcmButton), Changed<PointerState>>,
     mut commands: Commands,
 ) {
     if !cfg.enabled || !paused.0 || *page != Page::Mods {
@@ -1793,18 +1797,30 @@ pub(super) fn native_mods_input_system(
     }
 
     // Handle pointer clicks via the exact same shared helpers as keyboard input.
-    for btn in &clicks {
+    for (pointer, btn) in &clicks {
+        if *pointer != PointerState::Pressed {
+            continue;
+        }
         let mut game = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game);
         match *btn {
             NativeMcmButton::ModRow(idx) => {
+                if state.modal_open() {
+                    continue;
+                }
                 select_mod_at(&mut state, idx, game.as_deref_mut());
                 state.focus = NativeMcmFocus::Options;
             }
             NativeMcmButton::SubMenuTab(tab_idx) => {
+                if state.modal_open() {
+                    continue;
+                }
                 select_submenu_at(&mut state, tab_idx, game.as_deref_mut());
                 state.focus = NativeMcmFocus::Options;
             }
             NativeMcmButton::OptionRow(idx) => {
+                if state.modal_open() {
+                    continue;
+                }
                 state.selected_option = idx;
                 state.focus = NativeMcmFocus::Options;
                 state.clamp_option_cursor(launch.as_deref());
@@ -1817,12 +1833,19 @@ pub(super) fn native_mods_input_system(
                 );
             }
             NativeMcmButton::ListPick(idx) => {
+                let Some(draft) = state.list_draft.as_ref() else {
+                    continue;
+                };
+                if !draft.items.get(idx).is_some_and(|(_, _, enabled)| *enabled) {
+                    continue;
+                }
                 if let Some(mut draft) = state.list_draft.take() {
-                    draft.cursor = idx.min(draft.items.len().saturating_sub(1));
+                    draft.cursor = idx;
                     commit_list_draft(&cfg, &mut state, draft, game, &mut commands);
                 }
             }
         }
+        break;
     }
 
     let typed: &[SearchKey] = search_keys.as_deref().map_or(&[], |k| k.0.as_slice());
@@ -2374,7 +2397,7 @@ widget = "keybind"
             .insert_resource(state);
 
         // 1. Pointer click on OptionRow(0) -> flips bool false -> true!
-        let btn_bool = app.world_mut().spawn((NativeMcmButton::OptionRow(0), bevy::ui::Pressed)).id();
+        let btn_bool = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(0), PointerState::Pressed)).id();
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().despawn(btn_bool);
         assert_eq!(
@@ -2387,11 +2410,11 @@ widget = "keybind"
         );
 
         // 2. Pointer click on OptionRow(1) -> opens Choice ListModal; pick index 2 ("High").
-        let btn_choice = app.world_mut().spawn((NativeMcmButton::OptionRow(1), bevy::ui::Pressed)).id();
+        let btn_choice = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(1), PointerState::Pressed)).id();
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().despawn(btn_choice);
         assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::ListModal);
-        let pick_high = app.world_mut().spawn((NativeMcmButton::ListPick(2), bevy::ui::Pressed)).id();
+        let pick_high = app.world_mut().spawn((Button, NativeMcmButton::ListPick(2), PointerState::Pressed)).id();
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().despawn(pick_high);
         assert_eq!(
@@ -2404,7 +2427,7 @@ widget = "keybind"
         );
 
         // 3. Pointer click on OptionRow(2) -> opens ScaleModal; step +5 and commit via Enter!
-        let btn_slider = app.world_mut().spawn((NativeMcmButton::OptionRow(2), bevy::ui::Pressed)).id();
+        let btn_slider = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(2), PointerState::Pressed)).id();
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().despawn(btn_slider);
         assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::ScaleModal);
@@ -2424,7 +2447,7 @@ widget = "keybind"
         );
 
         // 4. Pointer click on OptionRow(3) -> opens TextModal; type "!?" and press Enter!
-        let btn_text = app.world_mut().spawn((NativeMcmButton::OptionRow(3), bevy::ui::Pressed)).id();
+        let btn_text = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(3), PointerState::Pressed)).id();
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().despawn(btn_text);
         assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::TextModal);
@@ -2441,7 +2464,7 @@ widget = "keybind"
         );
 
         // 5. Pointer click on OptionRow(4) -> opens KeybindModal; press Space (DX 0x39 = 57)!
-        let btn_key = app.world_mut().spawn((NativeMcmButton::OptionRow(4), bevy::ui::Pressed)).id();
+        let btn_key = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(4), PointerState::Pressed)).id();
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().despawn(btn_key);
         assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::KeybindModal);
@@ -2794,5 +2817,497 @@ widget = "keybind"
             ),
             42.0
         );
+    }
+
+    fn pointer_mods_app(tmp: &std::path::Path) -> (App, Entity, Entity) {
+        use bevy::{
+            app::{HierarchyPropagatePlugin, PropagateSet},
+            camera::{ComputedCameraValues, RenderTargetInfo, visibility::VisibilityPlugin},
+            ui::{
+                ComputedUiRenderTargetInfo, UiScale, ui_surface::UiSurface,
+                update::propagate_ui_target_cameras,
+            },
+        };
+        let home = fnv_install::EngineHome::new(tmp);
+        let folder = installed(&home, "ptr-wasm", &["config"], &[]);
+        std::fs::write(
+            folder.join("config.toml"),
+            r#"
+[a_bool]
+type = "bool"
+default = false
+label = "Enable Flag"
+
+[b_choice]
+type = "text"
+default = "Low"
+widget = "choice"
+choices = ["Low", "Medium", "High"]
+"#,
+        )
+        .unwrap();
+        let mut launch = discover(&home);
+        launch.set_enabled("ptr-wasm", Some("config")).unwrap();
+
+        let mut state = NativeMcmState::default();
+        state.rebuild_mod_list(Some(&launch));
+        state.focus = NativeMcmFocus::Options;
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::input::InputPlugin,
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            bevy::text::TextPlugin,
+        ));
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+            .add_plugins((
+                VisibilityPlugin,
+                HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(PostUpdate),
+                HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(PostUpdate),
+                crate::ui_pointer::UiPointerPlugin,
+            ))
+            .init_resource::<UiScale>()
+            .init_resource::<UiSurface>()
+            .init_resource::<bevy::ui::UiStack>();
+        app.add_systems(
+            PostUpdate,
+            (ApplyDeferred, propagate_ui_target_cameras, bevy::ui::ui_layout_system).chain(),
+        );
+        app.configure_sets(
+            PostUpdate,
+            PropagateSet::<ComputedUiTargetCamera>::default()
+                .after(propagate_ui_target_cameras)
+                .before(bevy::ui::ui_layout_system),
+        );
+        app.configure_sets(
+            PostUpdate,
+            PropagateSet::<ComputedUiRenderTargetInfo>::default()
+                .after(propagate_ui_target_cameras)
+                .before(bevy::ui::ui_layout_system),
+        );
+        app.insert_resource(NativeMcmConfig {
+            enabled: true,
+            data_dir: Some(tmp.to_path_buf()),
+            config_dir: None,
+            allow_home_writes: false,
+        })
+        .insert_resource(Paused(true))
+        .insert_resource(Page::Mods)
+        .init_resource::<SearchKeys>()
+        .init_resource::<PauseView>()
+        .insert_resource(launch)
+        .insert_resource(state)
+        .add_systems(Update, native_mods_input_system);
+
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera2d,
+                Camera {
+                    computed: ComputedCameraValues {
+                        target_info: Some(RenderTargetInfo {
+                            physical_size: UVec2::splat(400),
+                            scale_factor: 1.0,
+                        }),
+                        ..default()
+                    },
+                    ..default()
+                },
+            ))
+            .id();
+        let window = app
+            .world_mut()
+            .spawn((
+                bevy::window::Window {
+                    resolution: bevy::window::WindowResolution::new(400, 400),
+                    ..default()
+                },
+                bevy::window::PrimaryWindow,
+            ))
+            .id();
+        (app, window, camera)
+    }
+
+    fn layout_and_stack(app: &mut App, uinodes: Vec<Entity>) {
+        for _ in 0..4 {
+            app.update();
+        }
+        let len = uinodes.len();
+        let mut stack = app.world_mut().resource_mut::<bevy::ui::UiStack>();
+        stack.uinodes = uinodes;
+        stack.partition.clear();
+        stack.partition.push(0..len);
+    }
+
+    fn wasm_value(app: &App, key: &str) -> String {
+        let launch = app.world().resource::<Launch>();
+        launch.configurable_value("ptr-wasm", key, &launch.schema("ptr-wasm").unwrap().keys[key])
+    }
+
+    #[test]
+    fn real_mouse_click_hovers_without_firing_activates_once_and_does_not_double_toggle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut app, window, camera) = pointer_mods_app(tmp.path());
+        let btn_bool = app
+            .world_mut()
+            .spawn((
+                Button,
+                NativeMcmButton::OptionRow(0),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(20.0),
+                    top: px(20.0),
+                    width: px(160.0),
+                    height: px(40.0),
+                    ..default()
+                },
+                UiTargetCamera(camera),
+            ))
+            .id();
+        layout_and_stack(&mut app, vec![btn_bool]);
+        assert_eq!(wasm_value(&app, "a_bool"), "false");
+
+        // Moving cursor over button hovers it without toggling.
+        app.world_mut()
+            .get_mut::<bevy::window::Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(60.0, 40.0)));
+        app.update();
+        assert_eq!(*app.world().get::<PointerState>(btn_bool).unwrap(), PointerState::Hovered);
+        assert_eq!(wasm_value(&app, "a_bool"), "false", "hover must not activate an option");
+
+        // Real left mouse press fires UiPointerPlugin -> PointerState::Pressed -> native_mods_input_system.
+        app.world_mut().write_message(bevy::input::mouse::MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+        });
+        app.update();
+        assert_eq!(*app.world().get::<PointerState>(btn_bool).unwrap(), PointerState::Pressed);
+        assert_eq!(wasm_value(&app, "a_bool"), "true", "mouse press must toggle the option");
+
+        // Keeping the mouse held on the next frame must not double-toggle.
+        app.update();
+        assert_eq!(*app.world().get::<PointerState>(btn_bool).unwrap(), PointerState::Pressed);
+        assert_eq!(wasm_value(&app, "a_bool"), "true", "held mouse must not double-toggle");
+
+        // Release returns to Hovered without re-firing.
+        app.world_mut().write_message(bevy::input::mouse::MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state: ButtonState::Released,
+        });
+        app.update();
+        assert_eq!(*app.world().get::<PointerState>(btn_bool).unwrap(), PointerState::Hovered);
+        assert_eq!(wasm_value(&app, "a_bool"), "true");
+    }
+
+    #[test]
+    fn real_touch_press_activates_native_mods_option() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut app, window, camera) = pointer_mods_app(tmp.path());
+        let btn_bool = app
+            .world_mut()
+            .spawn((
+                Button,
+                NativeMcmButton::OptionRow(0),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(20.0),
+                    top: px(80.0),
+                    width: px(160.0),
+                    height: px(40.0),
+                    ..default()
+                },
+                UiTargetCamera(camera),
+            ))
+            .id();
+        layout_and_stack(&mut app, vec![btn_bool]);
+        assert_eq!(wasm_value(&app, "a_bool"), "false");
+
+        app.world_mut().write_message(bevy::input::touch::TouchInput {
+            window,
+            id: 42,
+            phase: bevy::input::touch::TouchPhase::Started,
+            position: Vec2::new(60.0, 100.0),
+            force: None,
+        });
+        app.update();
+        assert_eq!(*app.world().get::<PointerState>(btn_bool).unwrap(), PointerState::Pressed);
+        assert_eq!(wasm_value(&app, "a_bool"), "true", "touch press must toggle the option");
+
+        // Held contact must not double-toggle.
+        app.update();
+        assert_eq!(wasm_value(&app, "a_bool"), "true");
+    }
+
+    #[test]
+    fn modal_blocks_underlying_clicks_and_ignores_disabled_list_items_while_committing_enabled_pick() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut app, window, camera) = pointer_mods_app(tmp.path());
+
+        // Underlying ModRow and OptionRow buttons laid out behind/beside the modal.
+        let btn_mod = app
+            .world_mut()
+            .spawn((
+                Button,
+                NativeMcmButton::ModRow(0),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(10.0),
+                    top: px(10.0),
+                    width: px(120.0),
+                    height: px(40.0),
+                    ..default()
+                },
+                UiTargetCamera(camera),
+            ))
+            .id();
+        let btn_opt = app
+            .world_mut()
+            .spawn((
+                Button,
+                NativeMcmButton::OptionRow(0),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(150.0),
+                    top: px(10.0),
+                    width: px(120.0),
+                    height: px(40.0),
+                    ..default()
+                },
+                UiTargetCamera(camera),
+            ))
+            .id();
+        // Blocking modal panel covering btn_opt, plus a disabled and enabled ListPick inside it.
+        let modal_panel = app
+            .world_mut()
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(140.0),
+                    top: px(0.0),
+                    width: px(220.0),
+                    height: px(200.0),
+                    ..default()
+                },
+                bevy::ui::FocusPolicy::Block,
+                GlobalZIndex(114),
+                UiTargetCamera(camera),
+            ))
+            .id();
+        let pick_disabled = app
+            .world_mut()
+            .spawn((
+                Button,
+                NativeMcmButton::ListPick(1),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(160.0),
+                    top: px(60.0),
+                    width: px(160.0),
+                    height: px(36.0),
+                    ..default()
+                },
+                UiTargetCamera(camera),
+            ))
+            .id();
+        let pick_enabled = app
+            .world_mut()
+            .spawn((
+                Button,
+                NativeMcmButton::ListPick(2),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(160.0),
+                    top: px(110.0),
+                    width: px(160.0),
+                    height: px(36.0),
+                    ..default()
+                },
+                UiTargetCamera(camera),
+            ))
+            .id();
+        layout_and_stack(&mut app, vec![btn_mod, btn_opt, modal_panel, pick_disabled, pick_enabled]);
+
+        // Open ListModal with item 1 disabled and item 2 enabled.
+        {
+            let mut st = app.world_mut().resource_mut::<NativeMcmState>();
+            st.list_draft = Some(ListDraft {
+                title: "Choice".into(),
+                items: vec![
+                    (1, "Low".into(), true),
+                    (2, "Medium".into(), false),
+                    (3, "High".into(), true),
+                ],
+                cursor: 0,
+                scroll: 0,
+                json_target: None,
+                codemod_target: Some(("ptr-wasm".into(), "b_choice".into())),
+            });
+            st.focus = NativeMcmFocus::ListModal;
+        }
+
+        // 1. Real click on uncovered underlying ModRow is ignored while modal_open().
+        app.world_mut()
+            .get_mut::<bevy::window::Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(50.0, 30.0)));
+        app.world_mut().write_message(bevy::input::mouse::MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::ListModal);
+        app.world_mut().write_message(bevy::input::mouse::MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state: ButtonState::Released,
+        });
+        app.update();
+
+        // 2. Real click on modal panel directly over btn_opt is blocked by FocusPolicy::Block.
+        app.world_mut()
+            .get_mut::<bevy::window::Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(180.0, 30.0)));
+        app.world_mut().write_message(bevy::input::mouse::MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+        });
+        app.update();
+        assert_eq!(*app.world().get::<PointerState>(btn_opt).unwrap(), PointerState::None);
+        assert_eq!(wasm_value(&app, "a_bool"), "false");
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::ListModal);
+        app.world_mut().write_message(bevy::input::mouse::MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state: ButtonState::Released,
+        });
+        app.update();
+
+        // 3. Real click on disabled ListPick(1) does not commit or close the modal.
+        app.world_mut()
+            .get_mut::<bevy::window::Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(200.0, 78.0)));
+        app.world_mut().write_message(bevy::input::mouse::MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::ListModal);
+        assert_eq!(wasm_value(&app, "b_choice"), "Low");
+        app.world_mut().write_message(bevy::input::mouse::MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state: ButtonState::Released,
+        });
+        app.update();
+
+        // 4. Real click on enabled ListPick(2) commits "High" and closes the modal.
+        app.world_mut()
+            .get_mut::<bevy::window::Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(200.0, 128.0)));
+        app.world_mut().write_message(bevy::input::mouse::MouseButtonInput {
+            window,
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::Options);
+        assert!(app.world().resource::<NativeMcmState>().list_draft.is_none());
+        assert_eq!(wasm_value(&app, "b_choice"), "High");
+    }
+
+    #[test]
+    fn all_modal_draw_panels_carry_focus_policy_block() {
+        let look = PauseLook::plain();
+        let lb = ListBox { left: -560.0, width: 920.0 };
+        let cases: Vec<(&str, NativeMcmState)> = vec![
+            (
+                "scale",
+                NativeMcmState {
+                    focus: NativeMcmFocus::ScaleModal,
+                    scale_draft: Some(ScaleDraft {
+                        title: "Scale".into(),
+                        multi: false,
+                        scales: 1,
+                        active_slider: 0,
+                        labels: ["Val".into(), String::new(), String::new()],
+                        values: [1.0, 0.0, 0.0],
+                        mins: [0.0, 0.0, 0.0],
+                        maxs: [10.0, 0.0, 0.0],
+                        increments: [1.0, 1.0, 1.0],
+                        decimals: [0, 0, 0],
+                        suffix: String::new(),
+                        json_target: None,
+                        codemod_target: None,
+                    }),
+                    ..default()
+                },
+            ),
+            (
+                "list",
+                NativeMcmState {
+                    focus: NativeMcmFocus::ListModal,
+                    list_draft: Some(ListDraft {
+                        title: "List".into(),
+                        items: vec![(1, "One".into(), true)],
+                        cursor: 0,
+                        scroll: 0,
+                        json_target: None,
+                        codemod_target: None,
+                    }),
+                    ..default()
+                },
+            ),
+            (
+                "text",
+                NativeMcmState {
+                    focus: NativeMcmFocus::TextModal,
+                    text_draft: Some(TextDraft {
+                        id: "m".into(),
+                        key: "k".into(),
+                        title: "Text".into(),
+                        value: "abc".into(),
+                    }),
+                    ..default()
+                },
+            ),
+            (
+                "keybind",
+                NativeMcmState {
+                    focus: NativeMcmFocus::KeybindModal,
+                    ..default()
+                },
+            ),
+        ];
+        for (name, st) in cases {
+            let mut world = World::new();
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            {
+                let mut cmds = Commands::new(&mut queue, &world);
+                cmds.spawn(Node::default()).with_children(|root| {
+                    draw(root, &look.faces, lb, &st, None, &[]);
+                });
+            }
+            queue.apply(&mut world);
+            let mut q = world.query::<(&GlobalZIndex, Option<&bevy::ui::FocusPolicy>)>();
+            let panels: Vec<_> = q.iter(&world).filter(|(z, _)| z.0 == 114).collect();
+            assert_eq!(panels.len(), 1, "{name} modal must spawn one panel at GlobalZIndex(114)");
+            assert_eq!(
+                panels[0].1,
+                Some(&bevy::ui::FocusPolicy::Block),
+                "{name} modal panel must carry FocusPolicy::Block"
+            );
+        }
     }
 }
