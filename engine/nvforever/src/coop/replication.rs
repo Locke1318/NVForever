@@ -331,6 +331,8 @@ pub(super) struct Repl {
     last_sweep: f32,
     /// The NPCs `share_npcs` found this frame, for the actor stream.
     pub host_npcs: Vec<NpcState>,
+    /// The host's: what its NPCs did since the last tick, for the guests near them ([`acts`]).
+    pub npc_acts: Vec<nvf_coop::acts::Act>,
     /// The host's: its hurt NPCs' Health as `share_npcs` last read it ([`Vitals`]), by
     /// reference, and when (seconds of `Time`).
     pub host_vitals: HashMap<u32, Vitals>,
@@ -939,6 +941,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         r.impacts_in.clear();
         r.traps_in.clear();
         r.shots.clear();
+        r.npc_acts.clear();
         if let Some(g) = game {
             g.coop_effects = None;
             g.coop_notices.clear();
@@ -1307,6 +1310,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     // What the host's game has destroyed (`SetDestroyed`, a destruction stage): the guests
     // must refuse it too (module notes).
     let destroyed: BTreeSet<u32> = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.destroyed_refs().into_iter().map(|r| r.0).collect()).unwrap_or_default();
+    let npc_acts = std::mem::take(&mut r.npc_acts);
     let rolls = aw.and_then(|w| w.rolls.lock().ok().map(|m| m.clone())).unwrap_or_default();
     let children = super::enable_children(sim.world.placed);
     for &(id, place, feet, yaw) in &guests {
@@ -1396,6 +1400,11 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 }
             }
         }
+        // What they did goes before the poses that count it.
+        let done: Vec<_> = npc_acts.iter().copied().filter(|a| scoped.iter().any(|(n, left)| left.is_none() && a.who == nvf_coop::acts::Who::Npc(n.reference))).collect();
+        if !done.is_empty() {
+            link.send_npc_acts(id, &done);
+        }
         // The compact actor stream.
         let mut poses = Vec::new();
         let eye = [feet[0], feet[1], feet[2] + 120.0];
@@ -1478,6 +1487,10 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
             Event::RelReset { .. } => {
                 info!("replication: the host's stream starts again");
                 r.hit_companions_in = None;
+                // Its NPCs' attack counts may start again with it.
+                for t in coop.npcs.values_mut() {
+                    t.acts = acts::CopyActs::default();
+                }
                 // What it said of its hurt actors is said again.
                 if let Some(g) = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game) {
                     g.coop_vitals.clear();

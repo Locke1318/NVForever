@@ -83,6 +83,53 @@ fn mixed_builds_share_state_and_negotiate_optional_chat() {
     }
 }
 
+/// A power attack of the host's NPC reaches the guest that agreed to the lane and not the one
+/// that did not; both hear the pose that counts it. A guest's own swing goes through the host
+/// to the others, and never back to it.
+#[test]
+fn acts_reach_only_the_guests_that_agreed_to_the_lane() {
+    use crate::acts::{Attack, Swing, What};
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let (mut new, mut old, mut other) = (guest(&hub, 2), guest(&hub, 3), guest(&hub, 4));
+    old.offer.without_feature(features::ACTS);
+    let mut clock = Instant::now();
+    let welcomed = |events: &[Event]| events.iter().any(|e| matches!(e, Event::Welcomed(_)));
+    run(&mut [&mut host, &mut new, &mut old, &mut other], &mut clock, Duration::from_millis(10), |seen| seen[1..].iter().all(|s| welcomed(s)));
+    let ids = [&new, &old, &other].map(|g| g.id().unwrap());
+    let heard = |s: &mut Session| s.take_events().into_iter().filter_map(|e| if let Event::Acts { from, acts } = e { Some((from, acts)) } else { None }).collect::<Vec<_>>();
+    let power = Act { who: Who::Npc(9), count: 4, what: What::Attack(Attack { kind: attack::POWER_FORWARD, ..Attack::default() }) };
+    let pose = ActorPose { reference: 9, feet: [0.0; 3], heading: 0.0, pitch: 0.0, flags: 0, attacks: 4, blocks: 0 };
+    for id in ids {
+        host.send_npc_acts(id, &[power]);
+        host.send_actors(id, &[pose]);
+    }
+    for g in [&mut new, &mut old, &mut other] {
+        g.tick(clock);
+    }
+    let first = new.take_events();
+    let at = |f: fn(&Event) -> bool| first.iter().position(f);
+    assert!(at(|e| matches!(e, Event::Acts { .. })).unwrap() < at(|e| matches!(e, Event::Actors { .. })).unwrap(), "what it was, before its count");
+    assert_eq!(first.iter().filter(|e| matches!(e, Event::Acts { from: 0, acts } if acts == &[power])).count(), 1, "once for its copies");
+    let events = old.take_events();
+    assert!(events.iter().any(|e| matches!(e, Event::Actors { .. })) && !events.iter().any(|e| matches!(e, Event::Acts { .. })));
+    heard(&mut other);
+
+    let swing = Attack { kind: attack::SWING, swing: Swing { group: Swing::LEFT, form_b: true }, turn: 0 };
+    new.send_own_attack(7, swing);
+    host.tick(clock);
+    let told = Act { who: Who::Player(ids[0]), count: 7, what: What::Attack(swing) };
+    assert_eq!(heard(&mut host), [(ids[0], vec![told])]);
+    host.relay_acts(ids[0], vec![told]);
+    // Not another player's, nor an NPC's, in its name.
+    host.relay_acts(ids[2], vec![told]);
+    host.relay_acts(ids[0], vec![power]);
+    for g in [&mut new, &mut old, &mut other] {
+        g.tick(clock);
+    }
+    assert_eq!((heard(&mut new), heard(&mut old), heard(&mut other)), (vec![], vec![], vec![(0, vec![told])]));
+}
+
 #[test]
 fn mixed_lobby_supports_peer_distinguishes_patched_and_unpatched_guests() {
     let hub = Hub::new();
