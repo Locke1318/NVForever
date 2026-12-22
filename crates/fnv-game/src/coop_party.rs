@@ -319,48 +319,50 @@ impl TraitChange {
         c
     }
 
-    /// Group changes by source. A source alone records karma that netted to zero,
-    /// including a reward that hit the limit. Keep it distinct from perk-only chunks.
-    fn by_source(mut self, from: &Sourced) -> Vec<TraitChange> {
-        fn part(parts: &mut Vec<TraitChange>, source: Source) -> &mut TraitChange {
-            let i = match parts.iter().position(|p| p.source == Some(source)) {
-                Some(i) => i,
-                None => {
-                    parts.push(TraitChange { source: Some(source), ..TraitChange::default() });
-                    parts.len() - 1
-                }
-            };
+    /// Keep the host's clamped steps in order. Only neighbours with the same replay
+    /// decision can safely share a delta. Perks still carry their final ranks once.
+    fn by_source(self, from: &Sourced) -> Vec<TraitChange> {
+        fn part(parts: &mut Vec<TraitChange>, source: Option<Source>) -> &mut TraitChange {
+            let i = parts.iter().position(|p| p.source == source).unwrap_or_else(|| {
+                parts.push(TraitChange { source, ..TraitChange::default() });
+                parts.len() - 1
+            });
             &mut parts[i]
         }
-        let mut parts = Vec::new();
-        for &(source, d) in &from.karma {
-            if let Some(s) = from.replayable(source) {
-                part(&mut parts, s).karma += d;
-                self.karma -= d;
+
+        let mut parts: Vec<TraitChange> = Vec::new();
+        for &(source, delta) in &from.karma {
+            let source = from.replayable(source);
+            if let Some(last) = parts.last_mut().filter(|p| p.source == source) {
+                last.karma += delta;
+            } else {
+                parts.push(TraitChange { karma: delta, source, ..TraitChange::default() });
             }
         }
-        if self.karma.abs() < 1e-9 {
-            self.karma = 0.0;
-        }
+        // A capped or cancelling award still needs one mark. Keep that message
+        // empty so the receiver can tell it apart from a perk-only chunk.
         let mut markers = Vec::new();
         parts.retain(|p| {
-            if p.karma == 0.0 {
-                markers.push(p.clone());
-                false
-            } else {
-                true
+            if p.karma != 0.0 {
+                return true;
             }
+            if let Some(s) = p.source.filter(|s| !markers.contains(s)) {
+                markers.push(s);
+            }
+            false
         });
-        for (p, rank) in std::mem::take(&mut self.perks) {
-            match from.replayable(from.perks.get(&p).copied().flatten()) {
-                Some(s) => part(&mut parts, s).perks.push((p, rank)),
-                None => self.perks.push((p, rank)),
+        for (p, rank) in self.perks {
+            let source = from.replayable(from.perks.get(&p).copied().flatten());
+            part(&mut parts, source).perks.push((p, rank));
+        }
+        if !self.reps.is_empty() {
+            part(&mut parts, None).reps = self.reps;
+        }
+        for source in markers {
+            if !parts.iter().any(|p| p.source == Some(source) && p.karma != 0.0) {
+                parts.push(TraitChange { source: Some(source), ..TraitChange::default() });
             }
         }
-        if !self.is_empty() {
-            parts.insert(0, self);
-        }
-        parts.extend(markers);
         parts
     }
 }
@@ -421,6 +423,8 @@ pub struct PartyState {
     /// The host: what scripts changed in a guest's character, for the engine to send it
     /// (`nvf_play::coop_party`).
     pub changed: Vec<(u8, TraitChange)>,
+    /// Guest: replay decisions for this reply, including lines resumed after a stage.
+    karma_decisions: Vec<(Source, bool)>,
     /// The host: while a guest acts, which script changed what in its character.
     pub(crate) sourced: Sourced,
     /// The host: each guest's conversation.
@@ -639,7 +643,7 @@ impl Game<'_> {
         self.party.sourced = Sourced::default();
         let r = f(self);
         self.party.acting = None;
-        let sourced = std::mem::take(&mut self.party.sourced);
+        let mut sourced = std::mem::take(&mut self.party.sourced);
         let stats = self.party.stats.take();
         let mut host_gains: Vec<(FormId, u8)> = Vec::new();
         // What the script changed in the guest's character (#8660): `Game::change_karma` moved
@@ -678,8 +682,11 @@ impl Game<'_> {
                     }
                 }
             }
-            // Changes of two sources can cancel out: each is told all the same, as each source's
-            // replay is judged alone.
+            // Direct actor-value edits moved the host's base separately from the
+            // stand-in. Apply that remainder after the recorded script steps.
+            if moved != 0.0 {
+                sourced.karma.push((None, moved));
+            }
             self.party.changed.extend(change.by_source(&sourced).into_iter().map(|c| (guest, c)));
         }
         if let Some((ranks, order)) = host_perks {
@@ -1231,6 +1238,20 @@ impl Game<'_> {
         }
     }
 
+    /// Each dialogue or menu reply starts its own stream of trait changes.
+    pub fn party_begin_traits(&mut self) {
+        self.party.karma_decisions.clear();
+    }
+
+    fn party_take_karma(&mut self, source: Source) -> bool {
+        if let Some(&(_, take)) = self.party.karma_decisions.iter().find(|(s, _)| *s == source) {
+            return take;
+        }
+        let take = self.player.claims.karma_arrived(source);
+        self.party.karma_decisions.push((source, take));
+        take
+    }
+
     /// A guest: the host ran a result script for this game's character and changed its karma,
     /// perks or reputations: the same change is made here (#8660). What the host sent is held to
     /// what the game knows: a perk or reputation this game's data does not have is left out.
@@ -1241,11 +1262,11 @@ impl Game<'_> {
     pub fn party_apply_traits(&mut self, c: &TraitChange) {
         if c.is_empty() {
             if let Some(source) = c.source {
-                self.player.claims.karma_arrived(source);
+                self.party_take_karma(source);
             }
             return;
         }
-        if c.karma.is_finite() && c.karma != 0.0 && c.source.is_none_or(|s| self.player.claims.karma_arrived(s)) {
+        if c.karma.is_finite() && c.karma != 0.0 && c.source.is_none_or(|s| self.party_take_karma(s)) {
             let max = self.world.setting_f32("iKarmaMax").map_or(1000.0, f64::from);
             let min = self.world.setting_f32("iKarmaMin").map_or(-1000.0, f64::from);
             let span = (max - min).max(0.0);

@@ -191,6 +191,54 @@ fn a_change_names_the_stage_or_the_line_that_gave_it() {
 }
 
 #[test]
+fn sourced_then_plain_karma_stays_in_order_at_both_limits() {
+    use crate::coop_joint::Source;
+    use fnv_sim::settings::Setting;
+    let (data, mut forms, refs) = data();
+    forms.settings.insert("ikarmamin".into(), Setting::Int(-1000));
+    forms.settings.insert("ikarmamax".into(), Setting::Int(1000));
+    let stage = Source::Stage { quest: FormId(0x900), stage: 10 };
+    for sign in [1.0, -1.0] {
+        let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+        let start = 995.0 * sign;
+        let initial = karma(&mut g);
+        g.change_karma(start - initial, "starting karma");
+        g.party.traits.insert(1, Traits { stats: BTreeMap::from([(KARMA, start)]), ..Default::default() });
+        g.party_swap(1, &BTreeMap::new(), None, |g| {
+            g.coop_source = Some(stage);
+            g.change_karma(-10.0 * sign, "stage");
+            g.coop_source = None;
+            g.change_karma(10.0 * sign, "plain line");
+        });
+        for (_, c) in std::mem::take(&mut g.party.changed) {
+            g.party_apply_traits(&c);
+        }
+        assert_eq!(karma(&mut g), start);
+        assert_eq!(g.party.traits[&1].stats[&KARMA], start);
+        assert!(!g.player.claims.replay_karma(stage));
+    }
+}
+
+#[test]
+fn a_late_line_is_skipped_on_both_sides_of_its_stage_in_one_reply() {
+    use crate::coop_joint::Source;
+    let (data, forms, refs) = data();
+    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let line = Source::Line { info: FormId(0xE01), end: true };
+    let stage = Source::Stage { quest: FormId(0x900), stage: 10 };
+    let before = karma(&mut g);
+    assert!(g.player.claims.replay_karma(line));
+    for (source, delta) in [(line, 2.0), (stage, -10.0), (line, 8.0)] {
+        g.party_apply_traits(&TraitChange { source: Some(source), karma: delta, ..Default::default() });
+    }
+    assert_eq!(karma(&mut g), before - 10.0);
+    assert!(!g.player.claims.replay_karma(stage));
+    g.party_begin_traits();
+    g.party_apply_traits(&TraitChange { source: Some(line), karma: 2.0, ..Default::default() });
+    assert_eq!(karma(&mut g), before - 8.0);
+}
+
+#[test]
 fn a_full_karma_range_and_a_capped_reward_reach_the_guest() {
     use crate::coop_joint::Source;
     use fnv_sim::settings::Setting;

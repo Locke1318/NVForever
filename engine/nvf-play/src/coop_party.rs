@@ -612,9 +612,13 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
             }
             Msg::Reply { .. } | Msg::MenuReply { .. } | Msg::Traits { .. } => {}
         }
+        // Keep each request's changes immediately after its reply on the reliable
+        // stream, even when several requests arrive in one frame.
+        send_traits(g, tables);
     }
-    // What the scripts of this frame's talks changed in the guests' characters goes to each
-    // guest after its answers (#8660).
+}
+
+fn send_traits(g: &mut fnv_game::Game, tables: &mut Tables) {
     for (guest, c) in std::mem::take(&mut g.party.changed) {
         if !tables.names.contains_key(&guest) {
             continue;
@@ -668,6 +672,7 @@ fn guest_talks(
         }
         match Msg::decode(&blob) {
             Some(Msg::Reply { seq, reply }) => {
+                g.party_begin_traits();
                 if held.pending == Some(seq) {
                     held.pending = None;
                     g.party_reply(reply);
@@ -688,6 +693,7 @@ fn guest_talks(
                 g.party_apply_traits(&c);
             }
             Some(Msg::MenuReply { seq, reply }) => {
+                g.party_begin_traits();
                 if on && held.menu_pending == Some(seq) {
                     held.menu_pending = None;
                     g.party_menu_reply(reply);
