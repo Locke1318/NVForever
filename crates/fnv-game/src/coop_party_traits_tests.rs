@@ -52,13 +52,16 @@ fn a_result_script_for_a_guest_changes_the_guest_and_not_the_host() {
     g.party.traits.insert(1, Traits { stats: BTreeMap::from([(KARMA, 10.0)]), reps: BTreeMap::from([(REP, [0.0, 5.0])]), ..Traits::default() });
     g.party_swap(1, &BTreeMap::new(), None, |g| {
         assert_eq!(fame(g), 5.0, "the guest's own standing reads for the line");
-        g.change_karma(25.0, "the script");
+        g.change_karma(10.0, "the script");
+        assert_eq!(karma(g), 20.0, "the next call reads the changed karma");
+        g.change_karma(15.0, "the script");
         crate::functions::reputation::change(g, REP, 1, 10.0);
         crate::perks::gain_rank(g, PERK);
     });
     assert_eq!(fame(&g), 7.0, "the host's standing is its own again");
     assert!(g.player.perks.is_empty(), "no perk reaches the host");
     assert_eq!(karma(&mut g), host_karma, "the host's karma did not move");
+    assert!(g.crimes.notes.is_empty(), "the host is not told of the guest's karma");
     assert_eq!(g.party.changed.len(), 1);
     let (guest, c) = g.party.changed.remove(0);
     assert_eq!(guest, 1);
@@ -93,4 +96,62 @@ fn a_guest_applies_what_the_hosts_script_changed() {
     assert!(!g.player.perks.contains_key(&FormId(0x9999)) && !g.player.reputation.contains_key(&FormId(0x9998)), "what the game does not know is left out");
     g.party_apply_traits(&TraitChange { perks: vec![(PERK, 0)], ..TraitChange::default() });
     assert!(g.player.perks.is_empty(), "a perk the script took away is gone");
+}
+
+/// Shared faction standing: the guest's line reads and changes the host's standing, and the
+/// guest is told of no reputation of its own.
+#[test]
+fn with_shared_standing_a_guests_line_changes_the_hosts() {
+    let (data, forms, refs) = data();
+    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    g.coop_standing.on = true;
+    g.player.reputation.insert(REP, [0.0, 40.0]);
+    g.party.traits.insert(1, Traits::default());
+    g.party_swap(1, &BTreeMap::new(), None, |g| {
+        assert_eq!(fame(g), 40.0);
+        crate::functions::reputation::change(g, REP, 1, 10.0);
+    });
+    assert_eq!(fame(&g), 50.0);
+    assert!(g.party.changed.is_empty());
+}
+
+/// The host's perks keep their order, and a companion perk a guest's line gives is the host's.
+#[test]
+fn a_guests_line_leaves_the_hosts_perk_order_and_a_companion_perk_is_the_hosts() {
+    const OTHER: FormId = FormId(0x0000_7203);
+    const COMPANION: FormId = FormId(0x0000_7204);
+    let (data, forms, refs) = data();
+    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    let uniques = crate::coop_uniques::Uniques { companion: [COMPANION].into_iter().collect(), ..Default::default() };
+    assert!(g.coop_uniques_cache.set(uniques).is_ok());
+    g.player.perks = BTreeMap::from([(PERK, 1), (OTHER, 1)]);
+    g.player.perk_order = vec![OTHER, PERK];
+    g.party.traits.insert(1, Traits { perks: BTreeMap::from([(PERK, 1)]), ..Traits::default() });
+    g.party_swap(1, &BTreeMap::new(), None, |g| {
+        g.player.perks.remove(&PERK);
+        g.player.perk_order.retain(|&p| p != PERK);
+        crate::perks::gain_rank(g, COMPANION);
+    });
+    assert_eq!(g.player.perk_order, vec![OTHER, PERK, COMPANION]);
+    assert_eq!(g.player.perks, BTreeMap::from([(PERK, 1), (OTHER, 1), (COMPANION, 1)]));
+    assert_eq!(g.party.changed, vec![(1, TraitChange { perks: vec![(PERK, 0)], ..TraitChange::default() })]);
+    assert!(g.party.traits[&1].perks.is_empty());
+}
+
+/// The guest takes the rank the host's script left, a lower one too, and the perk is the host's
+/// story's: its rank from before is kept for when the guest leaves.
+#[test]
+fn a_guest_takes_a_lower_rank_and_records_it_as_the_story() {
+    let (mut data, forms, refs) = data();
+    if let Some(p) = data.perks.get_mut(&PERK) {
+        p.ranks = 2;
+    }
+    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    g.coop_guest = true;
+    g.player.perks.insert(PERK, 2);
+    g.player.perk_order = vec![PERK];
+    g.party_apply_traits(&TraitChange { perks: vec![(PERK, 1)], ..TraitChange::default() });
+    assert_eq!(g.player.perks.get(&PERK), Some(&1));
+    assert_eq!(g.player.perk_order, vec![PERK]);
+    assert_eq!(g.coop_story.perks.get(&PERK), Some(&2));
 }

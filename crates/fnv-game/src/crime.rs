@@ -502,6 +502,12 @@ impl Game<'_> {
         if let Some(min) = self.world.setting_f32("iKarmaMin") {
             v = v.max(min as f64);
         }
+        // Party mode's host runs a guest's line: the karma is the guest's stand-in value, so
+        // the next call reads it, and the note is the guest's own game's (`crate::coop_party`).
+        if let Some(stats) = self.party.stats.as_mut() {
+            stats.insert(KARMA, v);
+            return v;
+        }
         if v != before {
             let _ = crate::functions::actor::shift_base(self, p, KARMA, v - before);
         }

@@ -41,7 +41,9 @@
 //!   ([`PartyState::changed`], the engine's `Traits` message after the reply), which the guest's
 //!   game applies to its own character ([`Game::party_apply_traits`]) (#8660). A reputation a
 //!   host's own quest script grants is the host's alone: sharing it is the Shared faction
-//!   standing row's job (`crate::coop_standing`), as the guest's talk then reads the host's.
+//!   standing row's job (`crate::coop_standing`), as the guest's talk then reads the host's
+//!   and its result scripts change the host's. A companion perk is the host's alone
+//!   (`crate::coop_uniques`): one a guest's line gives goes to the host.
 //! - **Trade, Caravan and chips stay on the guest's own game** ([`Game::guest_lines`]): the
 //!   barter menu is the player's own screen. Choosing such a line runs it there as it always
 //!   has and the same choices come back.
@@ -557,39 +559,69 @@ impl Game<'_> {
         let traits = self.party.traits.get(&guest).cloned();
         let host_karma = traits.as_ref().map(|_| crate::functions::actor::actor_value(self, FormId::PLAYER_REF, crate::actor_values::KARMA).unwrap_or(0.0));
         let before = traits.clone();
-        let host_perks = traits.as_ref().map(|t| std::mem::replace(&mut self.player.perks, t.perks.clone()));
-        let host_reps = traits.as_ref().map(|t| (std::mem::replace(&mut self.player.reputation, t.reps.clone()), std::mem::take(&mut self.player.reputation_hidden)));
+        let host_perks = traits.as_ref().map(|t| {
+            let order = std::mem::replace(&mut self.player.perk_order, t.perks.keys().copied().collect());
+            (std::mem::replace(&mut self.player.perks, t.perks.clone()), order)
+        });
+        // Shared faction standing: the host's reputations stay in place, read and changed as the
+        // party's.
+        let host_reps = traits.as_ref().filter(|_| !self.coop_standing.on).map(|t| (std::mem::replace(&mut self.player.reputation, t.reps.clone()), std::mem::take(&mut self.player.reputation_hidden)));
         self.party.stats = traits.map(|t| t.stats);
         self.party.acting = Some(guest);
         let r = f(self);
         self.party.acting = None;
-        self.party.stats = None;
-        // What the script changed in the guest's character (#8660): its karma moved the host's
-        // own (`Game::change_karma` reads the guest's and shifts the player's base), which the host
-        // gets back; the perks and reputations are the guest's, read before they are put back.
+        let stats = self.party.stats.take();
+        let mut host_gains: Vec<(FormId, u8)> = Vec::new();
+        // What the script changed in the guest's character (#8660): `Game::change_karma` moved
+        // the guest's karma in `stats`; any other function that moved the player's moved the
+        // host's own, which the host gets back. The perks and reputations are the guest's, read
+        // before they are put back.
         if let (Some(before), Some(was)) = (before, host_karma) {
             let now = crate::functions::actor::actor_value(self, FormId::PLAYER_REF, crate::actor_values::KARMA).unwrap_or(was);
-            let karma = now - was;
-            if karma != 0.0 {
-                let _ = crate::functions::actor::shift_base(self, FormId::PLAYER_REF, crate::actor_values::KARMA, -karma);
+            let moved = now - was;
+            if moved != 0.0 {
+                let _ = crate::functions::actor::shift_base(self, FormId::PLAYER_REF, crate::actor_values::KARMA, -moved);
             }
-            let change = TraitChange::between(&before, &self.player.perks, &self.player.reputation, karma);
+            let held = before.stats.get(&crate::actor_values::KARMA).copied().unwrap_or(was);
+            let karma = moved + stats.and_then(|s| s.get(&crate::actor_values::KARMA).copied()).map_or(0.0, |k| k - held);
+            let reps = if host_reps.is_some() { &self.player.reputation } else { &before.reps };
+            let mut change = TraitChange::between(&before, &self.player.perks, reps, karma);
+            // A companion perk is the host's alone (`crate::coop_uniques`).
+            let (hosts, guests): (Vec<_>, Vec<_>) = std::mem::take(&mut change.perks).into_iter().partition(|(p, _)| self.coop_uniques().is_companion_perk(*p));
+            host_gains = hosts;
+            change.perks = guests;
             if !change.is_empty() {
                 if let Some(t) = self.party.traits.get_mut(&guest) {
-                    t.perks = self.player.perks.clone();
+                    for &(p, rank) in &change.perks {
+                        if rank == 0 {
+                            t.perks.remove(&p);
+                        } else {
+                            t.perks.insert(p, rank);
+                        }
+                    }
                     // Reputations the guest told stay out when the host's standing is shared.
                     if !self.coop_standing.on {
                         t.reps = self.player.reputation.clone();
                     }
-                    if let Some(v) = t.stats.get_mut(&crate::actor_values::KARMA) {
-                        *v = (*v + karma).clamp(-1000.0, 1000.0);
+                    if karma != 0.0 {
+                        t.stats.insert(crate::actor_values::KARMA, held + karma);
                     }
                 }
                 self.party.changed.push((guest, change));
             }
         }
-        if let Some(p) = host_perks {
-            self.player.perks = p;
+        if let Some((ranks, order)) = host_perks {
+            self.player.perks = ranks;
+            self.player.perk_order = order;
+        }
+        for (p, rank) in host_gains {
+            let own = self.player.perks.get(&p).copied().unwrap_or(0);
+            if rank > own {
+                self.player.perks.insert(p, rank);
+                if own == 0 {
+                    self.player.perk_order.push(p);
+                }
+            }
         }
         if let Some((r, hidden)) = host_reps {
             self.player.reputation = r;
@@ -709,7 +741,8 @@ impl Game<'_> {
     }
 
     /// Take what guest `guest` says of its character: values within the game's ranges
-    /// (S.P.E.C.I.A.L. 1-10, skills 0-100, karma -1000 to 1000) for the codes of
+    /// (S.P.E.C.I.A.L. 1-10, skills 0-100, karma within iKarmaMin and iKarmaMax, else -1000 to
+    /// 1000) for the codes of
     /// [`trait_codes`], and perks the game's data knows, at a rank it allows. Anything else is
     /// left out.
     pub fn party_set_traits(&mut self, guest: u8, told: &Told) {
@@ -723,7 +756,9 @@ impl Game<'_> {
             }
             let v = f64::from(v);
             let v = if code == KARMA {
-                v.clamp(-1000.0, 1000.0)
+                let max = self.world.setting_f32("iKarmaMax").map_or(1000.0, f64::from);
+                let min = self.world.setting_f32("iKarmaMin").map_or(-1000.0, f64::from);
+                v.min(max).max(min)
             } else if SPECIALS.contains(&code) {
                 v.clamp(1.0, 10.0)
             } else if SKILLS.contains(&code) {
@@ -1113,6 +1148,9 @@ impl Game<'_> {
     /// A guest: the host ran a result script for this game's character and changed its karma,
     /// perks or reputations: the same change is made here (#8660). What the host sent is held to
     /// what the game knows: a perk or reputation this game's data does not have is left out.
+    /// A perk is set to its rank: the quest stages a rank sets ran on the host. It counts as
+    /// the host's story ([`crate::coop_story`]), taken back when the guest leaves unless its
+    /// claimed stages keep it.
     pub fn party_apply_traits(&mut self, c: &TraitChange) {
         if c.karma.is_finite() && c.karma != 0.0 {
             self.change_karma(c.karma.clamp(-2000.0, 2000.0), "a result script the host ran for this game's character");
@@ -1120,18 +1158,21 @@ impl Game<'_> {
         for &(perk, rank) in c.perks.iter().take(PERKS_MAX) {
             let Some(max) = self.data.perks.get(&perk).map(|d| d.ranks.max(1)) else { continue };
             let rank = rank.min(max);
+            let was = self.player.perks.get(&perk).copied().unwrap_or(0);
+            if self.coop_guest {
+                self.coop_story.record_perk(perk, was);
+            }
             if rank == 0 {
                 self.player.perks.remove(&perk);
                 self.player.perk_order.retain(|&p| p != perk);
                 continue;
             }
-            for _ in 0..max {
-                if self.player.perks.get(&perk).copied().unwrap_or(0) >= rank {
-                    break;
-                }
-                crate::perks::gain_rank(self, perk);
+            self.player.perks.insert(perk, rank);
+            if was == 0 {
+                self.player.perk_order.retain(|&p| p != perk);
+                self.player.perk_order.push(perk);
             }
-            tracing::info!("party mode: the host's script gave this game's character perk {} (rank {rank})", self.data.name(perk));
+            tracing::info!("party mode: the host's script set this game's character's perk {} to rank {rank}", self.data.name(perk));
         }
         for &(r, d) in c.reps.iter().take(REPS_MAX) {
             if !self.data.reputations.contains_key(&r) {

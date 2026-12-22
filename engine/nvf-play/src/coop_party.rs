@@ -415,6 +415,20 @@ pub fn items_msgs(seq: u32, items: &[(FormId, i32)]) -> Vec<Msg> {
     chunks.into_iter().enumerate().map(|(k, c)| Msg::Items { seq, last: k + 1 == n, entries: c.iter().map(|(i, n)| (i.0, *n)).collect() }).collect()
 }
 
+/// A change to a guest's character as the messages that carry it: the perks and reputations in
+/// parts of at most [`PERKS_MAX`] and [`REPS_MAX`], the karma in the first only.
+fn traits_msgs(c: &fnv_game::coop_party::TraitChange) -> Vec<Msg> {
+    let (mut perks, mut reps) = (c.perks.chunks(PERKS_MAX), c.reps.chunks(REPS_MAX));
+    let n = perks.len().max(reps.len()).max(1);
+    (0..n)
+        .map(|k| Msg::Traits {
+            karma: if k == 0 { c.karma as f32 } else { 0.0 },
+            perks: perks.next().unwrap_or_default().iter().map(|(p, r)| (p.0, *r)).collect(),
+            reps: reps.next().unwrap_or_default().iter().map(|(r, [i, f])| (r.0, *i as f32, *f as f32)).collect(),
+        })
+        .collect()
+}
+
 // ---- the game's systems --------------------------------------------------------------
 
 /// One guest's items: the request's sequence, the list, and whether it is whole.
@@ -539,8 +553,9 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
             }
             // Incomplete or missing item snapshot for this sequence (e.g. a dropped items
             // message): retryable `Busy` rather than `NotAvailable`, so the guest keeps the
-            // choice on screen and can try again.
-            Msg::Open { seq, .. } | Msg::Pick { seq, .. } if held.items.get(&from).is_none_or(|(s, _, whole)| *s != seq || !*whole) => {
+            // choice on screen and can try again. So with no word yet of the guest's character:
+            // the run would read and change the host's.
+            Msg::Open { seq, .. } | Msg::Pick { seq, .. } if !g.party.traits.contains_key(&from) || held.items.get(&from).is_none_or(|(s, _, whole)| *s != seq || !*whole) => {
                 tables.send(u32::from(from), game::PARTY, reply(seq, Reply::refused(Refusal::Busy)));
             }
             Msg::Open { seq, actor, topic } => {
@@ -555,7 +570,7 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
                 g.party_menu_forget(from);
                 tables.send(u32::from(from), game::PARTY, menu_reply(seq, MenuReply::refused(Refusal::Off)));
             }
-            Msg::Activate { seq, .. } | Msg::Button { seq, .. } if held.items.get(&from).is_none_or(|(s, _, whole)| *s != seq || !*whole) => {
+            Msg::Activate { seq, .. } | Msg::Button { seq, .. } if !g.party.traits.contains_key(&from) || held.items.get(&from).is_none_or(|(s, _, whole)| *s != seq || !*whole) => {
                 tables.send(u32::from(from), game::PARTY, menu_reply(seq, MenuReply::refused(Refusal::Busy)));
             }
             Msg::Activate { seq, reference } => {
@@ -585,10 +600,10 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
         if !tables.names.contains_key(&guest) {
             continue;
         }
-        let perks = c.perks.iter().map(|(p, r)| (p.0, *r)).collect();
-        let reps = c.reps.iter().map(|(r, [i, f])| (r.0, *i as f32, *f as f32)).collect();
         info!("party mode: {}'s character: karma {:+}, {} perk changes, {} reputation changes by the host's script", tables.name(guest), c.karma, c.perks.len(), c.reps.len());
-        tables.send(u32::from(guest), game::PARTY, Msg::Traits { karma: c.karma as f32, perks, reps }.encode());
+        for m in traits_msgs(&c) {
+            tables.send(u32::from(guest), game::PARTY, m.encode());
+        }
     }
 }
 
@@ -642,7 +657,8 @@ fn guest_talks(
                     g.party_reply_late(&reply);
                 }
             }
-            Some(Msg::Traits { karma, perks, reps }) if on => {
+            // The host ran the line already: taken even when Party mode went off since.
+            Some(Msg::Traits { karma, perks, reps }) => {
                 let c = fnv_game::coop_party::TraitChange {
                     karma: f64::from(karma),
                     perks: perks.into_iter().map(|(p, r)| (FormId(p), r)).collect(),
@@ -813,6 +829,31 @@ mod tests {
         let mut bad = Msg::Traits { karma: 0.0, perks: vec![], reps: vec![] }.encode();
         bad[5] = PERKS_MAX as u8 + 1;
         assert!(Msg::decode(&bad).is_none());
+    }
+
+    #[test]
+    fn a_large_change_goes_whole_in_several_messages_and_its_karma_once() {
+        let c = fnv_game::coop_party::TraitChange {
+            karma: 25.0,
+            perks: (0..PERKS_MAX as u32 + 1).map(|i| (FormId(i), 1)).collect(),
+            reps: (0..REPS_MAX as u32 * 2 + 1).map(|i| (FormId(i), [0.0, 1.0])).collect(),
+        };
+        let (mut karma, mut perks, mut reps) = (0.0, 0, 0);
+        let msgs = traits_msgs(&c);
+        assert_eq!(msgs.len(), 3);
+        for m in msgs {
+            match Msg::decode(&m.encode()) {
+                Some(Msg::Traits { karma: k, perks: p, reps: r }) => {
+                    karma += k;
+                    perks += p.len();
+                    reps += r.len();
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!((karma, perks, reps), (25.0, c.perks.len(), c.reps.len()));
+        let only_karma = fnv_game::coop_party::TraitChange { karma: -5.0, ..Default::default() };
+        assert_eq!(traits_msgs(&only_karma), vec![Msg::Traits { karma: -5.0, perks: vec![], reps: vec![] }]);
     }
 
     #[test]
@@ -1005,7 +1046,14 @@ mod tests {
         assert!(g.party.menu.boxes.is_empty());
         assert!(tables.actions_out.is_empty());
 
+        // No word yet of the guest's character: Busy, so nothing runs on the host's own.
         let snap = Msg::Items { seq: 11, last: true, entries: Vec::new() }.encode();
+        tables.actions_in.push((1, 0, game::PARTY, snap.clone()));
+        tables.actions_in.push((1, 0, game::PARTY, Msg::Button { seq: 11, index: 0 }.encode()));
+        host_talks(&mut g, &mut tables, true, &mut held);
+        assert_eq!(Msg::decode(&tables.actions_out.remove(0).2), Some(Msg::MenuReply { seq: 11, reply: MenuReply::refused(Refusal::Busy) }));
+
+        tables.actions_in.push((1, 0, game::PARTY, Msg::Stats { stats: vec![], perks: vec![], reps: vec![] }.encode()));
         tables.actions_in.push((1, 0, game::PARTY, snap));
         tables.actions_in.push((1, 0, game::PARTY, Msg::Button { seq: 11, index: 0 }.encode()));
         host_talks(&mut g, &mut tables, true, &mut held);
