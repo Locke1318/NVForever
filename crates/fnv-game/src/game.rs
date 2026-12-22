@@ -2297,12 +2297,12 @@ pub struct Game<'a> {
     pub coop_trigger_spent: BTreeSet<(FormId, FormId)>,
     /// The perk trigger run now and the player it runs for (`Game::ref_blocks`).
     pub(crate) coop_trigger_run: Option<(FormId, FormId)>,
+    /// While a guest runs a periodic quest script and its synchronous stage results.
+    pub guest_quest_pass: bool,
     /// This game is a co-op guest's (`crate::coop`): the host runs the world and its
     /// quests, so this player talks only to trade, to play and to change chips at a casino's
     /// cashier ([`Game::guest_lines`]) and no script starts a conversation with it.
     pub coop_guest: bool,
-    /// While a guest runs a periodic quest script and its synchronous stage results.
-    pub guest_quest_pass: bool,
     /// Guest requests awaiting the next network tick. Only the host creates the item.
     pub coop_disarms: BTreeSet<FormId>,
     /// The host's "Extra co-op games" row is on for this game (`nvf_play::extra_games`),
@@ -3970,8 +3970,8 @@ impl<'a> Game<'a> {
             coop_player_vars: BTreeMap::new(),
             coop_trigger_spent: BTreeSet::new(),
             coop_trigger_run: None,
-            coop_guest: false,
             guest_quest_pass: false,
+            coop_guest: false,
             coop_disarms: BTreeSet::new(),
             extra_games: false,
             arm_opponent: std::sync::OnceLock::new(),
@@ -6537,11 +6537,13 @@ impl<'a> Game<'a> {
         if self.script_blocked(key, script, event) {
             return false;
         }
+        let outer_quest_pass = self.guest_quest_pass;
+        let quest = matches!(key, InstKey::Quest { .. });
+        self.guest_quest_pass |= self.coop_guest && quest && matches!(event, event::GAME_MODE | event::MENU_MODE);
         let mut ran = false;
         let message_mode = event == event::MENU_MODE
             && matches!(subject, Some(Value::Num(code)) if code == f64::from(menus::MESSAGE));
-        let defer_self_cast = matches!(key, InstKey::Quest { .. })
-            && (event == event::GAME_MODE || message_mode);
+        let defer_self_cast = quest && (event == event::GAME_MODE || message_mode);
         let queued_casts = self.quest_self_casts.len();
         let coded = |b: &&Block| !coded_only || b.params.as_ref().is_some_and(|p| !p.is_empty());
         for (i, b) in unit.program.blocks.iter().enumerate().filter(|(_, b)| b.event == event && coded(b)) {
@@ -6591,6 +6593,7 @@ impl<'a> Game<'a> {
                 self.cast_on_self(FormId::PLAYER_REF, spell);
             }
         }
+        self.guest_quest_pass = outer_quest_pass;
         ran
     }
 
@@ -7097,10 +7100,7 @@ impl<'a> Game<'a> {
             if !in_menu {
                 self.mark_run(key, Some(script));
             }
-            let guest = self.coop_guest;
-            let outer = std::mem::replace(&mut self.guest_quest_pass, guest);
             self.run_event(key, script, ev, subject, RunCtx { quest: Some(q), ..Default::default() });
-            self.guest_quest_pass = outer;
         }
         let mut active = if scripts && world_logic { self.active_refs() } else { Vec::new() };
         // A guest's doctor runs here while it sees to the guest (`crate::coop_services`).
@@ -9091,6 +9091,14 @@ impl<'a> Game<'a> {
     /// `actor` activates `target`. A destroyed door or activator
     /// ([`Game::activation_refused`]) does nothing: no default action, no OnActivate.
     pub fn activate(&mut self, actor: FormId, target: FormId, mode: ActMode) -> Result<serde_json::Value, String> {
+        // Activation callbacks and the reference block run as part of the activation.
+        let outer = std::mem::take(&mut self.guest_quest_pass);
+        let result = self.run_activation(actor, target, mode);
+        self.guest_quest_pass = outer;
+        result
+    }
+
+    fn run_activation(&mut self, actor: FormId, target: FormId, mode: ActMode) -> Result<serde_json::Value, String> {
         // A door's block letting the NPC that walks through it go on (`crate::npc_doors`):
         // the extender heard that attempt before the block ran, so this `Activate` is the
         // same activation and is not heard twice [design, #2123].
@@ -9144,10 +9152,7 @@ impl<'a> Game<'a> {
                 // The block runs inside the activation [observed: a variable the door's
                 // OnActivate set was read on the next line of the script that called
                 // `Activate player 1`, `L5.quest.ref_activation`].
-                // A periodic quest can call Activate, but the block is an activation.
-                let outer = std::mem::take(&mut self.guest_quest_pass);
                 let ran = self.ref_event(target, event::ON_ACTIVATE, Some(Value::Ref(actor.0)), Some(actor));
-                self.guest_quest_pass = outer;
                 // A control panel's door opens from its GameMode block, which a guest's game
                 // does not run for a world reference (`crate::coop_services`).
                 if mode == ActMode::Hand && actor == FormId::PLAYER_REF {

@@ -1,10 +1,13 @@
 # Co-op guest quest scripts and placed references
 
-The host controls which placed references are enabled. During a guest's periodic
-quest scripts and their synchronous stage results, Enable, Disable, EnableAlt and
-DisableAlt have no effect on placed references. Console commands and OnActivate
-blocks still work, including activations triggered by a quest. Host and solo
-scripts are unchanged.
+[design] The host controls which placed references are enabled. During a guest's
+periodic quest scripts and their synchronous stage results, Enable, Disable,
+EnableAlt (SnigOn) and DisableAlt (SnigOff) have no effect on placed references.
+The guard also applies to quest MenuMode blocks dispatched for loading, VATS
+and held pages. An activation triggered by a quest runs its callbacks and
+OnActivate block outside the guard. The guard resumes when control returns to
+the quest. Console commands, host scripts and solo scripts retain their usual
+behavior.
 
 In FalloutNV.esm, Wild Wasteland SCPT 000ED510 (a GameMode block) enables REFR 000ED563
 while the player has the trait perk 000ED568 and disables it when the perk goes
@@ -20,5 +23,6 @@ The guard replaces the first version of this fix, which synced enables through t
 On that first build, granting the trait to the guest with `addperk` no longer made the
 guest's world diverge from the host's [observed: pair runs ww228a (host has the trait)
 and ww228b (guest has the trait), build ww228-7a8d2717e, both sides reading the same
-enabler, marker, R.O.U.S. and rat state]. The guard itself is covered by the unit tests
-in this change [design]; it was not pair-run on its own.
+enabler, marker, R.O.U.S. and rat state]. Automated coverage includes the guard's
+command dispatch, side-menu quest execution and activation handling. A pair run of
+the guard build is still pending.

@@ -2466,7 +2466,7 @@ mod tests {
 
     #[test]
     fn only_guest_quest_passes_leave_placed_enables_to_the_host() {
-        let r = FormId(0x000E_D563);
+        let r = FormId(0x800);
         let mut table = fnv_sim::RefTable::default();
         table.refs.insert(r, placed_in(r.0, 0x0010_0200, true, None));
         let world = fnv_sim::World::new(Box::leak(Box::default()), Box::leak(Box::new(table)), Default::default());
