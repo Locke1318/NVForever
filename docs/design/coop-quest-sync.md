@@ -305,9 +305,12 @@ makes it (`Game::party_apply_traits`). With Shared faction standing on, a reputa
 standing instead. A companion perk goes to the host (`coop-shared-progress.md` §4.1). A perk counts as the host's story
 and is taken back when the guest leaves, unless its claimed stages keep it.
 
-**Known gap** [design]: karma stays with the character, and `RewardKarma` is not muted when a claimed stage replays
-in the guest's own world. A guest that got a stage's karma live, through its own line, gets it again there: the
-report does not say which stage gave it.
+**Never twice** [design]: karma and perks from a quest stage's script, or from the line that set a stage, are sent
+with that source (`coop_joint::Source`). The guest marks them in its claim ledger (`ClaimLedger::live`, saved with the
+character), and the replay of that source in its own world leaves them out, once. An award that arrives after the replay
+gave it is dropped, once (`ClaimLedger::paid`). Karma and perks with no source are never left out. Reputation needs no
+mark: a guest's own save takes none of it live, only from the replay. Karma changed as an actor value (not `RewardKarma`)
+is sent without a source.
 
 **Known gap** [design, a first step]: the host checks a key item against the item list the guest sends
 (`Msg::Items`), which it cannot verify, so a guest that lies about its items can be offered a line it should not

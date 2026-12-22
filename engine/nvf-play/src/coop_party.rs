@@ -21,6 +21,7 @@ use crate::lobby_settings::LobbySettings;
 use crate::script::ScriptState;
 use crate::PlaySet;
 use bevy::prelude::*;
+use fnv_game::coop_joint::Source;
 use fnv_game::coop_party::{Notice, Refusal, Reply, Request, Then};
 use fnv_game::coop_party_menu::{MenuReply, MenuThen, BUTTONS_MAX};
 use fnv_game::dialogue::{Challenge, Choice};
@@ -78,7 +79,9 @@ pub enum Msg {
     /// What a result script changed in the guest's character (#8660), sent after the reply it
     /// came with: karma gained, perks (form, new rank) and reputation points (form, infamy, fame).
     /// A guest game that does not know the message drops it, as it does any it cannot decode.
-    Traits { karma: f32, perks: Vec<(u32, u8)>, reps: Vec<(u32, f32, f32)> },
+    /// `source`: the stage or line the karma and perks came from, when a claimed stage's replay
+    /// runs it again.
+    Traits { karma: f32, perks: Vec<(u32, u8)>, reps: Vec<(u32, f32, f32)>, source: Option<Source> },
     /// The host's answer to an [`Msg::Activate`] or [`Msg::Button`].
     MenuReply { seq: u32, reply: MenuReply },
 }
@@ -102,6 +105,10 @@ const PERKS_MAX: usize = fnv_game::coop_party::PERKS_MAX;
 const REPS_MAX: usize = fnv_game::coop_party::REPS_MAX;
 /// The host's report of a script's change to a guest's character (#8660).
 const T_TRAITS: u8 = 8;
+/// A [`Msg::Traits`]' source: none, a quest's stage, a line's script.
+const S_NONE: u8 = 0;
+const S_STAGE: u8 = 1;
+const S_LINE: u8 = 2;
 const T_REPLY: u8 = 16;
 const T_MENU_REPLY: u8 = 17;
 const MENU_SHOWN: u8 = 0;
@@ -183,7 +190,7 @@ impl Msg {
                     w.u32(*rep).f32(*infamy).f32(*fame);
                 }
             }
-            Msg::Traits { karma, perks, reps } => {
+            Msg::Traits { karma, perks, reps, source } => {
                 let (perks, reps) = (&perks[..perks.len().min(PERKS_MAX)], &reps[..reps.len().min(REPS_MAX)]);
                 w.u8(T_TRAITS).f32(*karma).u8(perks.len() as u8);
                 for (perk, rank) in perks {
@@ -193,6 +200,11 @@ impl Msg {
                 for (rep, infamy, fame) in reps {
                     w.u32(*rep).f32(*infamy).f32(*fame);
                 }
+                match source {
+                    None => w.u8(S_NONE),
+                    Some(Source::Stage { quest, stage }) => w.u8(S_STAGE).u32(quest.0).u32(*stage as u32),
+                    Some(Source::Line { info, end }) => w.u8(S_LINE).u32(info.0).u8(u8::from(*end)),
+                };
             }
             Msg::Open { seq, actor, topic: 0 } => {
                 w.u8(T_OPEN).u32(*seq).u32(*actor);
@@ -324,7 +336,13 @@ impl Msg {
                 for _ in 0..n {
                     reps.push((r.u32()?, r.f32()?, r.f32()?));
                 }
-                Msg::Traits { karma, perks, reps }
+                let source = match r.u8()? {
+                    S_NONE => None,
+                    S_STAGE => Some(Source::Stage { quest: FormId(r.u32()?), stage: r.u32()? as i32 }),
+                    S_LINE => Some(Source::Line { info: FormId(r.u32()?), end: r.u8()? != 0 }),
+                    _ => return None,
+                };
+                Msg::Traits { karma, perks, reps, source }
             }
             T_OPEN => Msg::Open { seq: r.u32()?, actor: r.u32()?, topic: 0 },
             T_GREET => match (r.u32()?, r.u32()?, r.u32()?) {
@@ -425,6 +443,7 @@ fn traits_msgs(c: &fnv_game::coop_party::TraitChange) -> Vec<Msg> {
             karma: if k == 0 { c.karma as f32 } else { 0.0 },
             perks: perks.next().unwrap_or_default().iter().map(|(p, r)| (p.0, *r)).collect(),
             reps: reps.next().unwrap_or_default().iter().map(|(r, [i, f])| (r.0, *i as f32, *f as f32)).collect(),
+            source: c.source,
         })
         .collect()
 }
@@ -658,11 +677,12 @@ fn guest_talks(
                 }
             }
             // The host ran the line already: taken even when Party mode went off since.
-            Some(Msg::Traits { karma, perks, reps }) => {
+            Some(Msg::Traits { karma, perks, reps, source }) => {
                 let c = fnv_game::coop_party::TraitChange {
                     karma: f64::from(karma),
                     perks: perks.into_iter().map(|(p, r)| (FormId(p), r)).collect(),
                     reps: reps.into_iter().map(|(r, i, f)| (FormId(r), [f64::from(i), f64::from(f)])).collect(),
+                    source,
                 };
                 info!("party mode: the host's script changed this game's character: karma {:+}, {} perks, {} reputations", c.karma, c.perks.len(), c.reps.len());
                 g.party_apply_traits(&c);
@@ -817,16 +837,18 @@ mod tests {
 
     #[test]
     fn a_traits_message_round_trips_and_its_counts_are_capped() {
-        let m = Msg::Traits { karma: -25.0, perks: vec![(7, 1), (8, 0)], reps: vec![(9, 0.0, 12.5)] };
-        assert_eq!(Msg::decode(&m.encode()), Some(m));
-        let big = Msg::Traits { karma: 0.0, perks: (0..200).map(|i| (i, 1)).collect(), reps: (0..200).map(|i| (i, 1.0, 1.0)).collect() };
+        for source in [None, Some(Source::Stage { quest: FormId(0x900), stage: -1 }), Some(Source::Line { info: FormId(0x901), end: true })] {
+            let m = Msg::Traits { karma: -25.0, perks: vec![(7, 1), (8, 0)], reps: vec![(9, 0.0, 12.5)], source };
+            assert_eq!(Msg::decode(&m.encode()), Some(m));
+        }
+        let big = Msg::Traits { karma: 0.0, perks: (0..200).map(|i| (i, 1)).collect(), reps: (0..200).map(|i| (i, 1.0, 1.0)).collect(), source: None };
         assert!(big.encode().len() <= 1024, "{} bytes", big.encode().len());
         match Msg::decode(&big.encode()) {
             Some(Msg::Traits { perks, reps, .. }) => assert!(perks.len() == PERKS_MAX && reps.len() == REPS_MAX),
             other => panic!("{other:?}"),
         }
         // A count over the caps on the wire is a malformed message.
-        let mut bad = Msg::Traits { karma: 0.0, perks: vec![], reps: vec![] }.encode();
+        let mut bad = Msg::Traits { karma: 0.0, perks: vec![], reps: vec![], source: None }.encode();
         bad[5] = PERKS_MAX as u8 + 1;
         assert!(Msg::decode(&bad).is_none());
     }
@@ -837,13 +859,15 @@ mod tests {
             karma: 25.0,
             perks: (0..PERKS_MAX as u32 + 1).map(|i| (FormId(i), 1)).collect(),
             reps: (0..REPS_MAX as u32 * 2 + 1).map(|i| (FormId(i), [0.0, 1.0])).collect(),
+            source: Some(Source::Stage { quest: FormId(0x900), stage: 10 }),
         };
         let (mut karma, mut perks, mut reps) = (0.0, 0, 0);
         let msgs = traits_msgs(&c);
         assert_eq!(msgs.len(), 3);
         for m in msgs {
             match Msg::decode(&m.encode()) {
-                Some(Msg::Traits { karma: k, perks: p, reps: r }) => {
+                Some(Msg::Traits { karma: k, perks: p, reps: r, source }) => {
+                    assert_eq!(source, c.source);
                     karma += k;
                     perks += p.len();
                     reps += r.len();
@@ -853,7 +877,7 @@ mod tests {
         }
         assert_eq!((karma, perks, reps), (25.0, c.perks.len(), c.reps.len()));
         let only_karma = fnv_game::coop_party::TraitChange { karma: -5.0, ..Default::default() };
-        assert_eq!(traits_msgs(&only_karma), vec![Msg::Traits { karma: -5.0, perks: vec![], reps: vec![] }]);
+        assert_eq!(traits_msgs(&only_karma), vec![Msg::Traits { karma: -5.0, perks: vec![], reps: vec![], source: None }]);
     }
 
     #[test]

@@ -94,6 +94,7 @@
 //! false, the host never answers): single player is unchanged.
 
 use crate::coop_companions::CharacterId;
+use crate::coop_joint::Source;
 use crate::dialogue::{ended, Choice, Conversation};
 use crate::game::Game;
 use crate::trace::EventKind;
@@ -271,6 +272,26 @@ pub struct TraitChange {
     pub perks: Vec<(FormId, u8)>,
     /// Infamy and fame points gained (negative: lost) per reputation.
     pub reps: Vec<(FormId, [f64; 2])>,
+    /// The stage or line the karma and perks came from, where a claimed stage's replay runs it
+    /// again (`crate::coop_joint::LiveAward`). None: nothing gives them a second time.
+    pub source: Option<Source>,
+}
+
+/// While a guest acts: which script changed its karma and perks ([`TraitChange::by_source`]).
+#[derive(Debug, Default)]
+pub(crate) struct Sourced {
+    pub(crate) karma: Vec<(Option<Source>, f64)>,
+    /// The last script that changed each perk.
+    pub(crate) perks: BTreeMap<FormId, Option<Source>>,
+    /// The lines that set a stage: only those are replayed.
+    lines: Vec<Source>,
+}
+
+impl Sourced {
+    /// `source`, if a claimed stage's replay runs it.
+    fn replayable(&self, source: Option<Source>) -> Option<Source> {
+        source.filter(|s| matches!(s, Source::Stage { .. }) || self.lines.contains(s))
+    }
 }
 
 impl TraitChange {
@@ -296,6 +317,40 @@ impl TraitChange {
             }
         }
         c
+    }
+
+    /// This change in parts, one per source: first what has none (the reputations are all in
+    /// it: a guest's own save takes none live, only the replay's). Empty parts are left out.
+    fn by_source(mut self, from: &Sourced) -> Vec<TraitChange> {
+        fn part(parts: &mut Vec<TraitChange>, source: Source) -> &mut TraitChange {
+            let i = match parts.iter().position(|p| p.source == Some(source)) {
+                Some(i) => i,
+                None => {
+                    parts.push(TraitChange { source: Some(source), ..TraitChange::default() });
+                    parts.len() - 1
+                }
+            };
+            &mut parts[i]
+        }
+        let mut parts = Vec::new();
+        for &(source, d) in &from.karma {
+            if let Some(s) = from.replayable(source) {
+                part(&mut parts, s).karma += d;
+                self.karma -= d;
+            }
+        }
+        if self.karma.abs() < 1e-9 {
+            self.karma = 0.0;
+        }
+        for (p, rank) in std::mem::take(&mut self.perks) {
+            match from.replayable(from.perks.get(&p).copied().flatten()) {
+                Some(s) => part(&mut parts, s).perks.push((p, rank)),
+                None => self.perks.push((p, rank)),
+            }
+        }
+        parts.insert(0, self);
+        parts.retain(|p| !p.is_empty());
+        parts
     }
 }
 
@@ -355,6 +410,8 @@ pub struct PartyState {
     /// The host: what scripts changed in a guest's character, for the engine to send it
     /// (`nvf_play::coop_party`).
     pub changed: Vec<(u8, TraitChange)>,
+    /// The host: while a guest acts, which script changed what in its character.
+    pub(crate) sourced: Sourced,
     /// The host: each guest's conversation.
     pub talks: BTreeMap<u8, HostTalk>,
     /// A guest: the conversation the host runs for this game.
@@ -568,8 +625,10 @@ impl Game<'_> {
         let host_reps = traits.as_ref().filter(|_| !self.coop_standing.on).map(|t| (std::mem::replace(&mut self.player.reputation, t.reps.clone()), std::mem::take(&mut self.player.reputation_hidden)));
         self.party.stats = traits.map(|t| t.stats);
         self.party.acting = Some(guest);
+        self.party.sourced = Sourced::default();
         let r = f(self);
         self.party.acting = None;
+        let sourced = std::mem::take(&mut self.party.sourced);
         let stats = self.party.stats.take();
         let mut host_gains: Vec<(FormId, u8)> = Vec::new();
         // What the script changed in the guest's character (#8660): `Game::change_karma` moved
@@ -607,8 +666,10 @@ impl Game<'_> {
                         t.stats.insert(crate::actor_values::KARMA, held + karma);
                     }
                 }
-                self.party.changed.push((guest, change));
             }
+            // Changes of two sources can cancel out: each is told all the same, as each source's
+            // replay is judged alone.
+            self.party.changed.extend(change.by_source(&sourced).into_iter().map(|c| (guest, c)));
         }
         if let Some((ranks, order)) = host_perks {
             self.player.perks = ranks;
@@ -653,6 +714,20 @@ impl Game<'_> {
         self.ui_dialogue_hook = hook;
         self.party_restore_host_menu(host_menu);
         (r, conv, delta(items, &after))
+    }
+
+    /// A stage was set: while a guest acts, the line that did it is one its replay runs.
+    pub(crate) fn party_line_set_stage(&mut self) {
+        if self.party.acting.is_some() {
+            self.party.sourced.lines.extend(self.coop_source.filter(|s| matches!(s, Source::Line { .. })));
+        }
+    }
+
+    /// A script changed the player's `perk`: while a guest acts, which script it was.
+    pub(crate) fn party_perk_changed(&mut self, perk: FormId) {
+        if self.party.acting.is_some() {
+            self.party.sourced.perks.insert(perk, self.coop_source);
+        }
     }
 
     /// The host's Pip-Boy put aside by [`Game::party_swap`] (`host_menu`) after the guest's
@@ -1150,14 +1225,18 @@ impl Game<'_> {
     /// what the game knows: a perk or reputation this game's data does not have is left out.
     /// A perk is set to its rank: the quest stages a rank sets ran on the host. It counts as
     /// the host's story ([`crate::coop_story`]), taken back when the guest leaves unless its
-    /// claimed stages keep it.
+    /// claimed stages keep it. Karma and perks that name their source are left out when this
+    /// character's own world replayed that source already (`crate::coop_joint::LiveAward`).
     pub fn party_apply_traits(&mut self, c: &TraitChange) {
-        if c.karma.is_finite() && c.karma != 0.0 {
+        if c.karma.is_finite() && c.karma != 0.0 && c.source.is_none_or(|s| self.player.claims.karma_arrived(s)) {
             self.change_karma(c.karma.clamp(-2000.0, 2000.0), "a result script the host ran for this game's character");
         }
         for &(perk, rank) in c.perks.iter().take(PERKS_MAX) {
             let Some(max) = self.data.perks.get(&perk).map(|d| d.ranks.max(1)) else { continue };
             let rank = rank.min(max);
+            if rank > 0 && c.source.is_some_and(|s| !self.player.claims.perk_arrived(s, perk, rank)) {
+                continue;
+            }
             let was = self.player.perks.get(&perk).copied().unwrap_or(0);
             if self.coop_guest {
                 self.coop_story.record_perk(perk, was);

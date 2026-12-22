@@ -65,7 +65,7 @@ fn a_result_script_for_a_guest_changes_the_guest_and_not_the_host() {
     assert_eq!(g.party.changed.len(), 1);
     let (guest, c) = g.party.changed.remove(0);
     assert_eq!(guest, 1);
-    assert_eq!(c, TraitChange { karma: 25.0, perks: vec![(PERK, 1)], reps: vec![(REP, [0.0, 10.0])] });
+    assert_eq!(c, TraitChange { karma: 25.0, perks: vec![(PERK, 1)], reps: vec![(REP, [0.0, 10.0])], source: None });
     let t = &g.party.traits[&1];
     assert_eq!(t.reps[&REP][1], 15.0, "the guest's next line reads its raised standing");
     assert_eq!(t.perks.get(&PERK), Some(&1));
@@ -89,7 +89,7 @@ fn a_guest_applies_what_the_hosts_script_changed() {
     let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
     g.player.reputation.insert(REP, [0.0, 3.0]);
     let before = karma(&mut g);
-    g.party_apply_traits(&TraitChange { karma: 25.0, perks: vec![(PERK, 1), (FormId(0x9999), 1)], reps: vec![(REP, [0.0, 10.0]), (FormId(0x9998), [0.0, 4.0])] });
+    g.party_apply_traits(&TraitChange { karma: 25.0, perks: vec![(PERK, 1), (FormId(0x9999), 1)], reps: vec![(REP, [0.0, 10.0]), (FormId(0x9998), [0.0, 4.0])], source: None });
     assert_eq!(karma(&mut g), before + 25.0);
     assert_eq!(fame(&g), 13.0);
     assert_eq!(g.player.perks.get(&PERK), Some(&1));
@@ -154,4 +154,38 @@ fn a_guest_takes_a_lower_rank_and_records_it_as_the_story() {
     assert_eq!(g.player.perks.get(&PERK), Some(&1));
     assert_eq!(g.player.perk_order, vec![PERK]);
     assert_eq!(g.coop_story.perks.get(&PERK), Some(&2));
+}
+
+/// Karma and perks go out with the stage they came from, or the line when it set a stage; a line
+/// that set none names no source.
+#[test]
+fn a_change_names_the_stage_or_the_line_that_gave_it() {
+    use crate::coop_joint::Source;
+    let stage = Source::Stage { quest: FormId(0x900), stage: 10 };
+    let (sets, plain) = (Source::Line { info: FormId(0xE01), end: true }, Source::Line { info: FormId(0xE02), end: true });
+    let (data, forms, refs) = data();
+    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+    g.party.traits.insert(1, Traits { stats: BTreeMap::from([(KARMA, 0.0)]), ..Traits::default() });
+    g.party_swap(1, &BTreeMap::new(), None, |g| {
+        g.coop_source = Some(plain);
+        g.change_karma(1.0, "a line that sets nothing");
+        g.coop_source = Some(sets);
+        g.party_line_set_stage();
+        g.change_karma(2.0, "a line that sets a stage");
+        g.coop_source = Some(stage);
+        g.change_karma(4.0, "the stage");
+        crate::perks::gain_rank(g, PERK);
+        g.party_perk_changed(PERK);
+        g.coop_source = None;
+    });
+    let told: Vec<TraitChange> = std::mem::take(&mut g.party.changed).into_iter().map(|(_, c)| c).collect();
+    assert_eq!(
+        told,
+        vec![
+            TraitChange { karma: 1.0, ..TraitChange::default() },
+            TraitChange { karma: 2.0, source: Some(sets), ..TraitChange::default() },
+            TraitChange { karma: 4.0, perks: vec![(PERK, 1)], source: Some(stage), ..TraitChange::default() },
+        ]
+    );
+    assert_eq!(g.party.traits[&1].stats[&KARMA], 7.0);
 }
