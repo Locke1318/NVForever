@@ -1914,6 +1914,18 @@ struct Peer {
 }
 
 impl Peer {
+    /// The name shown in the world, falling back to the join name until a look names it.
+    fn world_name(&self) -> &str {
+        self.character.as_deref().unwrap_or(&self.name)
+    }
+
+    fn update_stand_in_name(&self, current: &mut String) {
+        let name = self.world_name();
+        if !name.is_empty() && current.as_str() != name {
+            *current = name.to_owned();
+        }
+    }
+
     /// The reference its puppet is drawn with: its actor's on the host, else
     /// [`PUPPET_REF`] + its id.
     fn reference(&self, id: u8) -> u32 {
@@ -2021,7 +2033,7 @@ fn mate_of(id: u8, p: &Peer, here: Place) -> Option<Mate> {
     let s = p.newest()?;
     Some(Mate {
         id,
-        name: label(id, p.character.as_deref().unwrap_or(&p.name)),
+        name: label(id, p.world_name()),
         reference: p.reference(id),
         here: s.place == here && !s.loading(),
         feet: s.feet,
@@ -3425,7 +3437,7 @@ fn stand_ins(
             Some(r) => r,
             None => match sim.world.place(FormId(PLAYER_BASE), cell, feet, [0.0, 0.0, yaw], 1) {
                 Ok(r) => {
-                    rt.game.coop_actors.insert(r, p.name.clone());
+                    rt.game.coop_actors.insert(r, p.world_name().to_owned());
                     info!("co-op: {} is {r} in this world", label(id, &p.name));
                     // Its look and its puppet go under the new reference.
                     if let Some(w) = actor_world.as_deref() {
@@ -3476,8 +3488,8 @@ fn stand_ins(
         if let Some(h) = hit_poses.as_deref_mut().filter(|_| hittable && host) {
             h.0.insert(r.0, nvf_play::hitvol::CoopHitPose { feet: hit_feet, crouched: newest.has(flag::SNEAKING) });
         }
-        if let Some(n) = rt.game.coop_actors.get_mut(&r).filter(|n| **n != p.name && !p.name.is_empty()) {
-            n.clone_from(&p.name);
+        if let Some(name) = rt.game.coop_actors.get_mut(&r) {
+            p.update_stand_in_name(name);
         }
         let x = rt.game.extra.entry(r).or_default();
         x.ai_off = true;
@@ -7290,6 +7302,22 @@ mod tests {
         assert_eq!(overhead_name(Some("Boone"), "Six", false), "Boone");
         assert_eq!(overhead_name(Some("Courier"), "Six", false), "Courier");
         assert_eq!(overhead_name(Some("Boone"), "Six", true), "Six");
+    }
+
+    #[test]
+    fn a_hosts_stand_in_uses_the_look_name_while_the_lobby_keeps_the_join_name() {
+        let mut peer = Peer { name: "Courier".into(), ..Peer::default() };
+        let mut stand_in = peer.world_name().to_owned();
+        assert_eq!(stand_in, "Courier");
+
+        peer.character = Some("Renamed character".into());
+        peer.update_stand_in_name(&mut stand_in);
+        assert_eq!(stand_in, "Renamed character");
+        assert_eq!(peer.name, "Courier");
+
+        peer.character = None;
+        peer.update_stand_in_name(&mut stand_in);
+        assert_eq!(stand_in, "Courier");
     }
 
     #[test]

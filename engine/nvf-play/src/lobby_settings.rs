@@ -130,23 +130,21 @@ impl RowSpec {
         match self.kind {
             Kind::Switch { .. } => crate::settings::parse_switch(text).map(|on| switch_text(on).to_string()),
             Kind::Choice { names, .. } => names.iter().find(|n| n.eq_ignore_ascii_case(text.trim())).map(|n| n.to_string()),
-            // Trimmed, as the INI reads it back.
-            Kind::Text { max } => Some(fit_text(text.trim(), max)),
+            Kind::Text { max } => Some(fit_text(text, max)),
             Kind::Number { min, max, .. } => parse_number(text).map(|n| n.clamp(min, max).to_string()),
         }
     }
 }
 
-/// `text` without control characters, cut to `max` bytes on a character boundary.
+/// Trim text after removing control characters and after cutting to a UTF-8 boundary.
 pub fn fit_text(text: &str, max: usize) -> String {
-    let mut out = String::new();
-    for c in text.chars().filter(|c| !c.is_control()) {
-        if out.len() + c.len_utf8() > max {
-            break;
-        }
-        out.push(c);
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    let clean = clean.trim();
+    let mut end = clean.len().min(max);
+    while !clean.is_char_boundary(end) {
+        end -= 1;
     }
-    out
+    clean[..end].trim_end().to_string()
 }
 
 /// A whole number as a player writes it: digits, with `,` or `_` grouping or spaces allowed
@@ -598,7 +596,7 @@ pub fn is_on(world: &World, key: &str) -> bool {
 /// player's own row is greyed for the host of an open lobby (`hosting`: it does nothing there),
 /// then the first requirement that is off.
 pub fn status_of(settings: &LobbySettings, hosting: bool, key: &str) -> Option<&'static str> {
-    if key == "username" && (hosting || settings.host.is_some()) {
+    if key == "username" && (hosting || settings.session() || settings.host.is_some()) {
         return Some(USERNAME_LOCKED);
     }
     // The quest sharing answer is a guest's: it does nothing for the host of an open lobby.
@@ -653,9 +651,12 @@ pub fn pressed(view: &RowView) -> Option<String> {
 }
 
 /// Set row `key` to `text` and keep it at once; false: refused (not a value of the row, or
-/// this game is a guest, whose rows are the host's).
+/// this game is a guest, whose rows are the host's, or Username is locked in a session).
 pub fn set_text(world: &mut World, key: &str, text: &str) -> bool {
     let Some(mut settings) = world.get_resource_mut::<LobbySettings>() else { return false };
+    if key == "username" && status_of(&settings, false, key).is_some() {
+        return false;
+    }
     if settings.host.is_some() && !LobbySettings::spec(ROWS, key).is_some_and(|r| r.personal) {
         info!("lobby settings: {key} is the host's to set");
         return false;
@@ -1015,6 +1016,35 @@ mod tests {
         let v = views(&s, false).into_iter().find(|v| ROWS[v.row].key == "username").unwrap();
         assert_eq!(v.text, "Boone");
         assert_eq!(pressed(&v), None, "typed into, not pressed");
+    }
+
+    #[test]
+    fn a_username_is_the_same_before_and_after_reading_the_ini() {
+        for (raw, expected) in [
+            ("\u{7}  Guest  \u{7}".to_string(), "Guest"),
+            (format!("{} \u{e9}", "x".repeat(30)), "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"),
+        ] {
+            let mut settings = LobbySettings::default();
+            assert!(settings.set_own("username", &raw));
+            let (back, bad) = LobbySettings::parse_in(ROWS, &settings.render_in(ROWS, ""), "");
+            assert!(bad.is_empty());
+            assert_eq!(settings.own_choice("username"), expected);
+            assert_eq!(back.own_choice("username"), expected);
+        }
+    }
+
+    #[test]
+    fn a_local_session_locks_username_and_refuses_queued_edits() {
+        let mut app = app_with_file(None);
+        assert!(set_text(app.world_mut(), "username", "Before"));
+        // A split-screen host has a session but no online host settings.
+        app.world_mut().resource_mut::<LobbySettings>().set_session(true);
+        let settings = app.world().resource::<LobbySettings>();
+        assert_eq!(status_of(settings, false, "username"), Some(USERNAME_LOCKED));
+        assert!(!set_text(app.world_mut(), "username", "During"));
+        assert_eq!(app.world().resource::<LobbySettings>().own_choice("username"), "Before");
+        app.world_mut().resource_mut::<LobbySettings>().set_session(false);
+        assert!(set_text(app.world_mut(), "username", "After"));
     }
 
     #[test]

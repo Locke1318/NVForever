@@ -888,9 +888,13 @@ fn type_into(screen: &mut LobbyScreen, to: Sink, t: &str) {
     let text = text_of(screen, to);
     for c in t.chars() {
         if let Some(max) = row_max {
-            if !c.is_control() && text.len() + c.len_utf8() <= max {
-                text.push(c);
+            if c.is_control() {
+                continue;
             }
+            if text.len() + c.len_utf8() > max {
+                break;
+            }
+            text.push(c);
         } else if to == Sink::Code {
             if (c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | ':' | '[' | ']')) && text.len() < MAX_TYPED {
                 text.push(c.to_ascii_uppercase());
@@ -1353,8 +1357,12 @@ fn take(screen: &mut LobbyScreen, state: &LobbyState, act: Act, asks: &mut Messa
             screen.lobby_tab = t;
             screen.selected = LobbyTab::ALL.iter().position(|x| *x == t).unwrap_or(0);
         }
-        // A text row is a box: chosen, then typed into.
-        Act::Setting(i) if text_row(i).is_some() => {}
+        // A click can reach a box without a preceding hover taking the selection.
+        Act::Setting(i) if text_row(i).is_some() => {
+            if let Some(selected) = acts(screen, state).iter().position(|a| *a == act) {
+                screen.selected = selected;
+            }
+        }
         Act::Setting(i) => match screen.rows.iter().find(|r| r.row == i).filter(|r| r.locked.is_none()).and_then(crate::lobby_settings::pressed) {
             Some(text) => screen.set_ask = Some((crate::lobby_settings::ROWS[i].key.to_string(), text)),
             None => info!("lobby: row {i} cannot be changed here"),
@@ -3107,10 +3115,10 @@ mod tests {
         screen.rows = view_of(&LobbySettings::default(), false);
         screen.lobby_tab = LobbyTab::Social;
         let name = ROWS.iter().position(|r| r.key == "username").unwrap();
-        screen.selected = acts(&screen, &state).iter().position(|a| *a == Act::Setting(name)).unwrap();
-        assert_eq!(sink(&screen, &state), Some(Sink::Row(name)));
-        // Chosen (A, Enter or a click): nothing is asked, the box takes the typing.
+        // Clicking without a preceding hover must focus the box from another row.
+        assert_eq!(sink(&screen, &state), None);
         run_take(&mut screen, &state, &[Act::Setting(name)]);
+        assert_eq!(sink(&screen, &state), Some(Sink::Row(name)));
         assert_eq!(screen.set_ask, None);
         assert!(pieces(&screen, &state).contains(&Piece::Input(Act::Setting(name), "Username: (Courier / character name)".into())));
         screen.field_row = Some(name);
@@ -3119,6 +3127,9 @@ mod tests {
         assert!(pieces(&screen, &state).contains(&Piece::Input(Act::Setting(name), "Username: Six".into())));
         type_into(&mut screen, Sink::Row(name), &"\u{e9}".repeat(40));
         assert!(screen.field.len() <= 32 && screen.field.len() >= 31, "cut to the wire's name limit");
+        screen.field = "x".repeat(31);
+        type_into(&mut screen, Sink::Row(name), "\u{e9}Z");
+        assert_eq!(screen.field, "x".repeat(31), "a paste keeps only the prefix that fits");
         assert_eq!(enter_in(&screen, Sink::Row(name)), None, "Enter moves on");
         screen.close();
         assert_eq!(screen.field_row, None);
