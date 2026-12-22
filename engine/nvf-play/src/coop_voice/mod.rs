@@ -629,11 +629,11 @@ mod tests {
         assert_eq!(VOICE_FRAME_MAX, 512);
     }
 
-    /// A speaker's sound as `hear` spawns it (a `SoundAt` with the `VoiceSound` mark) is
-    /// muffled by a wall between it and the listener when Sound occlusion is on (#9350), is
-    /// clear in open air, and is not touched with the setting off.
+    /// A received voice's playback asset follows its speaker and the Sound occlusion setting.
     #[test]
     fn a_voice_behind_a_wall_is_muffled_only_with_sound_occlusion_on() {
+        use crate::audio_decide::AudioPipeline;
+        use crate::coop_mates::Mate;
         use crate::occlusion::{occlude, Occlusion};
         use crate::phys::PhysState;
         use crate::sfx::SfxSettings;
@@ -667,23 +667,51 @@ mod tests {
             .init_resource::<Time<Real>>()
             .init_resource::<SfxSettings>()
             .init_resource::<Occlusion>()
+            .init_resource::<AudioPipeline>()
+            .init_resource::<Remotes>()
+            .init_resource::<VoiceStatus>()
+            .init_resource::<Assets<Panned<VoiceStream>>>()
+            .insert_resource(VoiceChat { enabled: true, ..default() })
+            .insert_resource(SocialMates {
+                me: Some(1),
+                mates: vec![Mate { id: 2, here: true, feet: [1000.0, 0.0, 0.0], ..default() }],
+                ..default()
+            })
+            .add_message::<VoiceIn>()
+            .add_systems(Update, hear)
             .add_systems(PostUpdate, occlude);
-        let spawn = |app: &mut App, at: [f32; 3]| {
-            let place = SoundAt::new(at, Some(&player), None);
-            let pan = place.pan.clone();
-            app.world_mut().spawn((place, VoiceSound { player: 2 }));
-            pan
+
+        let mut encoder = codec::Encoder::new().unwrap();
+        for seq in 0..u16::try_from(jitter::TARGET + 2).unwrap() {
+            let data = encoder.encode(&[0; codec::FRAME]).unwrap();
+            app.world_mut().write_message(VoiceIn { player: 2, seq, data });
+        }
+        let tick = |app: &mut App| {
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(20));
+            app.update();
         };
-        let behind = spawn(&mut app, [1000.0, 0.0, 84.0]);
-        let open = spawn(&mut app, [-1000.0, 0.0, 84.0]);
-        app.update();
-        assert_eq!((behind.muffle(), open.muffle()), (0.0, 0.0), "off by default: as before");
+
+        tick(&mut app);
+        let entity = app.world().resource::<Remotes>().by_player[&2].entity.unwrap();
+        let audio = app.world().get::<AudioPlayer<Panned<VoiceStream>>>(entity).unwrap();
+        let assets = app.world().resource::<Assets<Panned<VoiceStream>>>();
+        let pan = assets.get(&audio.0).unwrap().pan.clone();
+        assert_eq!(pan.muffle(), 0.0, "off by default: clear behind the wall");
+
         app.world_mut().resource_mut::<SfxSettings>().occlusion = true;
-        app.update();
-        assert_eq!(behind.muffle(), 1.0, "a wall between: muffled");
-        assert_eq!(open.muffle(), 0.0, "open air: clear");
+        tick(&mut app);
+        assert_eq!(pan.muffle(), 1.0, "behind the wall: muffled");
+
+        app.world_mut().resource_mut::<SocialMates>().mates[0].feet[0] = -1000.0;
+        tick(&mut app);
+        assert_eq!(pan.muffle(), 0.0, "the same voice in open air: clear");
+
+        app.world_mut().resource_mut::<SocialMates>().mates[0].feet[0] = 1000.0;
+        tick(&mut app);
+        assert_eq!(pan.muffle(), 1.0, "back behind the wall: muffled");
+
         app.world_mut().resource_mut::<SfxSettings>().occlusion = false;
-        app.update();
-        assert_eq!(behind.muffle(), 0.0, "switched off: clear again");
+        tick(&mut app);
+        assert_eq!(pan.muffle(), 0.0, "switched off behind the wall: clear again");
     }
 }
