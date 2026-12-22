@@ -1166,6 +1166,7 @@ impl Coop {
         // Together: the network's side can be opened beside it later ([`Coop::open_online`]).
         let session = Session::host_on(Box::new(nvf_coop::seam::Together::new(Box::new(transport))), Box::new(nvf_coop::seam::TogetherAdmission::new(Box::new(secret))));
         let link = Link::new(session).map_err(|e| format!("no network thread: {e}"))?;
+        link.set_name(&self.name);
         link.set_join_profile(nvf_build::describe(), &connect::plugins());
         self.link = Some(link);
         self.session_seen = true;
