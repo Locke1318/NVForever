@@ -642,9 +642,14 @@ Stimpak {}", now.max(0.0).ceil(), full, carried.map_or(0, |(_, n)| n)));
         self.awareness.get(other).is_some_and(|a| a.state.in_combat() && a.targets.keys().any(|&t| self.on_players_side(t)))
     }
 
+    /// Whether `target` is the player, another player who is here, or a teammate; in co-op
+    /// not a downed player.
     pub(crate) fn on_players_side(&self, target: FormId) -> bool {
-        if target == FormId::PLAYER_REF || (self.coop_game && self.is_coop_actor(target)) {
+        if target == FormId::PLAYER_REF {
             return !self.coop_game || !self.is_dead(target);
+        }
+        if self.coop_game && self.is_coop_actor(target) {
+            return self.present(target) && !self.is_dead(target);
         }
         self.is_teammate(target)
     }

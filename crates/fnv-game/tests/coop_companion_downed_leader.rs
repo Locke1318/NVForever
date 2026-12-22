@@ -106,6 +106,36 @@ fn downed_guest_leader_leaves_companion_defending_host() {
 }
 
 #[test]
+fn a_downed_guest_leaders_companion_defends_a_third_player() {
+    let f = fixture();
+    let mut g = game(&f);
+    let at = |g: &mut Game, x: f32| g.world.place(FormId(CALM), Some(FormId(HERE)), [x, 0.0, 0.0], [0.0; 3], 1).unwrap();
+    let (survivor, foe) = (at(&mut g, 150.0), at(&mut g, 200.0));
+    g.coop_actors.insert(survivor, "Survivor".into());
+    g.coop_party.claim(MATE, 1).unwrap();
+    // A calm actor a script set on the third player alone; the host is up.
+    g.awareness.forced.insert((foe, survivor));
+    g.extra.entry(GUEST).or_default().dead = true;
+    assert!(!g.would_attack(foe, HOST));
+    assert!(g.would_attack(foe, survivor));
+    assert!(g.would_attack(MATE, foe));
+    assert!(g.would_attack(foe, MATE));
+}
+
+#[test]
+fn a_guest_who_is_not_here_does_not_count_as_fought() {
+    let f = fixture();
+    let mut g = game(&f);
+    fighting(&mut g, GUEST);
+    detect(&mut g, HOST);
+    assert!(g.fights_the_players_side(FOE));
+    // Loading: its stand-in is disabled, before awareness forgets it.
+    g.world.set_enabled(GUEST, false).unwrap();
+    assert!(!g.fights_the_players_side(FOE));
+    assert_eq!(g.teammates_assist(), 0);
+}
+
+#[test]
 fn wipe_ends_party_defense() {
     let f = fixture();
     let mut g = game(&f);

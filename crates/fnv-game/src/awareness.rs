@@ -1103,14 +1103,15 @@ impl Game<'_> {
         self.hostility_wearing(actor, other, aggression, forced, None)
     }
 
-    /// [design] While the host is down, companions defend the surviving guests.
-    /// Check each guest's own standing without changing who leads the companion.
-    fn hostile_to_party(&self, actor: FormId, aggression: &dyn Fn(FormId) -> Option<i64>) -> Option<bool> {
-        if !self.coop_game || !self.is_dead(FormId::PLAYER_REF) {
+    /// Whether `actor` is hostile to the side `companion` defends. [design] While the host
+    /// or the companion's leader is down, that is every player still up, each by its own
+    /// standing; who leads the companion does not change.
+    fn hostile_to_party(&self, actor: FormId, companion: FormId, aggression: &dyn Fn(FormId) -> Option<i64>) -> Option<bool> {
+        if !self.coop_game || !(self.is_dead(FormId::PLAYER_REF) || self.is_dead(self.follow_target(companion))) {
             return Some(self.hostility(actor, FormId::PLAYER_REF, aggression)?.is());
         }
-        for guest in self.living_players() {
-            if self.hostility(actor, guest, aggression)?.is() {
+        for player in self.living_players() {
+            if self.hostility(actor, player, aggression)?.is() {
                 return Some(true);
             }
         }
@@ -1164,7 +1165,7 @@ impl Game<'_> {
         // A coward a script set on a player it would leave alone is no teammate's foe, and
         // its fight is the player's alone ([`Game::harmless_scripted_foe`], #6091).
         if other_mate {
-            let against = self.hostile_to_party(actor, aggression)? && !self.harmless_scripted(actor, aggression)?;
+            let against = self.hostile_to_party(actor, other, aggression)? && !self.harmless_scripted(actor, aggression)?;
             return Some(Hostile::of(against, Hostile::AsAgainstThePlayer));
         }
         if mate && self.harmless_scripted(other, aggression)? {
@@ -1177,7 +1178,7 @@ impl Game<'_> {
         if mate && self.is_passive_teammate(actor) {
             return Some(Hostile::of(self.fights_the_players_side(other), Hostile::FightsThePlayersSide));
         }
-        if mate && self.hostile_to_party(other, aggression)? {
+        if mate && self.hostile_to_party(other, actor, aggression)? {
             return Some(Hostile::DefendsThePlayer);
         }
         if other == FormId::PLAYER_REF {
