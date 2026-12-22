@@ -17,7 +17,7 @@ use fnv_game::mcm_driver::{McmDriver, McmOptionType, McmSnapshot};
 use fnv_game::mcm_json::{self, IniCache, McmJsonMod, McmJsonOption, McmJsonScale};
 use fnv_install::ini_get;
 use fnv_util::words::{tr, trf};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// INI section/key and environment variable for opting into Native MCM [design].
 pub const INI_SECTION: &str = "UI";
@@ -35,8 +35,16 @@ pub const MAX_LIST_ROWS: usize = 10;
 pub struct NativeMcmConfig {
     /// Default `false`: NVForever runs external `MCM.xml` / scripts unless explicitly opted in.
     pub enabled: bool,
-    /// Optional Fallout New Vegas `Data` directory for discovering `Data/MCM/*.json`.
+    /// Optional Fallout New Vegas `Data` directory for discovering `Data/MCM/*.json`
+    /// and read-only fallback reads from `Data/Config`.
     pub data_dir: Option<PathBuf>,
+    /// Optional override for NVForever's writable mod config directory (defaults to
+    /// `<home>/mods/Config` when [`Self::allow_home_writes`] is true, never `<game>/Data/Config`) [design].
+    pub config_dir: Option<PathBuf>,
+    /// Whether this run may write mod configs into NVForever's resolved home directory.
+    /// Matches `script.rs` write-root gating: `false` during benchmarks (#5421) and unattended
+    /// runs without an explicit `NVFOREVER_HOME` (and `false` by default) [design].
+    pub allow_home_writes: bool,
 }
 
 fn parse_bool_flag(raw: &str) -> Option<bool> {
@@ -51,6 +59,17 @@ impl NativeMcmConfig {
     /// Resolve Native MCM opt-in once from environment override (`NVF_PLAY_NATIVE_MCM`)
     /// or `NVForever.ini` `[UI] NativeMCM`, defaulting to `false` [design].
     pub fn from_run(env: Option<&str>, ini: &SettingsFile) -> Self {
+        let allow_home_writes = !crate::benchmark_run() && ini.0.is_some();
+        Self::from_run_with_home_writes(env, ini, allow_home_writes)
+    }
+
+    /// Resolve Native MCM opt-in with explicit control over whether home writes are permitted
+    /// (`!benchmark_run() && (!unattended || own_home)`, matching `script.rs`) [design].
+    pub fn from_run_with_home_writes(
+        env: Option<&str>,
+        ini: &SettingsFile,
+        allow_home_writes: bool,
+    ) -> Self {
         let enabled = env
             .and_then(parse_bool_flag)
             .or_else(|| {
@@ -63,20 +82,51 @@ impl NativeMcmConfig {
         Self {
             enabled,
             data_dir: None,
+            config_dir: None,
+            allow_home_writes,
         }
     }
 
     /// Resolve Native MCM opt-in for the running application (`SettingsFile::for_run`).
     pub fn for_run(unattended: bool) -> Self {
         let env = std::env::var(ENV_OVERRIDE).ok();
-        Self::from_run(env.as_deref(), &SettingsFile::for_run(unattended))
+        let own_home = std::env::var_os(fnv_install::HOME_ENV).is_some_and(|h| !h.is_empty());
+        let allow_home_writes = !crate::benchmark_run() && (!unattended || own_home);
+        Self::from_run_with_home_writes(
+            env.as_deref(),
+            &SettingsFile::for_run(unattended),
+            allow_home_writes,
+        )
     }
 
     pub fn resolved_data_dir(&self) -> Option<PathBuf> {
         self.data_dir.clone().or_else(fnv_game::mod_files::data_dir)
     }
 
+    /// Pure helper resolving NVForever's writable mod config directory for a given `home`
+    /// (`<home>/mods/Config` when allowed, matching `EngineHome::mods` and never the game's
+    /// `Data/Config`) [design].
+    pub fn config_dir_for_home(&self, home: Option<&Path>) -> Option<PathBuf> {
+        if let Some(dir) = &self.config_dir {
+            return Some(dir.clone());
+        }
+        if !self.allow_home_writes {
+            return None;
+        }
+        home.map(|r| fnv_install::EngineHome::new(r).mods().join("Config"))
+    }
+
+    /// Writable mod config directory inside NVForever's own home (`<home>/mods/Config`),
+    /// matching `mod_files` write root (`EngineHome::mods`) and never the game's `Data/Config`
+    /// (`docs/design/install-layout.md`) [design]. Returns `None` during benchmarks (#5421)
+    /// or unattended runs without an explicit `NVFOREVER_HOME`.
     pub fn config_dir(&self) -> Option<PathBuf> {
+        self.config_dir_for_home(fnv_install::EngineHome::default_root().as_deref())
+    }
+
+    /// Read-only fallback directory under the game's `Data/Config` for initial mod defaults
+    /// when no override exists in [`Self::config_dir`] yet (`docs/design/install-layout.md`) [design].
+    pub fn fallback_config_dir(&self) -> Option<PathBuf> {
         self.resolved_data_dir().map(|d| d.join("Config"))
     }
 }
@@ -682,6 +732,7 @@ pub(super) fn activate_selected_option(
     commands: &mut Commands,
 ) {
     let config_dir = cfg.config_dir();
+    let fallback_config_dir = cfg.fallback_config_dir();
     let active = state.mods.get(state.selected_mod).cloned();
     match active {
         Some(ModSource::LegacyMcm { .. }) => {
@@ -702,11 +753,12 @@ pub(super) fn activate_selected_option(
                         let cur = game
                             .as_deref()
                             .map(|g| {
-                                mcm_json::read_option_value_cached(
+                                mcm_json::read_option_value_cached_with_fallback(
                                     g,
                                     jm.save_file.as_deref(),
                                     opt,
                                     config_dir.as_deref(),
+                                    fallback_config_dir.as_deref(),
                                     &mut state.ini_cache,
                                 )
                             })
@@ -1376,13 +1428,15 @@ pub(super) fn sync_native_mcm(
             script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game),
         ) {
             let config_dir = cfg.config_dir();
+            let fallback_config_dir = cfg.fallback_config_dir();
             if let Some((_, sm)) = active_json_submenu(&jm, state.selected_submenu) {
                 for (i, opt) in sm.options.iter().enumerate() {
-                    let v = mcm_json::read_option_value_cached(
+                    let v = mcm_json::read_option_value_cached_with_fallback(
                         g,
                         jm.save_file.as_deref(),
                         opt,
                         config_dir.as_deref(),
+                        fallback_config_dir.as_deref(),
                         &mut state.ini_cache,
                     );
                     state.active_json_values.push((i, v));
@@ -1956,7 +2010,7 @@ mod tests {
         )
         .unwrap();
 
-        let cfg = NativeMcmConfig { enabled: false, data_dir: None };
+        let cfg = NativeMcmConfig { enabled: false, data_dir: None, config_dir: None, allow_home_writes: false };
         let mut script = make_runtime_from_plugins(&[base, mcm_esp], cfg.enabled);
         let g = &mut script.rt.as_mut().unwrap().game;
         assert!(!g.cfg.native_mcm);
@@ -2098,7 +2152,7 @@ mod tests {
         let mut app = App::new();
         let mut empty_script = ScriptState::over_no_plugins();
         empty_script.rt = None;
-        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: Some(tmp.path().to_path_buf()) })
+        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: Some(tmp.path().to_path_buf()), config_dir: None, allow_home_writes: false })
             .insert_resource(Paused(false))
             .insert_resource(Page::Main)
             .init_resource::<ModsEntry>()
@@ -2132,7 +2186,7 @@ mod tests {
         let launch = discover(&home);
 
         let mut app = App::new();
-        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: Some(tmp.path().to_path_buf()) })
+        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: Some(tmp.path().to_path_buf()), config_dir: None, allow_home_writes: false })
             .insert_resource(Paused(true))
             .insert_resource(Page::Main)
             .init_resource::<ModsEntry>()
@@ -2162,7 +2216,7 @@ mod tests {
         let script = make_runtime_from_plugins(&[base], true);
 
         let mut app = App::new();
-        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: None })
+        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: None, config_dir: None, allow_home_writes: false })
             .insert_resource(Paused(true))
             .insert_resource(Page::Mods)
             .init_resource::<ModsEntry>()
@@ -2221,7 +2275,7 @@ mod tests {
         let script2 = make_runtime_from_plugins(&[base], true);
 
         let mut app = App::new();
-        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: None })
+        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: None, config_dir: None, allow_home_writes: false })
             .insert_resource(Paused(true))
             .insert_resource(Page::Mods)
             .init_resource::<ModsEntry>()
@@ -2310,7 +2364,7 @@ widget = "keybind"
         assert_eq!(state.mods.len(), 1);
         state.focus = NativeMcmFocus::Options;
 
-        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: Some(tmp.path().to_path_buf()) })
+        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: Some(tmp.path().to_path_buf()), config_dir: None, allow_home_writes: false })
             .insert_resource(Paused(true))
             .insert_resource(Page::Mods)
             .insert_resource(ButtonInput::<KeyCode>::default())
@@ -2440,8 +2494,16 @@ widget = "keybind"
         let base = Plugin::parse(&tes4(), "FalloutNV.esm".into()).unwrap();
         let script = make_runtime_from_plugins(&[base], true);
 
+        let home_tmp = tempfile::tempdir().unwrap();
+        let home_cfg_dir = fnv_install::EngineHome::new(home_tmp.path()).mods().join("Config");
+
         let mut app = App::new();
-        app.insert_resource(NativeMcmConfig { enabled: true, data_dir: Some(tmp.path().to_path_buf()) })
+        app.insert_resource(NativeMcmConfig {
+            enabled: true,
+            data_dir: Some(tmp.path().to_path_buf()),
+            config_dir: Some(home_cfg_dir),
+            allow_home_writes: false,
+        })
             .insert_resource(Paused(false))
             .insert_resource(Page::Main)
             .init_resource::<ModsEntry>()
@@ -2455,7 +2517,8 @@ widget = "keybind"
         assert_eq!(app.world().resource::<NativeMcmState>().ini_cache.load_count(), 0);
         assert!(app.world().resource::<NativeMcmState>().active_json_values.is_empty());
 
-        // Enter Page::Mods and sync 5 consecutive frames -> INI is read from disk exactly ONCE.
+        // Enter Page::Mods and sync 5 consecutive frames -> home override (missing) and fallback
+        // Data/Config INI are each checked from disk exactly ONCE across all 5 frames.
         app.world_mut().resource_mut::<Paused>().0 = true;
         *app.world_mut().resource_mut::<Page>() = Page::Mods;
         for _ in 0..5 {
@@ -2463,7 +2526,7 @@ widget = "keybind"
         }
         let st = app.world().resource::<NativeMcmState>();
         assert_eq!(st.active_json_values, vec![(0, 77.0)]);
-        assert_eq!(st.ini_cache.load_count(), 1, "INI file must not be reopened every frame");
+        assert_eq!(st.ini_cache.load_count(), 2, "INI files must not be reopened every frame");
     }
 
     #[test]
@@ -2495,7 +2558,7 @@ widget = "keybind"
         st.rebuild_mod_list(None);
         st.focus = NativeMcmFocus::Options;
 
-        let cfg = NativeMcmConfig { enabled: true, data_dir: None };
+        let cfg = NativeMcmConfig { enabled: true, data_dir: None, config_dir: None, allow_home_writes: false };
         let mut world = World::new();
         for expected in 1..25usize {
             let mut keys = ButtonInput::<KeyCode>::default();
@@ -2563,5 +2626,173 @@ widget = "keybind"
         let (idx1, sm1) = active_json_submenu(&jm, 1).unwrap();
         assert_eq!(idx1, 2);
         assert_eq!(sm1.list_title, "Misc");
+    }
+
+    #[test]
+    fn native_mcm_config_dir_uses_home_not_data_config() {
+        let game_tmp = tempfile::tempdir().unwrap();
+        let data_dir = game_tmp.path().join("Data");
+        let home_tmp = tempfile::tempdir().unwrap();
+        let expected_home_cfg = fnv_install::EngineHome::new(home_tmp.path()).mods().join("Config");
+
+        // When home writes are allowed, resolves under <home>/mods/Config (never Data/Config).
+        let cfg = NativeMcmConfig {
+            enabled: true,
+            data_dir: Some(data_dir.clone()),
+            config_dir: None,
+            allow_home_writes: true,
+        };
+        let resolved = cfg.config_dir_for_home(Some(home_tmp.path()));
+        assert_eq!(resolved.as_deref(), Some(expected_home_cfg.as_path()));
+        assert!(!resolved.unwrap().starts_with(&data_dir));
+        assert_eq!(cfg.fallback_config_dir().as_deref(), Some(data_dir.join("Config").as_path()));
+        assert_eq!(cfg.config_dir_for_home(None), None);
+
+        // Unattended runs without NVFOREVER_HOME (or benchmarks) disable home writes while
+        // preserving read-only fallback reads from Data/Config.
+        let unattended_no_home = NativeMcmConfig::from_run_with_home_writes(Some("1"), &SettingsFile(None), false);
+        assert!(unattended_no_home.enabled);
+        assert_eq!(unattended_no_home.config_dir_for_home(Some(home_tmp.path())), None);
+        assert_eq!(
+            NativeMcmConfig { data_dir: Some(data_dir.clone()), ..unattended_no_home }.fallback_config_dir().as_deref(),
+            Some(data_dir.join("Config").as_path()),
+        );
+
+        // Unattended with explicit NVFOREVER_HOME permits writes under that home.
+        let ini_path = home_tmp.path().join("NVForever.ini");
+        std::fs::write(&ini_path, "[UI]\nNativeMCM=1\n").unwrap();
+        let unattended_own_home = NativeMcmConfig::from_run_with_home_writes(None, &SettingsFile(Some(ini_path)), true);
+        assert!(unattended_own_home.enabled);
+        assert_eq!(
+            unattended_own_home.config_dir_for_home(Some(home_tmp.path())).as_deref(),
+            Some(expected_home_cfg.as_path()),
+        );
+
+        // Explicit config_dir override takes precedence even when allow_home_writes is false.
+        let override_dir = home_tmp.path().join("custom-config");
+        let cfg_override = NativeMcmConfig {
+            enabled: true,
+            data_dir: Some(data_dir),
+            config_dir: Some(override_dir.clone()),
+            allow_home_writes: false,
+        };
+        assert_eq!(cfg_override.config_dir_for_home(Some(home_tmp.path())).as_deref(), Some(override_dir.as_path()));
+    }
+
+    #[test]
+    fn saving_json_option_writes_to_home_config_and_leaves_data_config_untouched() {
+        let game_tmp = tempfile::tempdir().unwrap();
+        let data_dir = game_tmp.path().join("Data");
+        let mcm_dir = data_dir.join("MCM");
+        let data_cfg_dir = data_dir.join("Config");
+        std::fs::create_dir_all(&mcm_dir).unwrap();
+        std::fs::create_dir_all(&data_cfg_dir).unwrap();
+
+        let original_ini = "[General]\nRate=77\nKeep=42\n";
+        let data_ini = data_cfg_dir.join("DemoMenu.ini");
+        std::fs::write(&data_ini, original_ini).unwrap();
+        std::fs::write(
+            mcm_dir.join("DemoMenu.json"),
+            r#"{
+                "modName": "DemoMenu",
+                "displayName": "Demo Menu",
+                "saveFile": "DemoMenu.ini",
+                "submenus": {
+                    "1": {
+                        "listTitle": "Main",
+                        "options": {
+                            "1": {
+                                "title": "Rate",
+                                "type": 2,
+                                "enable": 1,
+                                "vars": [{ "configINI": "General:Rate", "default": 10 }],
+                                "scale": { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 }
+                            },
+                            "2": {
+                                "title": "Keep",
+                                "type": 2,
+                                "enable": 1,
+                                "vars": [{ "configINI": "General:Keep", "default": 5 }],
+                                "scale": { "valueMin": 0, "valueMax": 100, "valueIncrement": 1 }
+                            }
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let home_tmp = tempfile::tempdir().unwrap();
+        let home_cfg_dir = fnv_install::EngineHome::new(home_tmp.path()).mods().join("Config");
+        let cfg = NativeMcmConfig {
+            enabled: true,
+            data_dir: Some(data_dir),
+            config_dir: Some(home_cfg_dir.clone()),
+            allow_home_writes: false,
+        };
+
+        let base = Plugin::parse(&tes4(), "FalloutNV.esm".into()).unwrap();
+        let mut script = make_runtime_from_plugins(&[base], true);
+        let mods = mcm_json::discover_mcm_json_mods(&cfg.resolved_data_dir().unwrap());
+        let jm = &mods[0];
+        let opt_rate = &jm.submenus[0].options[0];
+        let opt_keep = &jm.submenus[0].options[1];
+        let g = &mut script.rt.as_mut().unwrap().game;
+        let mut cache = IniCache::default();
+
+        // Read-only fallback reads initial values from Data/Config.
+        assert_eq!(
+            mcm_json::read_option_value_cached_with_fallback(
+                g,
+                jm.save_file.as_deref(),
+                opt_rate,
+                cfg.config_dir().as_deref(),
+                cfg.fallback_config_dir().as_deref(),
+                &mut cache,
+            ),
+            77.0
+        );
+
+        // Write goes ONLY into NVForever's home config directory.
+        mcm_json::write_option_value_cached(
+            g,
+            jm.save_file.as_deref(),
+            opt_rate,
+            91.0,
+            cfg.config_dir().as_deref(),
+            &mut cache,
+        );
+        let home_ini = home_cfg_dir.join("DemoMenu.ini");
+        assert!(home_ini.exists(), "expected override INI inside home config dir");
+        assert_eq!(mcm_json::read_ini_f64(&home_ini, "General:Rate"), Some(91.0));
+        assert_eq!(
+            std::fs::read_to_string(&data_ini).unwrap(),
+            original_ini,
+            "game Data/Config INI must remain untouched"
+        );
+
+        // Home override wins for Rate; read-only fallback still supplies Keep.
+        assert_eq!(
+            mcm_json::read_option_value_cached_with_fallback(
+                g,
+                jm.save_file.as_deref(),
+                opt_rate,
+                cfg.config_dir().as_deref(),
+                cfg.fallback_config_dir().as_deref(),
+                &mut cache,
+            ),
+            91.0
+        );
+        assert_eq!(
+            mcm_json::read_option_value_cached_with_fallback(
+                g,
+                jm.save_file.as_deref(),
+                opt_keep,
+                cfg.config_dir().as_deref(),
+                cfg.fallback_config_dir().as_deref(),
+                &mut cache,
+            ),
+            42.0
+        );
     }
 }

@@ -299,4 +299,10 @@ without running external `.gek` scripts. No extender DLL or source code was cons
   `iniPath` fails closed rather than falling back to `saveFile`); conservative `dll`/`nvse`
   requirement resolution against NVForever's actual supported extender list and xNVSE
   `6.4.9` version (unknown DLLs or newer NVSE versions return `false`); in-memory `IniCache`
-  to avoid per-frame INI disk re-reads.
+  to avoid per-frame INI disk re-reads; all mod INI writes routed to NVForever's own home
+  (`<home>/mods/Config`, matching `EngineHome::mods` and guarded by
+  `fnv_install::guard_write`, never `<game>/Data/Config`, per
+  `docs/design/install-layout.md`) with read-only fallback to `Data/Config` when no home
+  override exists yet (`mcm_json::read_option_value_cached_with_fallback`); home writes are
+  suppressed during benchmarks (#5421) and unattended runs without `NVFOREVER_HOME`,
+  matching `script.rs`.
