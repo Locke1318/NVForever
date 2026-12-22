@@ -73,7 +73,7 @@ fn kind_in(k: u8) -> fnv_save::SaveKind {
 /// (`None`: the host's answer about a place, which only the guest's own trip takes.)
 fn shared_of(what: Progress) -> Option<Out> {
     Some(match what {
-        Progress::Reward { quest, xp, caps } => Out::Reward { quest, xp, caps },
+        Progress::Reward { quest, award, xp, caps } => Out::Reward { quest, award, xp, caps },
         Progress::Save { stamp, kind } => Out::Save { stamp, kind: kind_in(kind) },
         Progress::Reload { stamp } => Out::Reload { stamp },
         Progress::Gift { batch, item, count, quest, stage } => Out::Gift { batch, item, count, quest, stage },
@@ -91,7 +91,7 @@ fn shared_of(what: Progress) -> Option<Out> {
 /// An [`Out`] to send.
 fn net_of(what: Out) -> Progress {
     match what {
-        Out::Reward { quest, xp, caps } => Progress::Reward { quest, xp, caps },
+        Out::Reward { quest, award, xp, caps } => Progress::Reward { quest, award, xp, caps },
         Out::Gift { batch, item, count, quest, stage } => Progress::Gift { batch, item, count, quest, stage },
         Out::QuestEnded { quest, failed } => Progress::QuestEnded { quest, failed },
         Out::JointChoice { character, on, sat_out } => Progress::JointChoice { character, on, sat_out },
@@ -245,7 +245,7 @@ fn send_out(coop: &mut Coop, p: &mut CoopProgress) {
         for r in early {
             let to: Vec<u8> = coop.peers.keys().copied().filter(|id| link.supports_peer(*id, nvf_coop::net::REWARD_EARLY_FEATURE)).collect();
             let sent = link.send_reward_early(r);
-            info!("co-op: early reward for quest {:#010X} stage {} ({} XP, {} caps): sent {sent}, guests with the lane: {to:?}", r.quest, r.stage, r.xp, r.caps);
+            info!("co-op: early reward for quest {:#010X}, award {} ({} XP, {} caps): sent {sent}, guests with the lane: {to:?}", r.quest, r.award, r.xp, r.caps);
         }
     }
     for what in out.into_iter().map(net_of) {
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn every_progress_maps_to_the_game_and_back() {
         let all = [
-            Progress::Reward { quest: 1, xp: 2, caps: 3 },
+            Progress::Reward { quest: 1, award: 4, xp: 2, caps: 3 },
             Progress::Save { stamp: 4, kind: Progress::QUICK },
             Progress::Reload { stamp: 5 },
             Progress::Gift { batch: 1, item: 2, count: 3, quest: 4, stage: Progress::NO_STAGE },
@@ -371,7 +371,7 @@ mod tests {
             Progress::StageResult { quest: 8, stage: 10, taken: true },
             Progress::KillCredit { to: 1, target: 2, target_base: 3, npc: true, xp: 4, karma: -5, killer: false, infamy: vec![(6, 7)] },
             Progress::HitCredit { to: 2, target: 3, weapon: 0, part: u32::MAX, dealt: 4, critical: false, crippled: true },
-            Progress::For { to: 1, what: Box::new(Progress::Reward { quest: 1, xp: 2, caps: 3 }) },
+            Progress::For { to: 1, what: Box::new(Progress::Reward { quest: 1, award: 4, xp: 2, caps: 3 }) },
         ];
         for p in all {
             assert_eq!(net_of(shared_of(p.clone()).unwrap()), p);
@@ -397,7 +397,7 @@ mod tests {
         assert_eq!(addressee(&back), Some(3));
         assert_eq!(offers(&back), Some((0b1000, 8, 10)));
         assert_eq!(addressee(&Progress::HitCredit { to: 2, target: 0, weapon: 0, part: 0, dealt: 0, critical: false, crippled: false }), Some(2));
-        assert_eq!(offers(&Progress::Reward { quest: 1, xp: 1, caps: 1 }), None);
+        assert_eq!(offers(&Progress::Reward { quest: 1, award: 0, xp: 1, caps: 1 }), None);
     }
 
     #[test]

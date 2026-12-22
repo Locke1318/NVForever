@@ -1403,11 +1403,15 @@ impl Session {
     pub fn send_reliable(&mut self, to: Option<u8>, item: Vec<u8>) -> bool {
         let spawn = crate::progress::is_spawn(&item);
         if self.is_host() {
+            // A guest that did not agree to award numbers gets the reward without one.
+            let plain = crate::progress::reward_without_award(&item);
             let mut all = true;
             for p in self.peers.iter_mut().filter(|p| to.is_none_or(|t| t == p.id)) {
                 if spawn && !p.agreed.as_ref().is_some_and(|a| a.has(features::GUEST_PLACE)) {
                     continue;
                 }
+                let numbered = p.agreed.as_ref().is_some_and(|a| a.has(features::REWARD_EARLY));
+                let item = plain.as_ref().filter(|_| !numbered).unwrap_or(&item);
                 all &= p.rel.push(item.clone());
             }
             all
@@ -2716,6 +2720,9 @@ impl Session {
                 }
                 for item in self.rel.receive_at(frame, now) {
                     if crate::progress::is_spawn(&item) && !self.supports(from, features::GUEST_PLACE) {
+                        continue;
+                    }
+                    if crate::progress::names_award(&item) && !self.supports(from, features::REWARD_EARLY) {
                         continue;
                     }
                     self.push_event(Event::Reliable { id: 0, item });
@@ -4076,8 +4083,8 @@ mod tests {
             Msg::State { id: 1, seq: 4, state: PlayerState { flags: flag::LIGHT | flag::SNEAKING, light: YELLOW_SPOT, ..state(6.0) } },
             Msg::ItemUse(ItemUse { player: 2, seq: 7, kind: item_use::use_kind::DRINK }),
             Msg::ItemUse(ItemUse { player: 0, seq: u16::MAX, kind: item_use::use_kind::INJECT }),
-            Msg::RewardEarly(RewardEarly { quest: 0x0010_4C1D, stage: 100, xp: 250, caps: 50 }),
-            Msg::RewardEarly(RewardEarly { quest: 0x0010_4C1E, stage: -1, xp: 0, caps: 10 }),
+            Msg::RewardEarly(RewardEarly { quest: 0x0010_4C1D, award: 100, xp: 250, caps: 50 }),
+            Msg::RewardEarly(RewardEarly { quest: 0x0010_4C1E, award: 101, xp: 0, caps: 10 }),
             Msg::Bye { id: 3 },
             Msg::Restarting,
         ] {
@@ -5850,7 +5857,7 @@ mod tests {
     #[test]
     fn reward_early_sends_three_copies_dedupes_on_guest_and_blocks_guest_senders() {
         let (_hub, mut host, mut guest, mut clock) = host_with_raw_guest();
-        let r = RewardEarly { quest: 0x0010_4C1D, stage: 100, xp: 250, caps: 50 };
+        let r = RewardEarly { quest: 0x0010_4C1D, award: 100, xp: 250, caps: 50 };
 
         // Guest cannot send RewardEarly via the Session API.
         assert!(!guest.send_reward_early(r));

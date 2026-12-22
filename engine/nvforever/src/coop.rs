@@ -3034,7 +3034,7 @@ fn take_events(
             Event::Reliable { id, item } if nvf_coop::progress::is_progress_item(&item) => coop.progress.heard.push((id, item)),
             // Early quest completion rewards on the optional kind-32 lane (#8652, host to guest).
             Event::RewardEarly(r) if !is_host => {
-                info!("co-op: heard the host's early reward for quest {:#010X} stage {} ({} XP, {} caps)", r.quest, r.stage, r.xp, r.caps);
+                info!("co-op: heard the host's early reward for quest {:#010X}, award {} ({} XP, {} caps)", r.quest, r.award, r.xp, r.caps);
                 coop.progress.early_heard.push(r);
             }
             Event::RewardEarly(_) => {}
