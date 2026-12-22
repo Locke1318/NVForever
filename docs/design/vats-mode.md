@@ -1375,8 +1375,8 @@ marking targets [design: the fork owner 2026-12-10]. `nvf_play::vats_mode::realt
 - V with a gun or a melee weapon in hand turns it on (V with the weapon away draws it
   first); V again or B on a controller turns it off, and the controls bound to B are held
   back while it is on, so B does nothing else (`ControlHold::pad_back`). Putting the weapon
-  away, another weapon, a menu, a script's lock on fighting, death, or the AP falling below
-  one round's turn it off too. Nothing is queued: it is real time [design: 2026-12-11,
+  away, switching weapons, opening a menu or conversation, starting a drink, loading, a
+  script's lock on fighting, death, or falling below one round's AP turns it off too. Nothing is queued: it is real time [design: 2026-12-11,
   "there are NO queued shots at all. B just leaves VATS"]. The mode itself stays off
   meanwhile: the world runs at its own speed and the player moves and aims as always.
   Thrown weapons are refused ("Real-time V.A.T.S. needs a gun or a melee weapon."), and
@@ -1385,15 +1385,14 @@ marking targets [design: the fork owner 2026-12-10]. `nvf_play::vats_mode::realt
   has one part lit: the one under the crosshair, else the one nearest the crosshair's line.
   It is lit with the classic style's highlight (nvforever `vats_highlight`) and its name and
   chance (§17) are drawn on it as the one label. Other co-op players are never lit.
-- Guns: with a part lit and the trigger held, every round the weapon fires on its own
-  firing cycle goes at the part (`VatsMode::take_rt_aim`, read by `crate::combat::fire`):
-  a semi-automatic's each pull, an automatic's whole stream while held [design: 2026-12-11,
-  "hold to fire"]. Nothing about the cycle changes (no forced shot, spin-up kept). Each
-  round is rolled on the chance shown at that moment (§17.4; the roll is drawn when the
-  part is lit and kept until a round leaves with it): a hit goes straight at the part with
+- Guns: with a part lit and the trigger held, rounds follow the weapon's normal firing
+  cycle [design: 2026-12-11, "hold to fire"]. If the trigger is released during an accepted
+  wind-up, the shot keeps the point and roll from the start of the wind-up. The cycle
+  discards that aim if it cancels the wind-up. A replacement weapon cannot inherit the
+  previous weapon's aim. Rounds fired in one update use the same roll (§17.4). A hit goes straight at the part with
   no spread but crippled arms', a miss wide of it. The wide point is §9.1's `miss_point`,
   drawn again (`MISS_DRAWS`) and then two and three times as far while its line from the eye
-  still meets the target, so a miss is seen to go wide and never lands on the target
+  still meets the target. If all those rays meet it, the shot uses the last wide point
   [design: 2026-12-11, "show the bullet actually going wide"; the first version could hit
   with a miss].
 - Melee: a swing's blow with a part lit within the weapon's reach plus `CLOSE_SLACK`
@@ -1407,6 +1406,10 @@ marking targets [design: the fork owner 2026-12-10]. `nvf_play::vats_mode::realt
   drain at `realtime::DRAIN` (2 a second) besides [design: 2026-12-11, "a slow drain the
   whole time you're in VATS"]. Below one round's AP the style ends with "Not enough action
   points." and the insufficient-AP sound; the player keeps shooting and swinging as always.
+  Passive drain stops on an explicit exit or when the preceding attack already leaves too
+  little AP. Loading discards the old session's state. The holster tweak applies only to the
+  same weapon drawn for entry if no attack took place, even if an attack would have used
+  ordinary aim.
 - Log: `vats realtime: on (<weapon>, <n> AP a round|blow (<n> an attack), <n> AP)`,
   `vats realtime: shot|blow at <name> <part>: <c>% to hit: hit|missed (rolled <r>)[, <n>
   rounds], <n> AP`, `vats realtime: off (<why>)`.

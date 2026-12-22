@@ -537,7 +537,7 @@ pub struct VatsMode {
     rt: Option<realtime::Rt>,
     rt_ask: bool,
     /// Real-time V.A.T.S.'s point for the rounds `crate::combat::fire` fires this frame
-    /// with the trigger held (`take_rt_aim`), set each frame by `realtime::frame`.
+    /// with the trigger held, set each frame by `realtime::frame`.
     rt_aim: Option<[f32; 3]>,
     /// The style this stay was entered in, and the classic style's state
     /// (docs/design/vats-classic.md).
@@ -1241,25 +1241,30 @@ impl VatsMode {
         std::mem::take(&mut self.downed)
     }
 
-    /// Real-time V.A.T.S.'s point for this frame's rounds (`crate::combat::fire`): only
-    /// those the weapon fires on its own cycle go at it (vats-mode.md §22).
-    pub fn take_rt_aim(&mut self) -> Option<[f32; 3]> {
-        self.rt_aim.take()
+    /// Resolve Real Time's aim against what the normal gun cycle actually did.
+    pub(crate) fn rt_gun_cycle(&mut self, weapon: FormId, was_winding: bool, winding: bool, trigger: bool, rounds: u32) -> Option<[f32; 3]> {
+        let aim = self.rt_aim.take();
+        if !self.rt_weapon_matches(weapon) {
+            return None;
+        }
+        self.rt.as_mut()?.gun_cycle(aim, was_winding, winding, trigger, rounds)
     }
 
-    /// `crate::combat::fire`: `rounds` left at real-time V.A.T.S.'s point; the mode spends
-    /// their AP next frame and rolls afresh for the next round.
-    pub fn rt_fired(&mut self, rounds: u32) {
+    /// Equipment can change between Real Time's preview and the actual attack.
+    pub(crate) fn rt_weapon_matches(&self, weapon: FormId) -> bool {
+        self.weapon.as_ref().is_some_and(|w| w.id == weapon)
+    }
+
+    /// `crate::combat::melee`: a blow was struck; `aimed`: at the lit part (landed or
+    /// missed), not an ordinary swing.
+    pub(crate) fn rt_blow_out(&mut self, aimed: bool) {
         if let Some(rt) = self.rt.as_mut() {
-            rt.fired(rounds);
+            rt.blow_out(aimed);
         }
     }
 
-    /// `crate::combat::melee`: a real-time V.A.T.S. blow was struck (landed or missed).
-    pub fn rt_blow_out(&mut self) {
-        if let Some(rt) = self.rt.as_mut() {
-            rt.fired(1);
-        }
+    pub(crate) fn real_time_active(&self) -> bool {
+        self.rt.is_some()
     }
 
     /// `crate::combat`: the throw it was handed has left the hand, or cannot.
@@ -1960,9 +1965,12 @@ fn read_keys(
     // (`vats.draw_weapon`); Dead Eye draws at once.
     let requested_draw = std::mem::take(&mut vats.draw_weapon);
     let draw_now = requested_draw || (vats.keys.toggle && style.as_deref().copied().unwrap_or_default() != VatsStyle::Classic);
-    if vats.phase == Phase::Off && playing && draw_now && !control.weapon_out && !locks.fighting && !drinking {
+    if vats.phase == Phase::Off && vats.rt.is_none() && playing && draw_now && !control.weapon_out && !locks.fighting && !drinking {
         control.weapon_out = true;
         vats.drew_weapon = true;
+        if style.as_deref() == Some(&VatsStyle::RealTime) {
+            vats.fired = 0;
+        }
         vats.phase = Phase::Drawing;
         vats.drawing_at = Some(now);
         vats.keys.toggle = false;
@@ -2545,7 +2553,7 @@ fn validate_enter(
     // Classic VATS permits entering at 0 AP to inspect targets and limb conditions while
     // still enforcing loaded rounds; queueing checks AP per attack. Dead Eye keeps its
     // AP-on-entry refusal.
-    // The real-time style enters at any AP too: each shot checks its own.
+    // Real Time checks the per-round cost in realtime::frame.
     let check_ap = if style != VatsStyle::DeadEye { f32::INFINITY } else { ap_now };
     queue.check_costing(check_ap, min_cost).map_err(Refusal::message)?;
     // The player's tweak: entering costs Action Points, and is refused without them [design: docs/design/tweaks.md].
@@ -3901,6 +3909,7 @@ fn preview(
             }
         }
     };
+    let target = realtime::preview_actor(v.real_time_active(), target, script.as_deref());
     let mut pv = std::mem::take(&mut v.preview);
     if target != pv.target || v.now - pv.built_at >= PREVIEW_REBUILD {
         let changed = target != pv.target;
@@ -6473,10 +6482,9 @@ mod tests {
             assert_eq!(app.world().resource::<PlayerControl>().weapon_out, barrier == 0);
             assert_eq!(app.world().resource::<VatsMode>().stats.shots, 0, "gesture does not invent a shot/AP action");
         }
-        // In Classic VATS, read_keys alone defers drawing until update confirms a
-        // target is in sight.
+        // In Classic VATS (the default style when VatsStyle is absent), read_keys alone
+        // defers drawing until update confirms a target is in sight.
         let (mut classic_app, _) = menu_key_app(crate::bindings::InputDevice::KeyboardMouse, VatsMode::default());
-        classic_app.insert_resource(VatsStyle::Classic);
         classic_app.world_mut().resource_mut::<Bindings>().rebind(Control::Vats, crate::bindings::Input::Key(KeyCode::F9));
         classic_app.world_mut().write_message(KeyboardInput { key_code: KeyCode::F9, logical_key: Key::Character("VATS gesture fixture".into()),
             state: ButtonState::Pressed, repeat: false, text: None, window: Entity::PLACEHOLDER });
