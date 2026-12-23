@@ -11,7 +11,7 @@ use std::collections::HashMap;
 pub struct SmallState {
     /// Loaded application settings are authoritative after engine handoff.
     /// Session-only: a restored Game must be rebound before startup scripts.
-    pub(crate) stewie_stat_settings_loaded: bool,
+    pub stewie_stat_settings_loaded: bool,
     /// Seconds of play, menus included: each frame's own length added up (the engine
     /// changes `frame_seconds` every frame, so the frame count times it is no clock).
     pub real_seconds: f64,
@@ -178,7 +178,7 @@ impl Game<'_> {
         self.ysi_item_display_readonly(item).and_then(|d| d.icon)
     }
 
-    pub(crate) fn ysi_item_display_readonly(&self, item: FormId) -> Option<crate::ui_ysi::YsiItemDisplay> {
+    pub fn ysi_item_display_readonly(&self, item: FormId) -> Option<crate::ui_ysi::YsiItemDisplay> {
         let orig = self.unclone(item);
         let base = if self.world.forms.item(orig).is_some() {
             orig
@@ -224,5 +224,14 @@ impl Game<'_> {
         let template =
             crate::ui_ysi::row_template_or_default(rule_template.as_deref(), tag.is_some() || icon.is_some());
         Some(crate::ui_ysi::YsiItemDisplay { tag, icon, template })
+    }
+}
+
+impl Game<'_> {
+    /// Whether yUI/ySI mod files (`NVSE\Plugins\yUI.ini`, `menus\ySI\ySI.ini`, or
+    /// `menus\ySI\ySI.xml`) are installed in Data (or explicitly configured via
+    /// [`Game::set_yui_config`]). Returns `false` in unmodded vanilla sessions [design].
+    pub fn yui_installed(&self) -> bool {
+        crate::ysi_filename::yui_installed(self)
     }
 }

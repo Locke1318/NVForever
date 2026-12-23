@@ -42,9 +42,46 @@ pub struct ProjState {
 }
 
 impl Game<'_> {
-    pub(crate) fn projectile_placed_by_script(&mut self, r: FormId, at: [f32; 3]) {
+    pub fn projectile_placed_by_script(&mut self, r: FormId, at: [f32; 3]) {
         if self.gaps.projs.shots.contains_key(&r) {
             self.gaps.projs.position_sets.insert(r, at);
         }
+    }
+}
+
+impl Game<'_> {
+    /// One frame of `dt` seconds for the shots flying on ([`Game::projectile_flies_on`]).
+    pub fn projectiles_tick(&mut self, dt: f32) {
+        let mut done = Vec::new();
+        for (r, s) in self.gaps.projs.shots.iter_mut() {
+            if let Some(l) = s.left.as_mut() {
+                s.age += dt;
+                *l -= dt;
+                if *l <= 0.0 {
+                    done.push(*r);
+                }
+            }
+        }
+        for r in done {
+            self.projectile_gone(r);
+        }
+    }
+
+    /// The shot is over: its reference goes [observed: proj1, IsFormValid 0 on the kept
+    /// reference 30 frames on]. What the scripts left set on it, for the hit.
+    pub fn projectile_gone(&mut self, r: FormId) -> Option<Shot> {
+        self.gaps.projs.position_sets.remove(&r);
+        let s = self.gaps.projs.shots.remove(&r)?;
+        self.retire_projectile(r);
+        Some(s)
+    }
+
+    pub fn retire_projectile(&mut self, r: FormId) {
+        self.gaps.projs.position_sets.remove(&r);
+        // Its fuse goes with it (`crate::nvse_jip14`, #2018).
+        self.other.jip14.fuses.remove(&r);
+        self.other.jip14.fuse_sets.retain(|&(x, _)| x != r);
+        let _ = self.world.set_deleted(r, true);
+        self.gaps.projs.gone.insert(r);
     }
 }

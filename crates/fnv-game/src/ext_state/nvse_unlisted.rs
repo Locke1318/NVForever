@@ -24,3 +24,35 @@ pub struct UnlistedState {
     /// (not saved) [design].
     pub anim_refreshes: BTreeSet<FormId>,
 }
+
+impl UnlistedState {
+    pub fn queue_anim_refresh(&mut self, actor: FormId) {
+        let set = &mut self.anim_refreshes;
+        if actor != FormId::PLAYER_REF && !set.contains(&actor) {
+            let non_player = set.len().saturating_sub(usize::from(set.contains(&FormId::PLAYER_REF)));
+            if non_player >= REFRESH_QUEUE_LIMIT {
+                if let Some(evict) = set.iter().copied().find(|&id| id != FormId::PLAYER_REF) {
+                    set.remove(&evict);
+                }
+            }
+        }
+        set.insert(actor);
+    }
+
+    pub fn take_player_anim_refresh(&mut self) -> bool {
+        self.anim_refreshes.remove(&FormId::PLAYER_REF)
+    }
+
+    pub fn take_npc_anim_refreshes(&mut self) -> BTreeSet<FormId> {
+        let player = self.anim_refreshes.remove(&FormId::PLAYER_REF);
+        let npcs = std::mem::take(&mut self.anim_refreshes);
+        if player {
+            self.anim_refreshes.insert(FormId::PLAYER_REF);
+        }
+        npcs
+    }
+}
+
+/// Bound on queued non-player `RefreshAnimData` requests when no renderer drains them
+/// (mirrors `nvse_vheyes::QUEUE_LIMIT`) [design].
+pub const REFRESH_QUEUE_LIMIT: usize = 1024;

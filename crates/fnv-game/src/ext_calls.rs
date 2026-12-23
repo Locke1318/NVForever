@@ -1,10 +1,9 @@
 //! The one place where the rules call up into the extender functions (#9648).
 //!
-//! The extender modules (`nvse*`, `ext_probes`) are to move to a crate above this one,
-//! which this crate cannot name. So the rules name none of them: what they share is plain
-//! data in [`crate::ext_state`] and the readers in [`crate::live_reads`], and what they
-//! call is a function of [`EXTENDER`]. The test below keeps it so. When the modules move,
-//! the crate above fills the table in place of the paths here.
+//! The extender modules (`nvse*`, `ext_probes`) are in `fnv-extender`, the crate above this
+//! one, which this crate cannot name. What they share with the rules is plain data in
+//! [`crate::ext_state`] and the readers in [`crate::live_reads`]; what the rules call is a
+//! function of [`ExtenderCalls`], which `fnv_extender::install` fills.
 //!
 //! That holds for the `Game` methods too: one that an extender module defines and the rules
 //! need is in `ext_state` when it only reads or sets state, and in the table when it runs
@@ -13,21 +12,24 @@
 use crate::combat_style_session::RawCombatStyle;
 use crate::data::{GameData, Response};
 use crate::dialogue::Choice;
-use crate::ext_state::{ext_probes::QueryStep, nvse_jg8::Ev, nvse_jip3::JgEvent, nvse_pp::PpState};
+use crate::ext_state::{ext_probes::QueryStep, nvse_jg8::Ev, nvse_jip3::JgEvent, nvse_pp::{PpSession, PpState}};
 use crate::functions::{camera::CameraView, Args, Ctx};
 use crate::game::{Game, RunCtx};
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
+use std::ops::Deref;
+use std::sync::OnceLock;
 
 /// An extender function's answer; `None` when the name is not one of theirs.
-type Answer = Option<Result<XVal, String>>;
+pub type Answer = Option<Result<XVal, String>>;
 
 /// The place on screen and depth of the point in the arguments, and whether it shows.
-type LegacyWorldToScreen = fn(Option<&CameraView>, &[XVal]) -> ([f64; 3], bool);
+pub type LegacyWorldToScreen = fn(Option<&CameraView>, &[XVal]) -> ([f64; 3], bool);
 
 /// What the rules ask of the extender functions.
-pub(crate) struct ExtenderCalls {
+pub struct ExtenderCalls {
     /// Any extender function by name (lower case).
     pub call: fn(&mut Game, &RunCtx, &str, Option<FormId>, &[XVal]) -> Answer,
     /// The families Code Mods may call by name (lower case), on the subject.
@@ -82,39 +84,71 @@ pub(crate) struct ExtenderCalls {
     pub showoff_on_pov_change: fn(&mut Game<'_>, bool),
     /// An actor starts to draw their weapon.
     pub showoff_begin_unholster: fn(&mut Game<'_>, FormId),
+    /// MessageBoxExAlt's callback once its box is answered, each frame.
+    pub run_box_callback: fn(&mut Game<'_>),
+    /// kNVSE's AnimGroupOverride folders, each frame.
+    pub anim_folders_tick: fn(&mut Game<'_>),
+    /// A quest starts or stops.
+    pub quest_event: fn(&mut Game<'_>, FormId, bool),
+    /// The corner message's end and the weapon changes due, each frame.
+    pub hud_tick: fn(&mut Game<'_>),
+    /// ITR's alert timers and watched tile values, each frame.
+    pub itr_tick: fn(&mut Game<'_>),
+    /// A cell is loaded: the references first seen, and those there before.
+    pub jg8_loaded: fn(&mut Game<'_>, &[FormId], Option<BTreeSet<FormId>>),
+    /// JIP LN's auxiliary timers, each frame.
+    pub expire_aux_timers: fn(&mut Game<'_>),
+    /// SetAnimCurrentTime's calls take effect, each frame.
+    pub knvse_tick: fn(&mut Game<'_>),
+    /// Lutana's cell enter and exit events, each frame.
+    pub lu3_tick: fn(&mut Game<'_>),
+    /// ppNVSE's handlers and instances are taken over after a load.
+    pub pp_put_session: fn(&mut Game<'_>, PpSession),
+    /// ppNVSE's loops, each frame.
+    pub run_pp_loops: fn(&mut Game<'_>),
+    /// An actor has drawn their weapon.
+    pub showoff_on_weapon_unholster: fn(&mut Game<'_>, FormId),
+    /// An actor fires a weapon; the number of handlers run.
+    pub showoff_on_fire_weapon: fn(&mut Game<'_>, FormId, FormId, bool) -> usize,
+    /// An objective is displayed.
+    pub showoff_on_display_objective: fn(&mut Game<'_>, FormId, i32),
+    /// An objective is completed.
+    pub showoff_on_complete_objective: fn(&mut Game<'_>, FormId, i32),
+    /// Before a script activates a reference; whether it may.
+    pub pre_scripted_activation_allows: fn(&mut Game<'_>, FormId, FormId, bool) -> bool,
+    /// An item is added to an inventory.
+    pub showoff_on_add: fn(&mut Game<'_>, FormId, FormId, Option<FormId>),
+    /// CacheUI's loops, tile scripts and typewriter animations, each frame.
+    pub small_tick: fn(&mut Game<'_>),
+    /// SUP's interpolations and bar values, each frame.
+    pub sup7_tick: fn(&mut Game<'_>),
+    /// The moon's fade, DeferRefUpdate3D and the queued console command, each frame.
+    pub vheyes_tick: fn(&mut Game<'_>),
 }
 
-/// The extender functions of this build.
-pub(crate) static EXTENDER: ExtenderCalls = ExtenderCalls {
-    call: crate::nvse::call,
-    gameplay_call: crate::nvse::gameplay_call,
-    keeps_actor_sources: crate::nvse_leveled::keeps_actor_sources,
-    legacy_world_to_screen: crate::nvse_jg_nif::legacy_world_to_screen,
-    note_set_av: crate::nvse_jg6::note_set_av,
-    record_runtime_node: crate::nvse_jippp::record,
-    combat_style_snapshot: crate::nvse_jip4::combat_style_raw_snapshot,
-    ini_get: crate::nvse_console::ini_get,
-    ini_set: crate::nvse_console::ini_set,
-    mark_launch: crate::nvse_jg5::mark_launch,
-    load_devkit: crate::nvse_pp_devkit::load_devkit_from_data,
-    run_query_step: crate::ext_probes::run_step,
-    perk_event: |g, perk, gained, before, after| g.perk_event(perk, gained, before, after),
-    av_event: |g, actor, code, old, new| g.av_event(actor, code, old, new),
-    queue_corner_message: |g, text, icon, seconds| g.queue_corner_message(text, icon, seconds),
-    itr_key_gestures: |g| g.itr_key_gestures(),
-    itr_queue_casino_ban: |g, casino| g.itr_queue_casino_ban(casino),
-    itr_menu: |g, actor, choices| g.itr_menu(actor, choices),
-    jg8_fire: |g, ev, keys, args| g.jg8_fire(ev, keys, args),
-    jg8_actor_value: |g, actor, code, old, new| g.jg8_actor_value(actor, code, old, new),
-    jg8_npc_response: |g, speaker, info, index, response| g.jg8_npc_response(speaker, info, index, response),
-    jg8_crosshair: |g, r| g.jg8_crosshair(r),
-    jg8_keyboard_selection: |g, menu| g.jg8_keyboard_selection(menu),
-    jg_event: |g, ev, subject| g.jg_event(ev, subject),
-    pre_activate_inventory_item_alt: |g, actor, item, key, flag| g.pre_activate_inventory_item_alt(actor, item, key, flag),
-    showoff_on_pov_change: |g, first_person| g.showoff_on_pov_change(first_person),
-    showoff_begin_unholster: |g, actor| g.showoff_begin_unholster(actor),
-};
+/// The extender functions the crate above gave, reached as `(EXTENDER.call)(..)`.
+pub(crate) static EXTENDER: Extender = Extender(OnceLock::new());
 
-#[cfg(test)]
-#[path = "ext_calls_tests.rs"]
-mod tests;
+pub(crate) struct Extender(OnceLock<&'static ExtenderCalls>);
+
+/// Gives the rules the extender functions. Once is enough; a second call changes nothing.
+pub fn install(calls: &'static ExtenderCalls) {
+    let _ = EXTENDER.0.set(calls);
+}
+
+impl Deref for Extender {
+    type Target = ExtenderCalls;
+
+    /// Stops the program when nothing was installed: a game whose extender functions do
+    /// nothing would look like one that works. The unit tests of this crate build the
+    /// extender's files with it (lib.rs) and need no install.
+    fn deref(&self) -> &ExtenderCalls {
+        #[cfg(test)]
+        let calls = self.0.get_or_init(|| &crate::install::CALLS);
+        #[cfg(not(test))]
+        let calls = self.0.get().expect(
+            "the script extender functions are not installed: make the game with fnv_extender::new_game or restore, or call fnv_extender::install first",
+        );
+        calls
+    }
+}

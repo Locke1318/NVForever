@@ -1,6 +1,9 @@
 //! What `nvse_jip13` and the rules share: plain data, apart from the functions that work
 //! on it (#9648).
 
+use crate::nif_blocks::Mat;
+use crate::nif_blocks::drawn_angles;
+use crate::nif_blocks::node_place;
 use crate::game::Game;
 use fnv_sim::FormId;
 use std::collections::BTreeMap;
@@ -100,7 +103,7 @@ impl Game<'_> {
         };
     }
 
-    pub(crate) fn view(&mut self, r: FormId) -> Option<&PhysView> {
+    pub fn view(&mut self, r: FormId) -> Option<&PhysView> {
         // The first question about `r`: the engine's answerer, when one is lent, tells its
         // physics now, so the answer does not wait for the next frame (#7900).
         if self.other.jip13.watched.insert(r) && !self.other.jip13.views.contains_key(&r) {
@@ -109,5 +112,37 @@ impl Game<'_> {
             }
         }
         self.other.jip13.views.get(&r)
+    }
+}
+
+/// The angles a reference keeps (radians) for the rotation it is drawn with.
+pub fn angles_of(m: &Mat) -> [f32; 3] {
+    drawn_angles(m).map(f32::to_radians)
+}
+
+impl Game<'_> {
+    /// Each frame (`Game::tick`): MoveToFadeDelay's moves come due, SynchronizePosition's
+    /// references follow their nodes, the gravity of an interior left goes back.
+    pub fn jip13_tick(&mut self) {
+        let now = self.time;
+        let due: Vec<(FormId, FormId)> = self.other.jip13.fade_delays.iter().filter(|(t, _, _)| *t <= now).map(|&(_, r, m)| (r, m)).collect();
+        self.other.jip13.fade_delays.retain(|(t, _, _)| *t > now);
+        for (r, marker) in due {
+            crate::functions::refs::start_fade_move(self, r, marker, [0.0; 3]);
+        }
+        let syncs: Vec<(FormId, Sync)> = self.other.jip13.syncs.iter().map(|(r, s)| (*r, s.clone())).collect();
+        for (r, s) in syncs {
+            let Some((pos, rot)) = node_place(self, s.target, &s.node, true) else { continue };
+            let cell = self.cell_of(s.target);
+            let pos = [pos[0], pos[1], pos[2] + s.z];
+            let angles = if s.rotation { Some(angles_of(&rot)) } else { None };
+            crate::functions::refs::put_ref(self, r, cell, pos, angles);
+        }
+        if let Some((_, Some(cell))) = self.other.jip13.gravity {
+            if self.cell_of(FormId::PLAYER_REF) != Some(cell) {
+                self.other.jip13.gravity = None;
+                self.other.jip13.requests.push(PhysRequest::Gravity(None));
+            }
+        }
     }
 }

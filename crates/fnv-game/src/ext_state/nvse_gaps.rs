@@ -1,6 +1,8 @@
 //! The state `nvse_gaps` keeps in `Game`: plain data, apart from the functions that
 //! work on it (#9648).
 
+use crate::game::Game;
+use crate::game::RunCtx;
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -101,4 +103,64 @@ pub struct RadioSite {
     /// On the Pip-Boy's list (the station has no Non-Pipboy flag).
     pub on_pipboy: bool,
     pub broadcast: fnv_world::radio::Broadcast,
+}
+
+impl GapsState {
+    pub fn queue_equipped_model_reload(&mut self, actor: FormId, mask: u32) {
+        if mask == 0 {
+            return;
+        }
+        let map = &mut self.equipped_model_reloads;
+        if actor != FormId::PLAYER_REF && !map.contains_key(&actor) {
+            let non_player = map.len().saturating_sub(usize::from(map.contains_key(&FormId::PLAYER_REF)));
+            if non_player >= EQUIP_RELOAD_QUEUE_LIMIT {
+                if let Some(evict) = map.keys().copied().find(|&id| id != FormId::PLAYER_REF) {
+                    map.remove(&evict);
+                }
+            }
+        }
+        *map.entry(actor).or_insert(0) |= mask;
+    }
+
+    pub fn take_player_equipped_model_reload(&mut self) -> u32 {
+        self.equipped_model_reloads.remove(&FormId::PLAYER_REF).unwrap_or(0)
+    }
+
+    pub fn take_npc_equipped_model_reloads(&mut self) -> BTreeMap<FormId, u32> {
+        let player = self.equipped_model_reloads.remove(&FormId::PLAYER_REF);
+        let npcs = std::mem::take(&mut self.equipped_model_reloads);
+        if let Some(mask) = player {
+            self.equipped_model_reloads.insert(FormId::PLAYER_REF, mask);
+        }
+        npcs
+    }
+}
+
+/// Bound on queued non-player `ReloadEquippedModels` requests when no renderer drains them
+/// [design].
+pub const EQUIP_RELOAD_QUEUE_LIMIT: usize = 1024;
+
+/// Run a snippet's lines on a reference, as the console runs a line; an error is logged.
+pub fn run_snippet(g: &mut Game, src: &str, on: FormId) {
+    if let Err(e) = g.run_source(src, RunCtx { self_ref: Some(on), ..Default::default() }) {
+        tracing::warn!("RunScriptSnippet: {e}");
+    }
+}
+
+impl Game<'_> {
+    /// RunScriptSnippet's snippets whose delay has passed run (`Game::tick`).
+    pub fn run_due_snippets(&mut self) {
+        self.gaps.angles_shown.clear();
+        if self.gaps.snippets.is_empty() {
+            return;
+        }
+        for s in &mut self.gaps.snippets {
+            s.0 = s.0.saturating_sub(1);
+        }
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.gaps.snippets).into_iter().partition(|s| s.0 == 0);
+        self.gaps.snippets = wait;
+        for (_, src, on) in due {
+            run_snippet(self, &src, on);
+        }
+    }
 }

@@ -1,6 +1,7 @@
 //! What `nvse_jip7` and the rules share: plain data, apart from the functions that work
 //! on it (#9648).
 
+use serde_json::Value as Json;
 use crate::game::Game;
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
@@ -49,7 +50,7 @@ pub struct Jip7State {
     pub impact_flags: HashMap<FormId, u32>,
 }
 
-pub(crate) fn amef_type_code(label: &str) -> Option<u8> {
+pub fn amef_type_code(label: &str) -> Option<u8> {
     Some(match label.to_ascii_lowercase().as_str() {
         "damage mod" => 0,
         "dr mod" => 1,
@@ -61,7 +62,7 @@ pub(crate) fn amef_type_code(label: &str) -> Option<u8> {
     })
 }
 
-pub(crate) fn amef_op_code(label: &str) -> Option<u8> {
+pub fn amef_op_code(label: &str) -> Option<u8> {
     Some(match label.to_ascii_lowercase().as_str() {
         "add" => 0,
         "multiply" => 1,
@@ -72,11 +73,11 @@ pub(crate) fn amef_op_code(label: &str) -> Option<u8> {
 
 /// ARMO BMDT general flags: bit 3 Medium, bit 7 Heavy [the bits: xEdit ARMO]; neither
 /// is Light.
-pub(crate) const MEDIUM: u64 = 1 << 3;
+pub const MEDIUM: u64 = 1 << 3;
 
-pub(crate) const HEAVY: u64 = 1 << 7;
+pub const HEAVY: u64 = 1 << 7;
 
-pub(crate) fn sound_level_code(label: &str) -> u8 {
+pub fn sound_level_code(label: &str) -> u8 {
     match label.to_ascii_lowercase().as_str() {
         "normal" => 1,
         "silent" => 2,
@@ -197,7 +198,7 @@ impl Game<'_> {
 
     /// Session `SetExplosionTraitNumeric` radius override (`DATA/radius`) directly
     /// present for `explosion` (or its original when not a snapshotted clone), if any.
-    pub(crate) fn explosion_radius_override(&self, explosion: FormId) -> Option<f32> {
+    pub fn explosion_radius_override(&self, explosion: FormId) -> Option<f32> {
         let original = self.unclone(explosion);
         if self.data.sig(original) != Some(*b"EXPL") {
             return None;
@@ -235,4 +236,225 @@ pub struct ExplosionTraits {
     pub enchantment: Option<FormId>,
     pub image_space_modifier: Option<FormId>,
     pub model: Option<String>,
+}
+
+impl ExplosionTraits {
+    /// Whether flag bit `bit` (0..32) is set in `DATA/flags`.
+    pub fn has_flag(&self, bit: u8) -> bool {
+        bit < 32 && (self.flags & (1u32 << bit)) != 0
+    }
+
+    pub fn radius_in_bs_units(&self) -> bool {
+        self.flags & EXPL_FLAG_RADIUS_BS_UNITS != 0
+    }
+
+    pub fn always_world_orientation(&self) -> bool {
+        self.flags & EXPL_FLAG_ALWAYS_WORLD_ORIENTATION != 0
+    }
+
+    pub fn knock_down_always(&self) -> bool {
+        self.flags & EXPL_FLAG_KNOCK_DOWN_ALWAYS != 0
+    }
+
+    pub fn knock_down_by_formula(&self) -> bool {
+        self.flags & EXPL_FLAG_KNOCK_DOWN_BY_FORMULA != 0
+    }
+
+    pub fn ignore_los(&self) -> bool {
+        self.flags & EXPL_FLAG_IGNORE_LOS_CHECK != 0
+    }
+
+    pub fn push_source_only(&self) -> bool {
+        self.flags & EXPL_FLAG_PUSH_SOURCE_REF_ONLY != 0
+    }
+
+    pub fn ignore_image_space_swap(&self) -> bool {
+        self.flags & EXPL_FLAG_IGNORE_IMAGE_SPACE_SWAP != 0
+    }
+}
+
+impl AmmoEffectTraits {
+    /// Apply this ammo effect's operation to `base`.
+    pub fn apply(&self, base: f64) -> f64 {
+        let v = f64::from(self.value);
+        match self.operation {
+            0 => base + v,
+            1 => base * v,
+            2 => base - v,
+            _ => base,
+        }
+    }
+
+    /// Combat kind label matching `fnv_combat::data::AmmoEffect::kind` for vanilla types 0..=5.
+    pub fn kind_label(&self) -> Option<&'static str> {
+        Some(match self.effect_type {
+            0 => "Damage Mod",
+            1 => "DR Mod",
+            2 => "DT Mod",
+            3 => "Spread Mod",
+            4 => "Weapon Condition Mod",
+            5 => "Fatigue Mod",
+            _ => return None,
+        })
+    }
+
+    /// Combat operation label matching `fnv_combat::data::AmmoEffect::operation`.
+    pub fn operation_label(&self) -> Option<&'static str> {
+        Some(match self.operation {
+            0 => "Add",
+            1 => "Multiply",
+            2 => "Subtract",
+            _ => return None,
+        })
+    }
+}
+
+pub const EXPL_FLAG_ALWAYS_WORLD_ORIENTATION: u32 = 1 << 1;
+
+pub const EXPL_FLAG_IGNORE_IMAGE_SPACE_SWAP: u32 = 1 << 6;
+
+pub const EXPL_FLAG_IGNORE_LOS_CHECK: u32 = 1 << 4;
+
+pub const EXPL_FLAG_KNOCK_DOWN_ALWAYS: u32 = 1 << 2;
+
+pub const EXPL_FLAG_KNOCK_DOWN_BY_FORMULA: u32 = 1 << 3;
+
+pub const EXPL_FLAG_PUSH_SOURCE_REF_ONLY: u32 = 1 << 5;
+
+/// EXPL DATA flag bits [documented: schemas/fnv/combat.json `ExplosionData.flags`,
+/// GECK wiki `GetExplosionFlag` / `SetExplosionFlag`].
+pub const EXPL_FLAG_RADIUS_BS_UNITS: u32 = 1 << 0;
+
+pub const AMMO_FLAG_NON_PLAYABLE: u8 = 1 << 1;
+
+pub fn json_form(v: Option<&Json>) -> Option<FormId> {
+    v.and_then(Json::as_str).and_then(|s| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok()).filter(|&f| f != 0).map(FormId)
+}
+
+impl Game<'_> {
+    /// An ammunition's effects (RCIL), AddAmmoEffect's and RemoveAmmoEffect's changes
+    /// first. Follows `TempCloneForm` originals when the clone has no list override yet.
+    pub fn ammo_effects(&self, ammo: FormId) -> Vec<FormId> {
+        if let Some(v) = self.other.jip7.ammo_effects.get(&ammo) {
+            return v.clone();
+        }
+        self.data.record_all(self.unclone(ammo), "RCIL").into_iter().filter_map(|v| json_form(Some(v))).collect()
+    }
+
+    /// Resolve the effective session traits, flags, projectile/casing, names, and effects
+    /// of an `AMMO` form (or `TempCloneForm` clone of one), reading `Game::field_overrides`,
+    /// `Jip7State::ammo_effects`, `Game::playable_overrides`, and `Game::name_overrides`
+    /// over the authored ESM record. Returns `None` for non-`AMMO` forms.
+    pub fn ammo_traits(&self, ammo: FormId) -> Option<AmmoTraits> {
+        let original = self.unclone(ammo);
+        if self.data.sig(original) != Some(*b"AMMO") {
+            return None;
+        }
+        let f32_field = |sub: &str, path: &str| match crate::live_reads::record_value(self, ammo, sub, path) {
+            Some(XVal::Num(n)) if n.is_finite() && (n as f32).is_finite() => n as f32,
+            _ => 0.0,
+        };
+        let form_field = |sub: &str, path: &str| match crate::live_reads::record_value(self, ammo, sub, path) {
+            Some(XVal::Ref(id)) if id != 0 => Some(FormId(id)),
+            _ => None,
+        };
+        let mut flags = match crate::live_reads::record_value(self, ammo, "DATA", "flags") {
+            Some(XVal::Num(n)) if n.is_finite() && n >= 0.0 => (n as u64 & 0xFF) as u8,
+            _ => 0,
+        };
+        if let Some(&playable) = self.playable_overrides.get(&ammo) {
+            if playable {
+                flags &= !AMMO_FLAG_NON_PLAYABLE;
+            } else {
+                flags |= AMMO_FLAG_NON_PLAYABLE;
+            }
+        }
+        let value = match crate::live_reads::record_value(self, ammo, "DATA", "value") {
+            Some(XVal::Num(n)) if n.is_finite() => n.trunc().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32,
+            _ => 0,
+        };
+        let clip_rounds = match crate::live_reads::record_value(self, ammo, "DATA", "clip_rounds") {
+            Some(XVal::Num(n)) if n.is_finite() => (n.trunc() as i64).rem_euclid(256) as u8,
+            _ => 0,
+        };
+        let projectiles_per_shot = match crate::live_reads::record_value(self, ammo, "DAT2", "projectiles_per_shot") {
+            Some(XVal::Num(n)) if n.is_finite() => n.trunc().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32,
+            _ => 0,
+        };
+        let name_sub = |sub: &str| -> Option<String> {
+            if let Some(XVal::Str(s)) = self.field_overrides.get(&(ammo, format!("{sub}/"))) {
+                return Some(s.clone());
+            }
+            if sub == "FULL" {
+                if let Some(s) = self.name_overrides.get(&ammo) {
+                    return Some(s.clone());
+                }
+            }
+            self.data
+                .record_field(original, sub, "")
+                .and_then(Json::as_str)
+                .map(str::to_string)
+                .or_else(|| (sub == "FULL").then(|| self.data.full_names.get(&original).cloned()).flatten())
+        };
+        Some(AmmoTraits {
+            original,
+            speed: f32_field("DATA", "speed"),
+            flags,
+            value,
+            clip_rounds,
+            projectiles_per_shot,
+            projectile: form_field("DAT2", "projectile"),
+            weight: f32_field("DAT2", "weight"),
+            casing: form_field("DAT2", "consumed_ammo"),
+            consumed_percentage: f32_field("DAT2", "consumed_percentage"),
+            effects: self.ammo_effects(ammo),
+            full_name: name_sub("FULL"),
+            short_name: name_sub("ONAM"),
+            abbrev: name_sub("QNAM"),
+        })
+    }
+}
+
+/// Canonical live session view of an `AMMO` record (or `TempCloneForm` clone of one),
+/// combining `Game::field_overrides`, `Jip7State::ammo_effects`, `Game::playable_overrides`,
+/// and `Game::name_overrides` over the authored ESM record (`Game::ammo_traits`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AmmoTraits {
+    /// Authored ESM `AMMO` form (identical to the queried id when not a clone).
+    pub original: FormId,
+    pub speed: f32,
+    pub flags: u8,
+    pub value: i32,
+    pub clip_rounds: u8,
+    pub projectiles_per_shot: i32,
+    pub projectile: Option<FormId>,
+    pub weight: f32,
+    pub casing: Option<FormId>,
+    pub consumed_percentage: f32,
+    pub effects: Vec<FormId>,
+    pub full_name: Option<String>,
+    pub short_name: Option<String>,
+    pub abbrev: Option<String>,
+}
+
+/// AMMO DATA flag bits [documented: schemas/fnv/objects.json `AMMO.DATA.flags`].
+pub const AMMO_FLAG_IGNORES_NORMAL_WEAPON_RESISTANCE: u8 = 1 << 0;
+
+impl AmmoTraits {
+    /// Whether flag bit `bit` (0..8) is set in `DATA/flags`.
+    pub fn has_flag(&self, bit: u8) -> bool {
+        bit < 8 && (self.flags & (1u8 << bit)) != 0
+    }
+
+    pub fn ignores_normal_weapon_resistance(&self) -> bool {
+        self.flags & AMMO_FLAG_IGNORES_NORMAL_WEAPON_RESISTANCE != 0
+    }
+
+    pub fn non_playable(&self) -> bool {
+        self.flags & AMMO_FLAG_NON_PLAYABLE != 0
+    }
+
+    pub fn is_playable(&self) -> bool {
+        !self.non_playable()
+    }
 }

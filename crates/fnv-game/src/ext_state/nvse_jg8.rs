@@ -70,3 +70,22 @@ impl Game<'_> {
         self.other.jg8.handlers.iter().any(|h| h.ev == ev)
     }
 }
+
+impl Game<'_> {
+    /// The events of the game's trace this batch hears (`Game::emit` calls it before the
+    /// event is kept and fires what it returns after): failed quests and reputation
+    /// changes.
+    pub fn jg8_from_event(&self, kind: &crate::trace::EventKind) -> Option<(Ev, Vec<XVal>, Vec<XVal>)> {
+        use crate::trace::EventKind as K;
+        match *kind {
+            K::QuestFailed { quest } if self.jg8_listening(Ev::FailQuest) => Some((Ev::FailQuest, vec![XVal::Ref(quest.0)], vec![XVal::Ref(quest.0)])),
+            // [observed 2026-11-24: w6t2p3_12_rep_fame_infamy, FNV 1.4.0.525 + JG 528:
+            // callback receives (reputation, fame, infamy)]
+            K::ReputationChanged { reputation, .. } if self.jg8_listening(Ev::Reputation) => {
+                let [infamy, fame] = self.player.reputation.get(&reputation).copied().unwrap_or([0.0; 2]);
+                Some((Ev::Reputation, vec![XVal::Ref(reputation.0)], vec![XVal::Ref(reputation.0), XVal::Num(fame), XVal::Num(infamy)]))
+            }
+            _ => None,
+        }
+    }
+}

@@ -82,3 +82,93 @@ pub struct LockpickView {
     /// The pin's health, 1 new [documented: SetBobbyPinHealth, "will start at 1.0"].
     pub health: f32,
 }
+
+impl Default for SupState {
+    fn default() -> Self {
+        let rest = |v: f64| CursorTrait { value: v, gradual: None };
+        SupState {
+            debug_texts: BTreeMap::new(),
+            cursor: [rest(255.0), rest(f64::NAN), rest(f64::NAN), rest(255.0), rest(255.0), rest(255.0)],
+            cursor_size: (32.0, 32.0),
+            mouse: Mouse::default(),
+            fake_moves: Vec::new(),
+            window: (0.0, 0.0),
+            fonts: Vec::new(),
+            lockpick: None,
+            pin_health: None,
+            grenade_held: 0.0,
+        }
+    }
+}
+
+impl SupState {
+    /// A cursor trait's value at game time `now`: NaN width and height stand for the
+    /// arrow's own size.
+    pub fn cursor_value(&self, k: usize, now: f64) -> f64 {
+        let Some(c) = self.cursor.get(k) else { return 0.0 };
+        let v = match c.gradual {
+            Some((s, e, d, m, t0)) => gradual_value(s, e, d, m, now - t0),
+            None => c.value,
+        };
+        match (k, v.is_nan()) {
+            (1, true) => self.cursor_size.0,
+            (2, true) => self.cursor_size.1,
+            _ => v,
+        }
+    }
+
+    /// A cursor trait as GetCursorTrait reads it: in a menu its value at `now`, out of
+    /// menus the value as it was before a gradual change [observed: sup6 cursor.gradual].
+    pub fn cursor_read(&self, k: usize, now: f64, menu: bool) -> f64 {
+        if menu {
+            return self.cursor_value(k, now);
+        }
+        let Some(c) = self.cursor.get(k) else { return 0.0 };
+        match (k, c.value.is_nan()) {
+            (1, true) => self.cursor_size.0,
+            (2, true) => self.cursor_size.1,
+            _ => c.value,
+        }
+    }
+
+    /// Every cursor trait at `now`, for the engine.
+    pub fn cursor_values(&self, now: f64) -> [f64; CURSOR_TRAITS] {
+        std::array::from_fn(|k| self.cursor_value(k, now))
+    }
+}
+
+/// A gradual change's value at `t` seconds since it started [documented:
+/// SetCursorTraitGradual's modes]: 0 start to end in the duration, then end; 1 start to
+/// end in a sixth, end for two thirds, back to start in a sixth, then start; 2 start to
+/// end and back in the duration, again and again; 3 start to end in the duration, again
+/// and again.
+pub fn gradual_value(start: f64, end: f64, duration: f64, mode: u8, t: f64) -> f64 {
+    let lerp = |f: f64| start + (end - start) * f.clamp(0.0, 1.0);
+    if duration <= 0.0 {
+        return if mode == 1 { start } else { end };
+    }
+    match mode {
+        1 => {
+            let s = duration / 6.0;
+            if t < s {
+                lerp(t / s)
+            } else if t < duration - s {
+                end
+            } else if t < duration {
+                lerp((duration - t) / s)
+            } else {
+                start
+            }
+        }
+        2 => {
+            let p = (t / duration).fract();
+            if p < 0.5 {
+                lerp(p * 2.0)
+            } else {
+                lerp((1.0 - p) * 2.0)
+            }
+        }
+        3 => lerp((t / duration).fract()),
+        _ => lerp(t / duration),
+    }
+}

@@ -37,3 +37,46 @@ pub struct HudState {
 
 /// Seconds a corner message stays [hypothesis: the queue's pace is not measured].
 pub const CORNER_SECONDS: f64 = 2.0;
+
+impl Default for HudState {
+    fn default() -> Self {
+        HudState {
+            visibility: HUD_ALL,
+            corner_queue: 0,
+            corner_until: 0.0,
+            corner_queue_synced: false,
+            corner_clears: 0,
+            corner_clear_pending: false,
+            corner_clear_event_index: None,
+            forced_out: BTreeSet::new(),
+            weapon_due: BTreeMap::new(),
+            weapon_asks: Vec::new(),
+        }
+    }
+}
+
+impl HudState {
+    /// Sync the live corner-message count (showing + waiting) from the engine's
+    /// corner-message queue (`nvf_play::corner_messages`) [design].
+    pub fn sync_corner_queue(&mut self, count: usize) {
+        self.corner_queue = count;
+        self.corner_queue_synced = true;
+    }
+
+    /// Consume the live-HUD clear latch set by `ClearMessageQueue` without discarding
+    /// [`HudState::corner_clear_event_index`] (which `nvf_play::script` consumes when it
+    /// drains `Game::events`) [design].
+    pub fn take_corner_clear(&mut self) -> bool {
+        std::mem::take(&mut self.corner_clear_pending)
+    }
+
+    /// Consume the `Game::events` watermark recorded at the latest `ClearMessageQueue`
+    /// call when draining `Game::events` (`nvf_play::script`) [design].
+    pub fn take_corner_clear_event_index(&mut self) -> Option<usize> {
+        self.corner_clear_event_index.take()
+    }
+}
+
+/// Every HUD visibility flag, bits 0-16 [documented: GetHUDVisibilityOverride's flag
+/// list; observed: hud1 reads 131071].
+pub const HUD_ALL: u32 = 0x1FFFF;

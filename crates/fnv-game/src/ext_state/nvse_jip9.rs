@@ -77,3 +77,80 @@ impl Game<'_> {
         }
     }
 }
+
+impl Default for Jip9State {
+    fn default() -> Self {
+        Jip9State {
+            hud_cursor: false,
+            mouse_axes: 3,
+            vanity_wheel: true,
+            camera_collision: true,
+            cursor_warp: None,
+            cursor_warp_start_menu: false,
+            cursor_warp_receipt: None,
+            cursor_warp_origin: RunCtx::default(),
+            cursor_warp_generation: 0,
+            cursor_warp_requested_generation: 0,
+            cursor_px: None,
+            window: None,
+            volumes: DEFAULT_VOLUMES,
+            volume_sets: Vec::new(),
+            fonts: BTreeMap::new(),
+            colours: BTreeMap::new(),
+            colour_sets: Vec::new(),
+            enemy_target: None,
+            immortal: 0,
+            disabled_types: BTreeSet::new(),
+        }
+    }
+}
+
+impl Jip9State {
+    /// Retire cursor intent across an owner transition; no native success is implied.
+    pub fn invalidate_cursor_warp(&mut self) {
+        self.cursor_warp_receipt = None;
+        self.cursor_warp_generation = self.cursor_warp_generation.wrapping_add(1);
+    }
+}
+
+/// The volumes a new player starts with, 0-100, in GetGameVolume's order (master,
+/// footsteps, voice, effects, music, radio) [observed: the original's GetGameVolume on an
+/// install left at its defaults, 60 50 60 100 50 for music, footsteps, voice, effects and
+/// radio (engine `audio_out::DEFAULT_VOLUMES`); master 100]. SetGameVolume with a
+/// negative or omitted level goes back to these [observed: `b3_jip9_02_game_volume_neg_and_default`
+/// (`wave4b_extenders.json`) and `w4c_a04_set_game_volume_gt100` (`wave4c_extenders.json`),
+/// see docs/spec-notes/jip-ui-9.md §2].
+pub const DEFAULT_VOLUMES: [f32; 6] = [100.0, 50.0, 60.0, 100.0, 60.0, 50.0];
+
+/// The form type code of a base form's record type, for SetInteractionDisabledType: the
+/// numbering GetIsUsedItemType and RemoveAllTypedItems take, with NPC_ 42 [observed:
+/// `jip_46_interaction_disabled_type_npc` (`wave4a_extenders.json`), see
+/// docs/spec-notes/jip-ui-9.md §3] and CREA 43 [hypothesis: the same numbering continued,
+/// as `functions::furniture` has it].
+pub fn type_code(sig: &[u8; 4]) -> Option<i32> {
+    match sig {
+        b"NPC_" => Some(42),
+        b"CREA" => Some(43),
+        _ => crate::functions::furniture::used_type_code(sig),
+    }
+}
+
+impl Game<'_> {
+    /// The player may not activate `target` by hand, nor see its rollover text: its
+    /// form type is one SetInteractionDisabledType disabled, or SetInteractionDisabled
+    /// disabled the reference [documented: both pages; scripted Activate still works].
+    pub fn player_interaction_disabled(&self, target: FormId) -> bool {
+        if self.gaps.interaction_disabled.contains(&target) {
+            return true;
+        }
+        let types = &self.other.jip9.disabled_types;
+        !types.is_empty() && crate::functions::base_of(self, target).and_then(|b| self.data.sig(b)).and_then(|s| type_code(&s)).is_some_and(|c| types.contains(&c))
+    }
+
+    /// A menu opened: the HUD cursor goes off [documented: ToggleHUDCursor, "switched off
+    /// upon opening any game menu"].
+    pub fn hud_cursor_menu_opened(&mut self) {
+        self.other.jip9.invalidate_cursor_warp();
+        self.other.jip9.hud_cursor = false;
+    }
+}
