@@ -3970,7 +3970,13 @@ pub(crate) fn run_scripts(
     // A co-op guest's quests are the host's: the guest's game shows those messages
     // (nvforever `coop`), not its own.
     let guest = rt.game.coop_guest;
+    // Which script moved the player this frame; a move with no name (the engine's own) has none.
+    let mover = rt.game.player_moved_by.take();
     for e in effects {
+        if let ScriptEffect::Travel(t) = &e {
+            let by = mover.as_ref().map_or_else(|| "not a script's SetPos or MoveTo".to_string(), |(unit, function)| format!("{function} in {unit}"));
+            phys.script_move = Some((by, t.feet));
+        }
         // The player's own trip through a door, not a script's MoveTo (`Loading::arriving`).
         let door = match e {
             ScriptEffect::DoorTravel(_, d) => Some(d),

@@ -98,6 +98,9 @@ pub struct PhysState {
     /// `None` until then: the character's position may still be a default, and the
     /// fall-through rule waits for it (#6805).
     pub placed_at: Option<[f32; 3]>,
+    /// The last move of the player by a script: what made it and the feet it asked for,
+    /// for the fall-through rule's warning (#9615).
+    pub script_move: Option<(String, [f32; 3])>,
     /// Characters of actors another system walks (`nvforever`'s residents), by
     /// reference: each is moved by its velocity at every fixed step, with the player.
     pub npcs: BTreeMap<u32, NpcBody>,
@@ -286,6 +289,7 @@ impl PhysState {
         PhysState {
             travel_serial: 0,
             placed_at: None,
+            script_move: None,
             world: world.into(),
             sinks_owed: false,
             stepper: Stepper::default(),

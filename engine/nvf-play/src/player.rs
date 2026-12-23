@@ -1976,6 +1976,12 @@ pub(crate) fn fall_rule(feet: [f32; 3], terrain: Option<f32>, placed: Option<[f3
     FallRule::Ground(t)
 }
 
+/// What the fall-through warning says of the last move of the player by a script, so a fall
+/// from a round height names what put the player there (#9615).
+fn script_move_text(last: Option<&(String, [f32; 3])>) -> String {
+    last.map_or_else(String::new, |(by, to)| format!("; the last scripted move put the player at ({:.0}, {:.0}, {:.0}): {by}", to[0], to[1], to[2]))
+}
+
 /// Optional `sneak-bounding-box` setting (#3845): shrink crouch collider height for the
 /// player and crouching human companions once per frame before movement substeps. If
 /// standing up is refused because headroom is blocked, keep `intent.sneak` and
@@ -2242,7 +2248,7 @@ fn step(
     match fall_rule(feet, phys.terrain_z(feet[0], feet[1]), phys.placed_at) {
         FallRule::Stay => {}
         FallRule::Ground(t) => {
-            warn!("player fell through at ({:.0}, {:.0}, {:.0}), terrain z {t:.0}: back on the ground", feet[0], feet[1], feet[2]);
+            warn!("player fell through at ({:.0}, {:.0}, {:.0}), terrain z {t:.0}: back on the ground{}", feet[0], feet[1], feet[2], script_move_text(phys.script_move.as_ref()));
             phys.place_player([feet[0], feet[1], t], 100_000.0, 100_000.0);
         }
         FallRule::BackToPlaced(at, t) => {
@@ -2967,6 +2973,15 @@ mod tests {
         assert!(!writes_sim_pose(false, false, true), "a door's travel waiting: the game's place stays");
         assert!(writes_sim_pose(true, false, true), "the character moved (the travel went out): written");
         assert!(writes_sim_pose(true, true, false));
+    }
+
+    /// #9615: the warning names the script that last moved the player, and says nothing of
+    /// one when no script did.
+    #[test]
+    fn the_fall_warning_names_the_last_scripted_move() {
+        assert_eq!(script_move_text(None), "");
+        let last = ("SetPos in Test.esp|TestSCRIPT".to_string(), [-69_798.2, 4024.0, -26_000.0]);
+        assert_eq!(script_move_text(Some(&last)), "; the last scripted move put the player at (-69798, 4024, -26000): SetPos in Test.esp|TestSCRIPT");
     }
 
     #[test]

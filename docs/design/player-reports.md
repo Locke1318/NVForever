@@ -299,7 +299,9 @@ tells them apart is the process's exit code, which only another process can read
   frames in flight usually panic first on the dead device, so from Bevy's loss line on a
   panic's crash report says `thread: the graphics driver`, `message: graphics device lost:
   <reason>`, `at: reported by wgpu`, with the panic that followed and its backtrace under
-  `backtrace:`. The session's `end` is `panic` as before; the message, and so the
+  `backtrace:`. When a GPU allocation failed before the loss (#9620) the message is `graphics
+  device out of memory` instead, with the loss under `backtrace:`, and the player is told so.
+  The session's `end` is `panic` as before; the message, and so the
   signature, is the loss's whatever panic followed. While Blend meshes into ground is on, on
   a card of its known-crash rule (#8607, `mesh_blend_rule.rs`), the message ends with words
   that say so, so those losses have a signature of their own. With no panic the handler Bevy asks
