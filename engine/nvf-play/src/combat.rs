@@ -4582,9 +4582,7 @@ fn companion_nerve(script: Option<&mut ScriptState>, sim: &mut SimState, actor: 
 /// always a critical, docs/spec-notes/combat-rules.md §4): the player's, made sneaking
 /// (`sneaking`: as a swing lands, as a shot left), on a target that does not have the
 /// player in its Detected band now; a pair detection has not measured counts as unseen,
-/// as does every target without a script runtime. Not on a foe in Combat with the player
-/// that still knows of the player, its back turned or not
-/// (`Game::knows_it_fights_the_player`, #9215).
+/// as does every target without a script runtime.
 fn sneak_attack(script: Option<&ScriptState>, attacker: FormId, sneaking: bool, target: FormId) -> bool {
     use fnv_game::detection::Band;
     // The player's tweak: an NPC the player has not detected sneak-attacks the player
@@ -4593,6 +4591,8 @@ fn sneak_attack(script: Option<&ScriptState>, attacker: FormId, sneaking: bool, 
         return target == FormId::PLAYER_REF
             && script.and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.npcs_sneak_crit_player && rt.game.detection.get(FormId::PLAYER_REF, attacker).is_some_and(|d| d.band != Band::Detected));
     }
+    // Not on a foe in Combat with the player that still knows of the player, its back
+    // turned or not (#9215).
     if script.and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.knows_it_fights_the_player(target)) {
         return false;
     }
@@ -10311,6 +10311,22 @@ mod tests {
         assert!(!sneak_attack(None, FormId(0x000F5704), true, target));
     }
 
+    #[test]
+    fn a_blast_hit_is_its_causes_not_the_players() {
+        let by = By { actor: FormId(0x000F5704), weapon: FormId(0x000906DA), ammo: None, harmless: false, sure: None, vats: false, sneaking: false, vats_crit_roll: None, vats_dismember_roll: None, vats_weakpoint: None, sound: None };
+        let expl = FormId(0xFF00_0042);
+        let info = blast_hit_info(Some(Cause::of(&by)), Some(expl), 125.0);
+        assert_eq!(
+            (info.attacker, info.weapon, info.projectile, info.location, info.critical, info.explosion, info.base_weapon_damage),
+            (Some(FormId(0x000F5704)), Some(FormId(0x000906DA)), Some(expl), -1, false, true, 125.0)
+        );
+        let none = blast_hit_info(None, None, 100.0);
+        assert_eq!(
+            (none.attacker, none.weapon, none.projectile, none.explosion, none.base_weapon_damage),
+            (None, None, None, true, 100.0)
+        );
+    }
+
     /// #9215: a hit on a foe that has just turned its back on the sneaking player in the
     /// middle of their fight is no sneak attack; on one that has lost the player it is.
     #[test]
@@ -10335,22 +10351,6 @@ mod tests {
         a.settle(foe, 100.0 + TARGET_HOLD, &t, true);
         script.rt.as_mut().unwrap().game.awareness.actors.insert(foe, a);
         assert!(sneak_attack(Some(&script), FormId::PLAYER_REF, true, foe), "undetected for the whole hold");
-    }
-
-    #[test]
-    fn a_blast_hit_is_its_causes_not_the_players() {
-        let by = By { actor: FormId(0x000F5704), weapon: FormId(0x000906DA), ammo: None, harmless: false, sure: None, vats: false, sneaking: false, vats_crit_roll: None, vats_dismember_roll: None, vats_weakpoint: None, sound: None };
-        let expl = FormId(0xFF00_0042);
-        let info = blast_hit_info(Some(Cause::of(&by)), Some(expl), 125.0);
-        assert_eq!(
-            (info.attacker, info.weapon, info.projectile, info.location, info.critical, info.explosion, info.base_weapon_damage),
-            (Some(FormId(0x000F5704)), Some(FormId(0x000906DA)), Some(expl), -1, false, true, 125.0)
-        );
-        let none = blast_hit_info(None, None, 100.0);
-        assert_eq!(
-            (none.attacker, none.weapon, none.projectile, none.explosion, none.base_weapon_damage),
-            (None, None, None, true, 100.0)
-        );
     }
 
     /// A grenade's cooldown, played from the shot (the clip's `Release`, 0.867 s) as the

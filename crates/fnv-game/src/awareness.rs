@@ -366,6 +366,10 @@ pub struct Awareness {
     /// among them ([`Awareness::lose_unmeasured`]).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub held: BTreeSet<FormId>,
+    /// The hostiles in its plain view at their latest measurement (a clear line, within its
+    /// field of view), detected or not ([`Awareness::perceives`], #9213).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub in_sight: BTreeSet<FormId>,
 }
 
 /// The detection value StartCombat gives its target, until it is measured
@@ -422,6 +426,17 @@ impl Awareness {
     /// A measurement of a hostile `target`, at `at`.
     pub fn observe(&mut self, target: FormId, det: &Detection, at: [f32; 3], now: f64, t: &Timers) {
         self.scripted.remove(&target);
+        if det.seen {
+            self.in_sight.insert(target);
+        } else {
+            self.in_sight.remove(&target);
+        }
+        // One it still knows of and looks at: it knows where it is now.
+        if self.held.contains(&target) && det.seen {
+            if let Some(e) = self.targets.get_mut(&target) {
+                e.at = at;
+            }
+        }
         match det.band {
             Band::Detected => {
                 let e = self.targets.entry(target).or_insert(Target { band: det.band, value: det.value, at, detected: None, hidden_since: None });
@@ -473,6 +488,7 @@ impl Awareness {
             x.band = Band::Hidden;
             x.hidden_since.get_or_insert(now);
             self.held.remove(id);
+            self.in_sight.remove(id);
         }
         // A directly noticed target that left detection reach also counts as unnoticed
         // for the Alert quick-drop (#5581) [design].
@@ -571,6 +587,7 @@ impl Awareness {
         self.targets.remove(&who);
         self.shared.remove(&who);
         self.held.remove(&who);
+        self.in_sight.remove(&who);
         self.alarms.retain(|a| a.owner != who);
     }
 
@@ -587,7 +604,9 @@ impl Awareness {
     /// Whom it fights of those it detects now: the target detected with the highest value,
     /// or the one it fought last while that is still detected and either within
     /// [`TARGET_KEEP_MARGIN`] of the highest or within [`TARGET_COMMIT`] of turning to it,
-    /// the highest not much nearer ([`TARGET_COMMIT_NEARER`]).
+    /// the highest not much nearer ([`TARGET_COMMIT_NEARER`]). The commitment holds for one
+    /// it still perceives too ([`Awareness::perceives`]): of two cloaked foes it does not
+    /// turn to whichever fired last (#9213).
     pub fn detected_target(&self) -> Option<(FormId, &Target)> {
         if self.prefer_player {
             if let Some(t) = self.targets.get(&FormId::PLAYER_REF).filter(|t| t.band == Band::Detected) {
@@ -597,9 +616,13 @@ impl Awareness {
         self.own_target()
     }
 
-    /// Whether it knows where `who`, a target of its, is now: it detects it.
+    /// Whether it knows where `who`, a target of its, is now: it detects it, or still knows
+    /// of it ([`TARGET_HOLD`]) and has it in plain view [design, #9213: a cloak takes the
+    /// whole visual term away (fSneakStealthboyMult 0), so a cloaked gunman was detected for
+    /// the quarter of a second its shot was heard and gone again, and the fighter it stood
+    /// in front of never got to fire back].
     pub fn perceives(&self, who: FormId) -> bool {
-        self.targets.get(&who).is_some_and(|t| t.band == Band::Detected)
+        self.targets.get(&who).is_some_and(|t| t.band == Band::Detected) || (self.held.contains(&who) && self.in_sight.contains(&who))
     }
 
     /// [`Awareness::detected_target`] by its own choice, without the player's tweak.
@@ -607,7 +630,7 @@ impl Awareness {
         let best = self.targets.iter().filter(|(_, t)| t.band == Band::Detected).max_by(|a, b| a.1.value.total_cmp(&b.1.value)).map(|(id, t)| (*id, t))?;
         let away = |t: &Target| self.at.map_or(f32::INFINITY, |m| (t.at[0] - m[0]).hypot(t.at[1] - m[1]));
         let held = |t: &Target| self.committed && away(best.1) >= away(t) * TARGET_COMMIT_NEARER;
-        let kept = self.fighting.and_then(|f| self.targets.get(&f).map(|t| (f, t))).filter(|(_, t)| t.band == Band::Detected && (t.value + TARGET_KEEP_MARGIN >= best.1.value || held(t)));
+        let kept = self.fighting.and_then(|f| self.targets.get(&f).map(|t| (f, t))).filter(|(f, t)| (t.band == Band::Detected && t.value + TARGET_KEEP_MARGIN >= best.1.value) || (self.perceives(*f) && held(t)));
         Some(kept.unwrap_or(best))
     }
 
@@ -2731,6 +2754,13 @@ impl Game<'_> {
         a.combat_target().map(|(t, _)| t)
     }
 
+    /// Whether `actor` has `target` in its sight as a fighter does, to fire at it: in plain
+    /// view at the latest measurement, and detected or still known of
+    /// ([`Awareness::perceives`]).
+    pub fn fighter_sees(&self, actor: FormId, target: FormId) -> bool {
+        self.detection.get(actor, target).is_some_and(|d| d.seen && (d.band == Band::Detected || self.awareness.get(actor).is_some_and(|a| a.perceives(target))))
+    }
+
     /// Whether `actor` is in Combat with the player and knows of the player
     /// ([`Awareness::combat_target`]): the player's hits on it are no sneak attacks, also
     /// when its latest measurement does not have the player Detected (its back turned,
@@ -3016,6 +3046,68 @@ mod tests {
         assert!(gone.combat_target().is_none());
         a.lose_unmeasured(1.25, |_| false);
         assert!(a.combat_target().is_none());
+    }
+
+    /// The detection of a cloaked, standing gunman in the detector's plain view outdoors,
+    /// by the formula and its default settings; `shot`: its rifle was heard this round.
+    fn cloaked(distance: f64, shot: bool) -> Detection {
+        use crate::detection::{Pair, Settings, Situation};
+        let s = Situation { distance, exterior: true, line_of_sight: true, in_view: true, light: 20.0, detector_alert: true, action_sound: if shot { 100.0 } else { 0.0 }, ..Default::default() };
+        Settings::default().evaluate(&Pair { target_invisible: true, ..Default::default() }, &s)
+    }
+
+    /// #9213 (player report R-FA2WX82G): a cloaked super mutant (Chameleon 95) in plain view
+    /// shoots every 3 s. It is detected only in the round its shot is heard; between the
+    /// shots the fighter still knows where it is, near and far, and may fire back.
+    #[test]
+    fn a_cloaked_gunman_in_plain_view_stays_a_target_between_its_shots() {
+        let t = Timers::default();
+        for distance in [400.0, 1636.0] {
+            let mut a = Awareness::default();
+            let mut detected = 0;
+            for i in 0..120 {
+                let (now, shot) = (f64::from(i) * 0.25, i % 12 == 0);
+                let d = cloaked(distance, shot);
+                assert_eq!(d.band == Band::Detected, shot, "{distance} units, {now} s: {d:?}");
+                detected += usize::from(d.band == Band::Detected);
+                let at = [distance as f32, now as f32, 0.0];
+                a.observe(FOE, &d, at, now, &t);
+                step(&mut a, now);
+                assert_eq!(a.state, State::Combat);
+                assert!(a.perceives(FOE));
+                assert_eq!(a.combat_target().map(|(id, x)| (id, x.at)), Some((FOE, at)), "seen where it is now");
+            }
+            assert_eq!(detected, 10);
+            // It stops shooting: known for the hold after its last shot, then no longer.
+            let last = 27.0;
+            a.observe(FOE, &cloaked(distance, false), [0.0; 3], last + TARGET_HOLD, &t);
+            step(&mut a, last + TARGET_HOLD);
+            assert!(!a.perceives(FOE) && a.combat_target().is_none());
+        }
+    }
+
+    /// Two cloaked gunmen shoot in turn: a fighter committed to one keeps it while it is in
+    /// plain view, and turns to the other when it goes behind something.
+    #[test]
+    fn a_fighter_does_not_turn_to_whichever_cloaked_foe_fired_last() {
+        let t = Timers::default();
+        let round = |a: &mut Awareness, now: f64, shoots: FormId, first_in_sight: bool| {
+            for foe in [FOE, FOE2] {
+                let mut d = cloaked(1000.0, shoots == foe);
+                d.seen = foe != FOE || first_in_sight;
+                a.observe(foe, &d, [1000.0, 0.0, 0.0], now, &t);
+            }
+            a.at = Some([0.0; 3]);
+            step(a, now);
+            a.combat_target().map(|x| x.0)
+        };
+        let mut a = Awareness::default();
+        assert_eq!(round(&mut a, 0.0, FOE, true), Some(FOE));
+        assert_eq!(round(&mut a, 1.0, FOE2, true), Some(FOE));
+        assert_eq!(round(&mut a, 2.0, FOE, true), Some(FOE));
+        let mut hidden = a.clone();
+        assert_eq!(round(&mut hidden, 3.0, FOE2, false), Some(FOE2), "out of sight: the other at once");
+        assert_eq!(round(&mut a, TARGET_COMMIT, FOE2, true), Some(FOE2), "the commitment over");
     }
 
     /// With the Lost timer set shorter than the hold, a searching fighter's memory does not
