@@ -42,7 +42,7 @@ fn set(app: &mut App, name: &str, v: f64) -> bool {
     let mut script = world.remove_resource::<ScriptState>().unwrap();
     let mut state = world.resource_mut::<SimState>();
     let took = crate::script::with_world(script.rt.as_mut().unwrap(), &mut state, |rt| {
-        fnv_game::nvse::call(&mut rt.game, &RunCtx::default(), "setnumericgamesetting", None, &[XVal::Str(name.into()), XVal::Num(v)])
+        fnv_extender::nvse::call(&mut rt.game, &RunCtx::default(), "setnumericgamesetting", None, &[XVal::Str(name.into()), XVal::Num(v)])
     });
     world.insert_resource(script);
     matches!(took, Some(Ok(XVal::Num(x))) if x == 1.0)
