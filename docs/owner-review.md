@@ -1093,6 +1093,17 @@ the bullet and note the ruling in the spec it links to.
   ray-traced rows' `rt-ignore-known-crash`, so on a Radeon 780M it admits both.
   [graphics-enhanced](design/graphics-enhanced.md) §3.14 "The known-crash rule".
 
+- **Quick Loot on a scripted body: its OnActivate block runs at the first take, once per
+  showing of the list (#9700).** [design, #9700] A body or container whose OnActivate block
+  always reaches a bare `Activate` (Primm's residents) now gets its list. Chosen: looking
+  runs nothing; the first take of each showing runs the block as E would, without the menu;
+  later takes from the same list do not run it again. *Rule otherwise on:* (1) every take
+  runs it (as the extender's events do, #9036): a block that shows a message or counts would
+  do so per item; (2) showing the list runs it (the nearest to "E was pressed"): a quest
+  could then move on by looking at a body. (3) The rule is narrow: `Activate` on a condition
+  only still keeps its prompt, since that block may refuse the search; widening it would
+  show lists a script meant to keep shut ([quick-loot.md](design/quick-loot.md) §2).
+
 ## Not a gameplay decision: what the extender work needs from you (2026-10-25)
 
 
