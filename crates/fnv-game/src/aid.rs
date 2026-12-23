@@ -396,7 +396,10 @@ impl Game<'_> {
     pub fn aid_preview(&mut self, actor: FormId, item: FormId) -> Vec<(u16, f64)> {
         let data = self.data;
         let base = self.unclone(item);
-        let Some(items) = data.effect_items.get(&base) else { return Vec::new() };
+        let items = self.applied_effects(item);
+        if items.is_empty() {
+            return Vec::new();
+        }
         let def = self.ingestible_def(item).unwrap_or_default();
         let medicine = fa::actor_value_capped(self, actor, 37);
         let survival = fa::actor_value_capped(self, actor, 44);
@@ -411,6 +414,9 @@ impl Game<'_> {
         let mods = Mods { potency, duration, rads, health, ..Mods::default() };
         let mut out: Vec<(u16, f64)> = Vec::new();
         for (index, e) in items.iter().enumerate() {
+            if self.effect_removed(item, index) {
+                continue;
+            }
             let label = format!("{} effect {index} (preview)", data.name(base));
             let conds = self.condition_list(crate::ext_state::nvse_one111::ListKey::Two(item, index as i32), &e.conditions);
             if !self.conditions_pass(&conds, Some(actor), Some(actor), &label) {
@@ -443,10 +449,10 @@ impl Game<'_> {
     pub fn aid_preview_names(&mut self, actor: FormId, item: FormId) -> Vec<FormId> {
         let data = self.data;
         let base = self.unclone(item);
-        let Some(items) = data.effect_items.get(&base) else { return Vec::new() };
+        let items = self.applied_effects(item);
         let mut out: Vec<FormId> = Vec::new();
         for (index, e) in items.iter().enumerate() {
-            if out.contains(&e.effect) || !self.magic_effect_def(e.effect).is_some_and(|m| m.shows_name()) {
+            if out.contains(&e.effect) || self.effect_removed(item, index) || !self.magic_effect_def(e.effect).is_some_and(|m| m.shows_name()) {
                 continue;
             }
             let label = format!("{} effect {index} (preview)", data.name(base));
@@ -520,7 +526,7 @@ impl Game<'_> {
             }
         }
         let effects = applied.iter().filter(|a| !a.extended).map(|a| a.id).collect();
-        let has_monitor = self.data.effect_items.get(&self.unclone(item)).is_some_and(|l| l.iter().any(|e| e.effect == USAGE_MONITOR));
+        let has_monitor = self.effect_list(item).iter().any(|e| e.effect == USAGE_MONITOR);
         let usage = has_monitor.then(|| self.spell_usage(actor, item));
         let threshold = self.aid_setting("fAddictionUsageMonitorThreshold");
         let mut chance = addiction_chance(&def, usage, threshold);
@@ -739,7 +745,7 @@ impl Game<'_> {
             && self.data.sig(e.source) == Some(*b"ALCH")
             // A live modifier (including an indexed selection) is not evidence that the
             // authored effect modifies this value: a script can change its Recover flag.
-            && self.data.effect_items.get(&e.source).and_then(|items| items.get(e.index))
+            && self.applied_effects(e.source).get(e.index)
                 .filter(|item| item.effect == e.effect && item.duration > 0 && item.conditions.is_empty())
                 .and_then(|item| value_change(self.data.magic_effects.get(&item.effect)?, item, 1.0, false))
                 .is_some_and(|authored| authored.kind == ChangeKind::Modifier
