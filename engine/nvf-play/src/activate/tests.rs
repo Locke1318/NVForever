@@ -1,6 +1,7 @@
 //! Targeting, activation and visual sync in a small Bevy app over a hand-built
 //! simulation (forms and references in memory) and physics world (no game data).
 
+mod codemod_companion_tests;
 mod itr_pre_pickup;
 
 use super::*;

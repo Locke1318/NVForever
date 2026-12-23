@@ -1410,7 +1410,10 @@ pub(crate) fn activate(
         }
     }
     // Code Mods 0.2 Phase 2C: custom `[E]` activator prompts & programmatic dialogue roots.
-    if let Some(ref bridge2c) = p2c {
+    // A teammate keeps its companion wheel instead: E opens the wheel (its authored
+    // commands stay) and the wheel's Talk opens the dialogue root (#9728).
+    let wheel_first = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.has_companion_wheel(FormId(t.form_id)));
+    if let Some(bridge2c) = p2c.as_deref().filter(|_| !wheel_first) {
         let base_id = sim.base_of(t.form_id).map(|f| f.0);
         let guest_ref_id = bridge2c.resolve_bridge_ref(t.form_id);
         if let Some(prompt) = bridge2c.activator_prompt(t.form_id, base_id) {
