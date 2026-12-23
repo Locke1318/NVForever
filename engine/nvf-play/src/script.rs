@@ -2244,7 +2244,7 @@ impl EffectCtx for PlayCtx<'_> {
     }
 
     fn setting_text(&self, name: &str) -> Option<String> {
-        match self.sim.forms.settings.get(&name.to_ascii_lowercase()) {
+        match self.sim.world.setting_value(name) {
             Some(fnv_sim::settings::Setting::Str(s)) => Some(s.clone()),
             _ => None,
         }

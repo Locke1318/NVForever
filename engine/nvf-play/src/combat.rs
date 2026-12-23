@@ -3622,7 +3622,7 @@ fn death_drops(
         }
         return;
     }
-    let chance = sim.forms.setting_f32("iDeathDropWeaponChance").unwrap_or(DEATH_DROP_CHANCE);
+    let chance = sim.world.setting_f32("iDeathDropWeaponChance").unwrap_or(DEATH_DROP_CHANCE);
     let live = rt.game.tweaks.npcs_drop_live_grenades;
     for (actor, item) in died {
         if live && is_grenade(&c.forms, item) && sim.world.remove_item(actor, item, 1).is_ok() {

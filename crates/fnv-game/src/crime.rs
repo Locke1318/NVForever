@@ -421,6 +421,9 @@ pub fn kill_karma(alignment: Alignment, murder: bool, npc: bool, s: &Settings) -
 pub struct Crimes {
     pub notes: Vec<Note>,
     pub settings: Option<Settings>,
+    /// The [`fnv_sim::World::settings_generation`] `settings` were read at: a game setting
+    /// changed since reads them again.
+    pub settings_generation: u64,
     /// Warnings each actor gave the trespassing player, and when it gave the last.
     pub warnings: BTreeMap<FormId, (u32, f64)>,
     /// Actors warning the trespassing player now: they have warned it and saw it at the
@@ -452,6 +455,11 @@ impl Crimes {
 
 impl Game<'_> {
     pub fn crime_settings(&mut self) -> Settings {
+        let generation = self.world.settings_generation();
+        if self.crimes.settings_generation != generation {
+            self.crimes.settings_generation = generation;
+            self.crimes.settings = None;
+        }
         match self.crimes.settings {
             Some(s) => s,
             None => {
