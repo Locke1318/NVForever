@@ -6343,7 +6343,20 @@ fn replay_fixture() -> Fixture {
         record(b"QUST", 0, id, &fields)
     };
     let quests = [quest(QUEST, "Slow", 0.5), quest(QUEST + 2, "Fast", 0.25), quest(QUEST + 3, "Live", 0.25)].concat();
-    fixture_from_bytes(&[tes4(), top(b"SCPT", &scpt), top(b"QUST", &quests)].concat())
+    // One quest completed finishes this challenge (DATA type 11 = a statistic, value1 0 =
+    // Quests Completed); its reward script pays 100 XP.
+    let mut reward = vec![sub(b"EDID", z("ReplayChallengeScript"))];
+    let pay = script(&[(fnv_game::game::event::SCRIPT_EFFECT_START, None, call(REWARD_XP, &[n(100)]))]);
+    reward.extend(unit(0x100, &pay, &[], &[]));
+    let challenge_script = record(b"SCPT", 0, QUEST + 4, &reward);
+    let challenge = record(
+        b"CHAL",
+        0,
+        QUEST + 5,
+        &[sub(b"EDID", z("ReplayChallenge")), sub(b"SCRI", (QUEST + 4).to_le_bytes().to_vec()), sub(b"DATA", [[11u32, 1, 0, 0].map(u32::to_le_bytes).concat(), vec![0; 8]].concat())],
+    );
+    let scripts = [scpt, challenge_script].concat();
+    fixture_from_bytes(&[tes4(), top(b"SCPT", &scripts), top(b"QUST", &quests), top(b"CHAL", &challenge)].concat())
 }
 
 fn replay_stage(g: &mut Game, quest: FormId, stage: i32) {
@@ -6480,6 +6493,29 @@ fn replay_restarts_a_helper_on_a_repeated_stage_without_paying_again() {
     assert_eq!(g.player.xp, xp);
     g.tick();
     assert_eq!(g.player.xp, xp + 7.0);
+}
+
+#[test]
+fn replay_pays_no_xp_for_a_challenge_its_completed_quest_finishes() {
+    let f = replay_fixture();
+    let mut live = game(&f);
+    live.new_game();
+    let xp = live.player.xp;
+    live.set_stage(q(), 20);
+    live.tick();
+    assert_eq!(live.player.xp, xp + 100.0, "a quest completed in play pays the challenge");
+
+    let mut g = game(&f);
+    g.new_game();
+    let xp = g.player.xp;
+    replay_stage(&mut g, q(), 20);
+    assert!(g.player.challenges[&FormId(QUEST + 5)].completed);
+    g.loading = true;
+    g.frames(2);
+    g.loading = false;
+    g.tick();
+    assert_eq!(g.player.xp, xp);
+    assert!(!g.coop_replaying);
 }
 
 #[test]
