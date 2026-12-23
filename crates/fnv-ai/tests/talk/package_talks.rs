@@ -186,7 +186,7 @@ fn a_talk_goes_on_over_a_save_and_a_load() {
     let old = mid_talk(&f);
     let snap = old.game.snapshot();
     let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
-    let game = Game::restore(&f.data, world, old.game.cfg, &snap).unwrap();
+    let game = fnv_extender::restore(&f.data, world, old.game.cfg, &snap).unwrap();
     let mut ai = Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() });
     for a in [ELDER, DOCTOR] {
         ai.add(&game, a).unwrap();
