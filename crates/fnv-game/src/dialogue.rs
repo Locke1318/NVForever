@@ -1016,8 +1016,10 @@ impl<'a> Game<'a> {
             // (`crate::coop_joint::Line`).
             let outer = self.coop_line.replace((info, end));
             let from = self.coop_source.replace(crate::coop_joint::Source::Line { info, end });
-            // A Goodbye line may end the conversation as it begins: nothing waits for it.
-            let beginning = std::mem::replace(&mut self.line_beginning, !end && !def.goodbye && self.dialogue.as_ref().is_some_and(|c| c.actor == actor && c.line.is_some()));
+            // A Goodbye line may end the conversation as it begins: nothing waits for it. The
+            // end script of a Run Immediately line runs as it begins, too.
+            let begins = !end || def.has(info_flag::RUN_IMMEDIATELY);
+            let beginning = std::mem::replace(&mut self.line_beginning, begins && !def.goodbye && self.dialogue.as_ref().is_some_and(|c| c.actor == actor && c.line.is_some()));
             self.run_info_result(actor, u, def.quest);
             self.line_beginning = beginning;
             self.coop_source = from;
@@ -1033,10 +1035,12 @@ impl<'a> Game<'a> {
     /// [observed: the owner's FalloutNV.esm, 2026-12-23]. Opened as the line began, the menu
     /// held the line back and the vendor offered the trade after it was closed (#9764)
     /// [design: said before the menu, as every other vendor's; what the original does with
-    /// the line is observer check 9764-barter-from-a-begin-script].
+    /// the line is observer check 9764-barter-from-a-begin-script]. No trade opens with a
+    /// merchant that died meanwhile, or over a menu the line's end script opened [design].
     pub(crate) fn open_held_barter(&mut self) {
-        let held = std::mem::take(&mut self.barter_after_line);
-        if !held.is_empty() {
+        let mut held = std::mem::take(&mut self.barter_after_line);
+        held.retain(|r| !self.is_dead(r.merchant));
+        if !held.is_empty() && self.menu.is_none() {
             self.barter_requests.extend(held);
             self.open_menu(crate::game::menus::BARTER);
         }

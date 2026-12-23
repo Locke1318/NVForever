@@ -273,7 +273,9 @@ screen's height):
   and 0x001584C7 [observed: the owner's FalloutNV.esm, 2026-12-23]. The menu opens when the
   line is over, once (`Game::open_held_barter`) [design]. Opened as the line began, it held
   the line, which was then said after the menu closed [observed: `fnvtool dialogue talk` on
-  Cliff's shop; player report, #9764]. The original's order is observer check
+  Cliff's shop; player report, #9764]. The end script of a Run Immediately line runs as
+  the line begins, so its trade waits as well; no trade opens when the merchant has died or
+  another menu is up by then [design]. The original's order is observer check
   9764-barter-from-a-begin-script.
 
 Not built: the BarterExit lines merchants say when the menu closes (GECK wiki Service Tab),

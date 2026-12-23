@@ -3213,8 +3213,8 @@ pub struct Game<'a> {
     /// A line whose end script opened a menu, as (speaker, topic, info): the conversation
     /// goes on once the menu is closed ([`Game::finish_line`]). Not saved.
     pub(crate) line_after_menu: Option<(FormId, FormId, FormId)>,
-    /// The begin script of a line of the player's conversation is running, and the line is
-    /// said after it: a trade it asks for waits for the line ([`Game::barter_after_line`]).
+    /// The begin script of a line of the player's conversation is running (or the end script
+    /// of a Run Immediately line, which runs then too), and the line is said after it: a trade it asks for waits for the line ([`Game::barter_after_line`]).
     /// Not saved.
     pub(crate) line_beginning: bool,
     /// The trades (ShowBarterMenu) the begin script of the line being said asked for: they
