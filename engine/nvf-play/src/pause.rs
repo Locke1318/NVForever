@@ -180,7 +180,7 @@
 //! choose; Enter, Space or a click on a row make it wait for its new key ("Press a
 //! key..."; [`Listening`]): the next key or mouse button pressed is bound
 //! (`crate::bindings::rebind`: a control that had it gets the old one), Esc cancels.
-//! Delete clears the row's key; Defaults puts back the game's keys. Each change acts at
+//! Delete clears the row's key and mouse button; Defaults puts back the game's keys. Each change acts at
 //! once and is kept in `[Controls]` of `NVForever.ini`. Its first row, Input
 //! Device, switches between the keyboard and mouse and a controller (`crate::pad`);
 //! with Controller chosen the list shows and rebinds each control's controller button
@@ -3353,7 +3353,7 @@ fn row_note(list: &[Setting], id: RowId, d: &Drawn) -> String {
         ControlRow::Binding(c, _) if d.listening == Some(c) && controller => format!("Press, hold or double-tap a button for {}, or hold one and press another for a combo. Start cancels.", label(c)),
         ControlRow::Binding(c, _) if d.listening == Some(c) => format!("Press the new key or mouse button for {}. Esc cancels.", label(c)),
         ControlRow::Binding(c, _) if controller => format!("A or a click: bind a controller button to {} as a press, hold, double tap or combo (a control that had it gets the old one). X or Delete clears it.", label(c)),
-        ControlRow::Binding(c, _) => format!("Enter or a click: bind a new key or mouse button to {} (a control that had it gets the old one). Delete clears its key.", label(c)),
+        ControlRow::Binding(c, _) => format!("Enter or a click: bind a new key or mouse button to {} (a control that had it gets the old one). Delete clears both.", label(c)),
     }
 }
 
@@ -4631,7 +4631,7 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, launch: Option<
                 info!("controls: {} waits for its new {what}", crate::bindings::Bindings::name(k));
             }
             (ControlRow::Binding(k, _), Clear) => {
-                commands.queue(move |world: &mut World| crate::bindings::clear_key(world, k));
+                commands.queue(move |world: &mut World| crate::bindings::clear_binding(world, k));
                 sounds.write(flipped);
             }
             (ControlRow::Invert, Activate | Step(_)) => {
