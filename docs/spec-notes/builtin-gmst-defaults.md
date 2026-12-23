@@ -97,6 +97,41 @@ shipped in `FalloutNV.esm` (such as `fKnockbackForceMax`) are not seeded here.
 | `fDetectionEventExpireTime` | `Float` | `10.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | None yet (script/console store parity; awareness.rs notes it is not read) |
 | `fHostileActorExteriorDistance` | `Float` | `3000.0` | `[documented: https://geckwiki.com/index.php?title=Complete_List_of_GameSettings, "fHostileActorExteriorDistance, 3000.000000"; observed: probe w6d10_45 below, hosE=3000]` | `fnv_game::rest::hostile_distance` (Wait / Sleep, fast travel, `GetPCCanFastTravel`, `IsHostilesNearby`; #8957) |
 | `fHostileActorInteriorDistance` | `Float` | `2000.0` | `[documented: https://geckwiki.com/index.php?title=Complete_List_of_GameSettings, "fHostileActorInteriorDistance, 2000.000000"; observed: probe w6d10_45 below, hosI=2000]` | `fnv_game::rest::hostile_distance` (as above) |
+| `fDamageWeaponMult` | `Float` | `1.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fDamageArmConditionBase` | `Float` | `0.2` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.2`) |
+| `fDamageArmConditionMult` | `Float` | `0.8` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.8`) |
+| `fCombatDamageBonusMeleeSneakingMult` | `Float` | `5.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `5.0`) |
+| `fAVDCritLuckMult` | `Float` | `1.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fCombatDistance` | `Float` | `107.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `107.0`) |
+| `fVATSMeleeReachMult` | `Float` | `2.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `2.0`) |
+| `fVATSMeleeMaxDistance` | `Float` | `300.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `300.0`) |
+| `fUnaimedSpreadPenalty` | `Float` | `0.2` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.2`) |
+| `fWalkingSpreadPenalty` | `Float` | `0.1` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.1`) |
+| `fRunningSpreadPenalty` | `Float` | `0.2` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.2`) |
+| `fStandingSpreadPenalty` | `Float` | `0.1` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.1`) |
+| `fCrippledArm1HSpreadPenalty` | `Float` | `0.2` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.2`) |
+| `fCrippledArm2HSpreadPenalty` | `Float` | `0.4` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.4`) |
+| `fCrippledArms1HSpreadPenalty` | `Float` | `0.4` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.4`) |
+| `fCrippledArms2HSpreadPenalty` | `Float` | `0.6` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.6`) |
+| `fWobbleToSkillConversion` | `Float` | `0.5` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.5`) |
+| `fMinGunSpreadValue` | `Float` | `0.01` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.01`) |
+| `fKnockdownDamageMult` | `Float` | `0.3` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.3`) |
+| `fKnockdownDamageBase` | `Float` | `0.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.0`) |
+| `fKnockdownAgilMult` | `Float` | `1.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fKnockdownAgilBase` | `Float` | `0.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.0`) |
+| `fKnockdownChance` | `Float` | `0.25` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `0.25`) |
+| `fKnockdownBaseHealthThreshold` | `Float` | `75.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `75.0`) |
+| `fKnockbackDamageMult` | `Float` | `10.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `10.0`) |
+| `fKnockbackDamageBase` | `Float` | `50.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `50.0`) |
+| `fKnockbackAgilMult` | `Float` | `-0.008` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `-0.008`) |
+| `fKnockbackAgilBase` | `Float` | `1.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fKnockbackTime` | `Float` | `1.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fGunShellLifetime` | `Float` | `5.0` | `[documented: the formula pages named at `fnv_combat::tuning`'s `SETTINGS`; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `5.0`) |
+| `fVATSMaxChance` | `Float` | `95.0` | `[documented: VATS Settings page, docs/design/vats-mode.md §17.1; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `95.0`) |
+| `fVATSHitChanceMult` | `Float` | `1.0` | `[documented: VATS Settings page, docs/design/vats-mode.md §17.1; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fVATSSkillFactor` | `Float` | `1.0` | `[documented: VATS Settings page, docs/design/vats-mode.md §17.1; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `iVATSConcentratedFireBonus` | `Int` | `5` | `[documented: VATS Settings page, docs/design/vats-mode.md §17.1; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `5`) |
+| `fVATSMaxEngageDistance` | `Float` | `5000.0` | `[documented: docs/design/vats-classic.md §3; absent from the masters: observed, §4]` | `fnv_combat::tuning::Rules` (already `5000.0`) |
 
 Presence in `FalloutNV.esm` was checked via `docs/spec-notes/combat-rules.md` §17
 (`[observed, fnvtool esm decode]` for `fWeaponConditionJam1`–`4`) and
@@ -158,6 +193,21 @@ dump.
   unmodded `FormStore::settings` continues to hold only loaded plugin `GMST` records until
   a modular INI explicitly overrides a known built-in default via `apply_setting_override`.
 - Unknown setting names continue to fail cleanly (`No game setting <name>` / `0`).
+
+## 4. Combat's settings at run time (#9717)
+
+- Combat keeps its own copy of the settings it reads (`CombatForms::settings`, the numbers
+  in `fnv_combat::tuning::Rules`). `engine/nvf-play/src/combat/live_settings.rs` brings that
+  copy in step with `World::setting_value` whenever `World::settings_generation` changed, and
+  once at the start, so a script's change and a modular INI override reach the next hit,
+  spread, knockdown, VATS chance, mine fuse, dismemberment and grenade bounce `[design]`.
+  What no setting covers (the tweaks, JIP's setters) stays as it was written.
+- With `FalloutNV.esm` and its add-ons loaded, 35 of the 71 settings `Rules` reads refused a
+  `SetNumericGameSetting` in NVForever, as no record and no seeded default had them
+  `[observed: 2026-12-22, each name set from the console]`. They are seeded in §2 at the
+  values `Rules` already used, so nothing changes until a mod sets one.
+- `fnv_combat::tuning`'s tests fail when a setting is added to `Rules` that is neither a
+  master's nor seeded.
 
 ## Wave 6D-9 Live Economy & Lockpick GMST Baseline (2026-11-25)
 
