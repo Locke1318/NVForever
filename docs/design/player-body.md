@@ -220,10 +220,9 @@ pistol with a crippled leg (whose `hurt\1hp*` clips move nothing) [observed: vid
 the original, 2026-11-28, animation.md §9.5]. So the bob is made by code as well
 [hypothesis]. With Weapon Inertia off, ours bobs from the clips where they move the arms
 and by code where they do not (**the plain bob**, below; #9603; until then a rifle and
-fists stood still, #4682, #4940). The executable names
-`fFirstPersonHandFollowMult`, `fFirstPersonHandChaseSeconds` and
-`fFirstPersonHandChaseSecondsAttack` [observed: its strings], so the hands chase the
-view by code [hypothesis; the values are not known]. NVForever's sway
+fists stood still, #4682, #4940). How the original's code moves the hands
+is not known; no setting for it is in the masters or `Fallout_default.ini` [observed].
+NVForever's sway
 (`engine/nvforever/src/view_sway.rs`) [design, constants tuned by eye]:
 
 Since the movement-inertia work (owner, 2026-11-13: the gun "moves with the direction
