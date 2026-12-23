@@ -353,6 +353,34 @@ menus from their files: §8.
   Whether a vanilla shop's other owned containers count, and whether one in another cell
   does, is observer check `docs/handoff/observer-checks/6167-allow-sell-containers.md`.
 
+### 5.3 A vendor without a merchant container (#9777)
+
+- 97 speakers in FalloutNV.esm have a line that calls ShowBarterMenu. Of those whose
+  placed reference has no XMRC, two own a container with the Respawns flag that is placed
+  in their cell [observed: a parse of the owner's FalloutNV.esm, 2026-12-23]:
+
+  | vendor | container it owns (XOWN) | base |
+  |---|---|---|
+  | `SupplyOfficerContrerasREF` 0x000E5517 | 0x000E5516 | CONT 0x000E5519 |
+  | `DoctorKempREF` 0x000F3BD5 | `DoctorKempStoreREF` 0x000F3BD6 | CONT 0x000F3BC9 |
+
+  Both bases carry the vendors' container script (SCPT 0x0007D4E3) and the vendors' caps
+  (LVLI 0x0005D7FE). Dead Money, Honest Hearts, Old World Blues, Lonesome Road and Gun
+  Runners' Arsenal have no such vendor.
+- Such a vendor trades from that container as from a merchant container
+  (`menu::model::owned_shop`, `menu::merchant_stock`): it sells the goods in it, pays from
+  its caps, and what the player sells goes into it [hypothesis: the data gives the goods no
+  other use; observer check 9777-vendor-without-merchant-container]. Before, the vendor
+  itself was the stock, and Contreras had next to nothing to sell [observed: player report,
+  #9777].
+- It respawns with its cell, not on the merchants' restock days, which go by XMRC
+  [hypothesis: the same observer check].
+- The rule asks for the owner the plugin gives, so Contreras's stash (`ContrerasStashREF`
+  0x000F2482), which INFO 0x000FCD55 gives him at the end of his quest, is not that
+  container.
+- A vendor with a merchant container (Blake) is not touched by this: his stand boxes stay
+  theft-only (§5.2).
+
 ## 6. Looking at one
 
 - `NVF_PLAY_TEST_BARTER=<merchant reference>[:discount]` opens the barter menu with that
