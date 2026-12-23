@@ -301,6 +301,44 @@ fn carried_resume() -> Option<nvf_coop::stack::Resume> {
     nvf_coop::stack::Resume::parse(&text?)
 }
 
+/// The way back a guest's load hands to the next run (pure): the link's own, and before
+/// the host answered, the one this run was started with for the same lobby. Once welcomed
+/// without one (the path goes through another player or a relay), none.
+fn resume_to_carry(
+    own: Option<nvf_coop::stack::Resume>,
+    welcomed: bool,
+    code: &str,
+    carried: Option<&(String, nvf_coop::stack::Resume)>,
+) -> Option<nvf_coop::stack::Resume> {
+    own.or_else(|| carried.filter(|(c, _)| !welcomed && c == code).map(|(_, r)| *r))
+}
+
+/// A guest's load: the new run joins the same lobby (the link is let go without a
+/// goodbye, as a host's is, so the host keeps its place a while). This run stops looking
+/// for the host: a second link from it would take the new run's place.
+fn hand_over_join(coop: &mut Coop) {
+    let Some(code) = coop.joined_code.clone() else { return };
+    let welcomed = coop.joining == Joining::Found || coop.link.as_ref().is_some_and(|l| l.id().is_some());
+    let own = coop.control.as_ref().and_then(nvf_coop::stack::Control::resume);
+    let resume = resume_to_carry(own, welcomed, &code, coop.carried.as_ref());
+    match &resume {
+        Some(r) => info!("co-op: a load restarts the game: the new run goes straight back to the host at {} (or joins {code} again)", r.host),
+        None => info!("co-op: a load restarts the game: the new run joins {code} again"),
+    }
+    carry_join(&code, &coop.join_password);
+    carry_resume(resume);
+    if let Some(link) = coop.link.take() {
+        link.abandon();
+    }
+    coop.control = None;
+    coop.going_back = None;
+    if coop.joining == Joining::Finding {
+        coop.joining = Joining::Idle;
+        coop.finding_since = None;
+    }
+    coop.handed_off = true;
+}
+
 /// What a join from the main menu does this frame (pure).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MenuJoin {
@@ -416,6 +454,9 @@ pub(crate) struct Coop {
     /// A guest's run that a load started is asking at its host's address ([`GoBack`]):
     /// the lobby's code to join by when nothing answers, and the address.
     going_back: Option<(String, std::net::SocketAddr)>,
+    /// The way back a load carried to this run, with its lobby's code: it goes on to the
+    /// next run when this one loads again before the host answered ([`resume_to_carry`]).
+    carried: Option<(String, nvf_coop::stack::Resume)>,
     browse_job: Option<browse::BrowseJob>,
     browse: Browse,
     browse_at: f32,
@@ -595,6 +636,7 @@ impl Coop {
             join_password: String::new(),
             joined_code: None,
             going_back: None,
+            carried: None,
             browse_job: None,
             browse: Browse::Idle,
             browse_at: f32::NEG_INFINITY,
@@ -1371,6 +1413,7 @@ impl Coop {
     /// host is not asked about this game again. `code` is the lobby's, joined by when the
     /// host does not answer there ([`GoBack`]).
     fn start_going_back(&mut self, code: &str, r: &nvf_coop::stack::Resume) {
+        self.carried = Some((code.to_string(), *r));
         match connect::guest_link_again(r, &self.name) {
             Ok((link, control)) => {
                 self.joined_code = Some(code.to_string());
@@ -1414,6 +1457,7 @@ impl Coop {
     fn stop_joining(&mut self) {
         self.joined_code = None;
         self.going_back = None;
+        self.carried = None;
         self.link = None;
         self.control = None;
         self.awaiting_host = false;
@@ -1906,22 +1950,7 @@ fn hand_over_on_load(mut coop: ResMut<Coop>, handoff: Option<Res<crate::handoff:
     if h.leaving() && h.loading() && coop.is_host() && !coop.local_only() && !coop.handed_off {
         connect::hand_over(coop);
     } else if h.leaving() && h.loading() && coop.is_guest() && !coop.handed_off {
-        // A guest's load: the new run joins the same lobby (the link is let go without a
-        // goodbye, as a host's is, so the host keeps its place a while).
-        if let Some(code) = coop.joined_code.clone() {
-            let resume = coop.control.as_ref().and_then(nvf_coop::stack::Control::resume);
-            match &resume {
-                Some(r) => info!("co-op: a load restarts the game: the new run goes straight back to the host at {} (or joins {code} again)", r.host),
-                None => info!("co-op: a load restarts the game: the new run joins {code} again"),
-            }
-            carry_join(&code, &coop.join_password);
-            carry_resume(resume);
-            if let Some(link) = coop.link.take() {
-                link.abandon();
-            }
-            coop.control = None;
-            coop.handed_off = true;
-        }
+        hand_over_join(coop);
     } else if !h.leaving() && coop.handed_off && coop.joined_code.is_some() {
         // The new run did not take over: this one joins again.
         coop.handed_off = false;

@@ -445,6 +445,45 @@ mod tests {
     }
 
     #[test]
+    fn a_second_load_before_the_host_answered_keeps_the_way_back() {
+        use crate::coop::{carried_resume, hand_over_join, Joining};
+
+        in_local_service_process("coop::test_service::tests::a_second_load_before_the_host_answered_keeps_the_way_back", || {
+            let code = "127.0.0.1:27015";
+            let resume = stack::Resume { host: code.parse().unwrap(), host_key: Identity::generate().public(), v4: Some(50123), v6: None };
+            // Still asking at the address, and fallen back to the code.
+            for going_back in [Some((code.to_string(), resume.host)), None] {
+                let mut coop = Coop::new("Guest".into());
+                coop.joined_code = Some(code.into());
+                coop.carried = Some((code.into(), resume));
+                coop.going_back = going_back;
+                coop.joining = Joining::Finding;
+                coop.finding_since = Some(1.0);
+                hand_over_join(&mut coop);
+
+                assert_eq!(carried_resume(), Some(resume));
+                assert!(coop.handed_off);
+                assert_eq!(coop.going_back, None);
+                assert!(coop.joining == Joining::Idle);
+                assert_eq!(coop.finding_since, None);
+            }
+        });
+    }
+
+    #[test]
+    fn only_an_unanswered_run_of_the_same_lobby_passes_the_old_way_back_on() {
+        use crate::coop::resume_to_carry;
+
+        let old = stack::Resume { host: "203.0.113.7:27015".parse().unwrap(), host_key: [1; 32], v4: Some(1), v6: None };
+        let new = stack::Resume { v4: Some(2), ..old };
+        let carried = ("K7Q-M2X".to_string(), old);
+        assert_eq!(resume_to_carry(Some(new), true, "K7Q-M2X", Some(&carried)), Some(new));
+        assert_eq!(resume_to_carry(None, false, "K7Q-M2X", Some(&carried)), Some(old));
+        assert_eq!(resume_to_carry(None, true, "K7Q-M2X", Some(&carried)), None, "welcomed through a relay");
+        assert_eq!(resume_to_carry(None, false, "ABC-DEF", Some(&carried)), None, "another lobby");
+    }
+
+    #[test]
     fn lobby_ended_startup_discards_a_carried_guest_route() {
         use crate::coop::{carried_join, carried_resume, carry_join, carry_resume};
 
