@@ -2027,6 +2027,12 @@ impl Peer {
         self.character.as_deref().unwrap_or(&self.name)
     }
 
+    /// The name messages use for player `id` once its look is known, so players who left the
+    /// Username empty are told apart by their characters' names.
+    fn shown_name(&self, id: u8) -> String {
+        label(id, self.world_name())
+    }
+
     fn update_stand_in_name(&self, current: &mut String) {
         let name = self.world_name();
         if !name.is_empty() && current.as_str() != name {
@@ -2141,7 +2147,7 @@ fn mate_of(id: u8, p: &Peer, here: Place) -> Option<Mate> {
     let s = p.newest()?;
     Some(Mate {
         id,
-        name: label(id, p.world_name()),
+        name: p.shown_name(id),
         reference: p.reference(id),
         here: s.place == here && !s.loading(),
         feet: s.feet,
@@ -2803,14 +2809,14 @@ fn take_events(
                 p.lost = true;
                 // A guest hears of the host's loss as HostLost too: say it once.
                 if id != 0 || is_host {
-                    notes.push(trf("{name} lost connection, waiting for them", &[("name", &label(id, &p.name))]));
+                    notes.push(trf("{name} lost connection, waiting for them", &[("name", &p.shown_name(id))]));
                 }
             }
             Event::Back(id) => {
                 let p = coop.peers.entry(id).or_default();
                 p.lost = false;
                 if id != 0 || is_host {
-                    notes.push(trf("{name} reconnected", &[("name", &label(id, &p.name))]));
+                    notes.push(trf("{name} reconnected", &[("name", &p.shown_name(id))]));
                 }
             }
             Event::Named { id, name } => {
@@ -2868,7 +2874,7 @@ fn take_events(
                         coop.unknock.extend(p.references(id));
                     }
                     if id != 0 {
-                        notes.push(trf("{name} left", &[("name", &label(id, &p.name))]));
+                        notes.push(trf("{name} left", &[("name", &p.shown_name(id))]));
                     }
                 }
                 coop.state_logged.remove(&id);
@@ -5405,13 +5411,13 @@ fn downed_body(
         g.extra.entry(FormId(r)).or_default().dead = down;
         if down {
             hits.write(ActorHit { form_id: r, died: true, knocked_out: false, location: -1, crippled: false, part_crippled: false, torso_crippled: false, by: None, share: 1.0, guard_broken: false, weapon: None });
-            say(trf("{name} is down: go to them and revive them", &[("name", &label(id, &p.name))]));
+            say(trf("{name} is down: go to them and revive them", &[("name", &p.shown_name(id))]));
         } else {
             // Revived: its body gets up from where it lies ([`revive`]); a body this game
             // cannot raise is drawn anew standing there.
             p.rising = Some(revive::Rising::Start { since: now });
             p.body = None;
-            say(trf("{name} is back up", &[("name", &label(id, &p.name))]));
+            say(trf("{name} is back up", &[("name", &p.shown_name(id))]));
         }
     }
     let pressed = input.just_pressed(nvf_play::bindings::Control::Activate);
@@ -5444,7 +5450,7 @@ fn downed_body(
             .iter()
             .filter_map(|(&id, p)| p.samples.back().map(|&(_, q)| (id, p, q)))
             .min_by(|a, b| (a.2.has(flag::DOWN) || a.1.lost, dist(&a.2), a.0).partial_cmp(&(b.2.has(flag::DOWN) || b.1.lost, dist(&b.2), b.0)).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(id, p, q)| (label(id, &p.name), q));
+            .map(|(id, p, q)| (p.shown_name(id), q));
         if !coop.told_respawn {
             coop.told_respawn = true;
             info!("co-op: you can respawn{}", target.as_ref().map_or(String::new(), |(n, _)| format!(" by {n}")));
@@ -5474,7 +5480,7 @@ fn downed_body(
     // A downed player aimed at where the body lies: the crosshair's "Revive" rollover
     // (`nvf_play::coop_mates`); Activate revives them with a Stimpak.
     let aimed = target.0.as_ref().filter(|t| matches!(t.action, nvf_play::activate::outcome::Action::Revive { .. })).map(|t| t.form_id);
-    let near = aimed.and_then(|r| coop.peers.iter().find(|(&id, p)| p.down && !p.lost && p.reference(id) == r)).map(|(&id, p)| (id, label(id, &p.name)));
+    let near = aimed.and_then(|r| coop.peers.iter().find(|(&id, p)| p.down && !p.lost && p.reference(id) == r)).map(|(&id, p)| (id, p.shown_name(id)));
     let Some((id, name)) = near else {
         coop.revive_offer = None;
         return;
@@ -5636,6 +5642,15 @@ fn state_line(id: u8, s: &PlayerState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An empty Username joins as "Courier" (#7301): messages about a player name its character.
+    #[test]
+    fn messages_tell_players_without_a_username_apart() {
+        let peer = |character: Option<&str>| Peer { name: "Courier".into(), character: character.map(Into::into), ..Default::default() };
+        assert_eq!(peer(Some("Field Scout")).shown_name(1), "Field Scout");
+        assert_eq!(peer(Some("Ranger")).shown_name(2), "Ranger");
+        assert_eq!(peer(None).shown_name(1), "Courier", "no look yet: the join name");
+    }
 
     /// A guest's run that a load started asks at its host's address first: welcomed there
     /// it is back at once; an address that never answers sends it on to the join by code,
