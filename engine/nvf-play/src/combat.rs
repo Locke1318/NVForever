@@ -4582,7 +4582,9 @@ fn companion_nerve(script: Option<&mut ScriptState>, sim: &mut SimState, actor: 
 /// always a critical, docs/spec-notes/combat-rules.md §4): the player's, made sneaking
 /// (`sneaking`: as a swing lands, as a shot left), on a target that does not have the
 /// player in its Detected band now; a pair detection has not measured counts as unseen,
-/// as does every target without a script runtime.
+/// as does every target without a script runtime. Not on a foe in Combat with the player
+/// that still knows of the player, its back turned or not
+/// (`Game::knows_it_fights_the_player`, #9215).
 fn sneak_attack(script: Option<&ScriptState>, attacker: FormId, sneaking: bool, target: FormId) -> bool {
     use fnv_game::detection::Band;
     // The player's tweak: an NPC the player has not detected sneak-attacks the player
@@ -4590,6 +4592,9 @@ fn sneak_attack(script: Option<&ScriptState>, attacker: FormId, sneaking: bool, 
     if attacker != FormId::PLAYER_REF {
         return target == FormId::PLAYER_REF
             && script.and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.npcs_sneak_crit_player && rt.game.detection.get(FormId::PLAYER_REF, attacker).is_some_and(|d| d.band != Band::Detected));
+    }
+    if script.and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.knows_it_fights_the_player(target)) {
+        return false;
     }
     // The player's tweak takes the sneak critical away [design: docs/design/tweaks.md].
     // The player's tweak: unseen is enough, standing or not [design: docs/design/tweaks.md].
@@ -10304,6 +10309,32 @@ mod tests {
         assert!(sneak_attack(None, FormId::PLAYER_REF, true, target));
         assert!(!sneak_attack(None, FormId::PLAYER_REF, false, target));
         assert!(!sneak_attack(None, FormId(0x000F5704), true, target));
+    }
+
+    /// #9215: a hit on a foe that has just turned its back on the sneaking player in the
+    /// middle of their fight is no sneak attack; on one that has lost the player it is.
+    #[test]
+    fn no_sneak_attack_on_a_fighter_that_only_turned_away() {
+        use fnv_game::awareness::{Awareness, Timers, TARGET_HOLD};
+        use fnv_game::detection::{Band, Detection};
+        let foe = FormId(0x00104F0A);
+        let t = Timers::default();
+        let seen = |value: f64, band: Band| Detection { value, band, ..Default::default() };
+        let mut script = ScriptState::over_plugins(&[]);
+        let mut a = Awareness::default();
+        a.observe(FormId::PLAYER_REF, &seen(50.0, Band::Detected), [0.0; 3], 100.0, &t);
+        a.settle(foe, 100.0, &t, true);
+        // Its back turned: noticed, no longer detected.
+        let away = seen(-7.7, Band::Noticed);
+        a.observe(FormId::PLAYER_REF, &away, [0.0; 3], 100.25, &t);
+        a.settle(foe, 100.25, &t, true);
+        let g = &mut script.rt.as_mut().unwrap().game;
+        g.detection.record(foe, FormId::PLAYER_REF, away, 100.25);
+        g.awareness.actors.insert(foe, a.clone());
+        assert!(!sneak_attack(Some(&script), FormId::PLAYER_REF, true, foe), "it knows it fights the player");
+        a.settle(foe, 100.0 + TARGET_HOLD, &t, true);
+        script.rt.as_mut().unwrap().game.awareness.actors.insert(foe, a);
+        assert!(sneak_attack(Some(&script), FormId::PLAYER_REF, true, foe), "undetected for the whole hold");
     }
 
     #[test]

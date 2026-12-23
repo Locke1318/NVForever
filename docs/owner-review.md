@@ -38,6 +38,15 @@ the bullet and note the ruling in the spec it links to.
   ordinary blow; (c) leave it, if the original is the same. Observer check 253 asks the
   original. Until you rule, nothing changes
   ([combat rules](spec-notes/combat-rules.md), "Knockback").
+- **A foe that turns its back in a fight still knows you are there, for 10 s (#9215,
+  #9213).** [design; player reports R-QQ6LZA5M, R-FA2WX82G] It turns back to where it last
+  knew you to be, the sneak word stays `[DANGER]`, and your hits on it are no sneak attack
+  criticals. This narrows your rule of 2026-10-25, "all unseen hits from a sneaking player
+  are criticals", for a foe already fighting you. Every fighter goes on firing for the
+  same 10 s at a foe in its plain view that it no longer detects (a Stealth Boy, the dark).
+  Choices: (a) keep 10 s; (b) another length (`awareness::TARGET_HOLD`); (c) sneak attack
+  criticals as before, the rest kept. What the original does is observer check
+  9215-fighter-that-turns-its-back ([alert](design/alert.md) §2).
 - **Automatic device switching (#2200).** [design, #2200] Switch the saved two-device
   choice on fresh use, default ON with a Controls/INI opt-out; ignore only the switching
   press edge, preserve all releases, and require the old device idle at frame start with

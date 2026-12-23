@@ -88,6 +88,9 @@ For one projectile (or one swing) that hits [documented unless marked]:
      unseen) [owner statement 2026-10-25: "all unseen hits from a sneaking player are
      criticals"; hypothesis: the band is judged as the hit lands, and the sneak taken
      from when the shot left].
+   - Not on a foe in Combat with the player that detected the player within the last 10 s,
+     though it does not now, its back turned say (`Game::knows_it_fights_the_player`,
+     design/alert.md §2) [design, #9215; observer check 9215-fighter-that-turns-its-back].
    - Explosions are not sneak attacks [hypothesis].
 5. **Body part.** × the part's damage multiplier [design: placed after the documented
    steps].

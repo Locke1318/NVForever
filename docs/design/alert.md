@@ -57,6 +57,19 @@ Tags as in the spec notes: [documented: source], [observed], [hypothesis], and
   belongs to the selected alarm's owner. Switching owners starts a fresh search even
   when their positions are nearby. Completing the shares replaces that progress with
   a waiting state, preserving the return to the actor's package after Normal.
+- **A fighter still knows of the foe it fights for 10 s after it last detected it**
+  [design, #9215: `awareness::TARGET_HOLD`, `Awareness::held`]. While it detects none of
+  its targets, `Awareness::combat_target` keeps naming that one, at the place it last knew
+  it to be; it turns back there (`residents.rs`, `alert.rs`), and the player's hits on it
+  are no sneak attacks (combat-rules.md §4). A foe it detects comes first. The states go
+  by detection alone, as before: Lost comes `lost` seconds after the last detection. A foe
+  that died, was knocked out or is no longer measured (below) is known no longer. Before,
+  the band of the latest measurement decided alone, so a fighter that turned towards cover
+  forgot a sneaking player 270 units behind it within a quarter of a second, six times in
+  76 s [observed: player report R-QQ6LZA5M]. 10 s: most stretches in which the original's
+  fighters kept the player as their target with GetDetected 0 were shorter [observed:
+  npc-behaviour-compare.md §11]. What a hit then is in the original: observer check
+  9215-fighter-that-turns-its-back.
 - Both timers count a target as detected while a member of the actor's combat group in
   Combat still detects it (#972, docs/spec-notes/combat-groups.md §3) [hypothesis].
 - **A target no longer measured** counts as hidden [design, #3390: `Game::lose_unmeasured`].
