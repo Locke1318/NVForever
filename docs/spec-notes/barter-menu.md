@@ -263,6 +263,14 @@ screen's height):
   `fnvtool dialogue lines --schema schemas/fnv --speaker GnGFitz <Data folder>
   FalloutNV.esm`. A Goodbye line whose end script opens a menu still ends the conversation
   at once; only the menu stays up.
+- **A begin script's trade waits for its line** (#9764). Of the 90 lines of FalloutNV.esm
+  whose result script calls ShowBarterMenu, 86 call it as they end and four as they begin:
+  Cliff Briscoe's 0x0008D08B, Torres's 0x0015FD06 and the White Glove vendor's 0x001584C6
+  and 0x001584C7 [observed: the owner's FalloutNV.esm, 2026-12-23]. The menu opens when the
+  line is over, once (`Game::open_held_barter`) [design]. Opened as the line began, it held
+  the line, which was then said after the menu closed [observed: `fnvtool dialogue talk` on
+  Cliff's shop; player report, #9764]. The original's order is observer check
+  9764-barter-from-a-begin-script.
 
 Not built: the BarterExit lines merchants say when the menu closes (GECK wiki Service Tab),
 the blur, the mods tile, the "Calculate Buy Price" perk entry point, repair at merchants. The

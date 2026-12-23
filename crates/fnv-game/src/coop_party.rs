@@ -1183,6 +1183,7 @@ impl Game<'_> {
                 self.run_line_result(actor, def, info, true);
             }
         }
+        self.open_held_barter();
         if let Some(c) = self.dialogue.as_mut().filter(|c| c.actor == actor) {
             c.choices = choices;
             c.ending = false;
