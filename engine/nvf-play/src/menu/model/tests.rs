@@ -5,6 +5,7 @@
 #[path = "search_tests.rs"]
 mod search_tests;
 
+use fnv_extender::traits::*;
 use super::*;
 use fnv_esm::raw::{write_subrecords, Subrecord};
 use fnv_esm::{LoadOrder, Plugin, Schema};
@@ -933,7 +934,7 @@ fn barter_does_not_sell_from_an_unmoved_personally_owned_container() {
     assert!(!owned_stock(&w, can, stock, &[]).contains(&FormId(MOVED_BOX_REF)));
 }
 
-const EMPTY_BOX: u32 = 0x1A0; // CONT "Footlocker": no items (as Footlocker01Empty, #9608)
+const EMPTY_BOX: u32 = 0x1A0; // CONT "Test Box": no items (the case of #9608)
 const SHOP_BOX: u32 = 0x1A1; // CONT "Shop Goods": CAN 3, Respawns
 const EMPTY_BOX_REF: u32 = 0x3A0; // the footlocker, owned by no one
 const SHOP_BOX_REF: u32 = 0x3A1; // the shop's goods, owned by CAN, authored in CELL
@@ -949,7 +950,7 @@ fn fixture_with_shop() -> Fixture {
         record(b"CONT", 0, fid, &subs)
     };
     // CONT DATA flags bit 1: Respawns.
-    let conts = cat(&[&cont(EMPTY_BOX, "TestEmptyBox", "Footlocker", 0, &[]), &cont(SHOP_BOX, "TestShopBox", "Shop Goods", 2, &[cnto(CAN, 3)])]);
+    let conts = cat(&[&cont(EMPTY_BOX, "TestEmptyBox", "Test Box", 0, &[]), &cont(SHOP_BOX, "TestShopBox", "Shop Goods", 2, &[cnto(CAN, 3)])]);
     let bytes = cat(&[&plugin_bytes(), &top(b"CONT", &conts)]);
     let plugins = vec![Plugin::parse(&bytes, "Test.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
@@ -1258,6 +1259,34 @@ fn stacks_of_more_than_five_ask_how_many() {
     select(&mut m, Side::Container, "tin can");
     m.apply(&mut w, Command::One);
     assert_eq!((m.quantity, count(&mut w, 0x14, CAN)), (None, 1));
+}
+
+/// #9597: a script's RefreshItemsList can list the rows anew under the prompt.
+#[test]
+fn the_quantity_prompt_moves_its_own_item_when_the_list_changes_under_it() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut m = MenuModel::open_container(&mut w, FormId(BOX_REF)).unwrap();
+    select(&mut m, Side::Container, "Bottle Cap");
+    m.apply(&mut w, Command::One);
+    m.apply(&mut w, Command::Amount(12));
+    // Another row goes first: the prompt's item is still what moves.
+    let rows = &mut m.lists[Side::Container as usize].rows;
+    let at = rows.iter().position(|r| r.item == FormId(CAPS)).unwrap();
+    let last = rows.len() - 1;
+    assert!(last > 0);
+    rows.swap(at, if at == 0 { last } else { 0 });
+    let a = m.apply(&mut w, Command::AmountOk);
+    assert_eq!(a.taken, vec![(FormId(CAPS), 12)]);
+    assert_eq!(count(&mut w, BOX_REF, CAPS), 188);
+    // Gone from the list: nothing moves, the prompt closes.
+    select(&mut m, Side::Container, "Bottle Cap");
+    m.apply(&mut w, Command::One);
+    m.lists[Side::Container as usize].rows.clear();
+    let a = m.apply(&mut w, Command::AmountOk);
+    assert!(!a.changed && m.quantity.is_none());
+    assert_eq!(m.status.as_deref(), Some("Nothing selected"));
+    assert_eq!(count(&mut w, BOX_REF, CAPS), 188);
 }
 
 #[test]
