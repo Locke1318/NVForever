@@ -219,10 +219,19 @@ whole faction when a sniffer near the player starts fighting.
 - **Co-op, shared faction standing** [design, owner 2026-12-11]: the outfit scripts run
   for the player only (`OnEquip Player`), so in the host's world only the host's player
   is disguised. With the host's lobby row "Shared faction standing" on, another player's
-  actor is judged as the host's player with each table row's two reactions and `…Enemy`
-  faction as that player's own gear has them (a piece of the gear list worn); the White
-  Glove Society's outfit is not covered yet. The pulse that lets a sniffer see through a
-  disguise (§3) is still cast by the host's player only (`crates/fnv-game/src/coop_standing.rs`).
+  actor is judged as the host's player with each disguise's two reactions and `…Enemy`
+  faction as that player's own gear has them: a piece of the gear list worn, or for the
+  White Glove Society the mask with either suit. The pulse that lets a sniffer see through
+  a disguise (§3) is still cast by the host's player only
+  (`crates/fnv-game/src/coop_standing.rs`).
+- **Outfits of other plugins** [design, #9674]: `crates/fnv-game/src/coop_disguises.rs`
+  reads them from the load order's item scripts: `OnEquip Player` makes PlayerFaction and a
+  faction allies or friends (SetAlly), `OnUnequip Player` undoes it (SetEnemy). The flags
+  give the two reactions, AddToFaction and RemoveFromFaction the `…Enemy` faction, and the
+  `player.GetEquipped` tests on the way to those calls what must be worn. The six above are
+  named in the code as well and counted whatever the rule finds: whether it reads each of
+  them the same is checked over the masters by `tests/coop_disguises_data.rs`
+  [hypothesis until that has run with game data].
 
 ## Wave 6D-8 Live Observation (2026-11-25)
 
