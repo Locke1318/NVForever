@@ -1935,7 +1935,7 @@ fn interior_net(
 
 /// Below the terrain by this much the character has fallen through [engineering choice]:
 /// it is put back on the ground (logged as a warning).
-const FELL_THROUGH: f32 = 1000.0;
+pub(crate) const FELL_THROUGH: f32 = 1000.0;
 
 /// Within this many units of the worldspace's origin on both axes a position is taken for
 /// a default (an unset `[0; 3]` with something added), not a place [engineering choice,
