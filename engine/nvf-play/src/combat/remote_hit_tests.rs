@@ -274,7 +274,7 @@ fn a_guests_kill_by_a_relayed_hit_is_credited_with_its_xp() {
         full.set(g.kill_xp(TARGET));
     });
     assert!(full.get() > 0.0, "the target is worth XP");
-    let relay = |a: &mut App, dealt: f64| {
+    let relay = |a: &mut App, dealt: f32| {
         let hit = RelayedHit { target: TARGET, dealt, weapon: Some(GUN), location: -1, critical: false, power: false, limb: None, more: HitMore::default() };
         a.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
         a.update();
