@@ -7,7 +7,8 @@
 //!
 //! - **the reader** reads the game's stderr to its end (EOF), in fixed-size pieces, so the
 //!   game never blocks on a full pipe and a line without an end cannot grow without bound.
-//!   It looks for the engine's own words for a lost device ([`DEVICE_LOST_MARKERS`]).
+//!   It looks for the engine's own words for a lost device ([`DEVICE_LOST_MARKERS`]) and
+//!   for a crash inside an overlay another program put into the game ([`OVERLAY_MARKER`]).
 //! - **the waiter** waits for the process to end (`Child::wait`), then gives the reader up
 //!   to the drain grace to reach the pipe's end: a program the game started may hold the
 //!   pipe open after the game has gone, and the game's end is told without waiting for it.
@@ -23,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 /// How long the waiter waits for the game's stderr to end after the game has: its last lines
@@ -40,6 +41,16 @@ pub const DEVICE_LOST_MARKERS: [&str; 3] = ["Caught DeviceLost error:", "render:
 /// `engine/nvforever/src/crash.rs` `lost_message`].
 pub const CRASH_REPORT_MARKER: &str = "message: graphics device lost:";
 
+/// The start of the engine's line for a native crash inside an overlay another program put
+/// into the game (ReShade, RivaTuner); which one and what to do follow it [our engine's
+/// words: `engine/nvforever/src/crash.rs` `OVERLAY_CRASH`, whose tests hold the two alike;
+/// #9767].
+pub const OVERLAY_MARKER: &str = "native crash inside an overlay another program puts into the game: ";
+
+/// A line longer than this is not looked at past it: the overlay's line is a few hundred
+/// bytes [our choice].
+const LINE_AT_MOST: usize = 4096;
+
 /// How the game ended.
 #[derive(Debug)]
 pub struct Ended {
@@ -47,16 +58,22 @@ pub struct Ended {
     pub status: Result<ExitStatus, String>,
     /// The game said the graphics device was lost (on stderr or in a crash report).
     pub device_lost: bool,
+    /// The overlay the game said it crashed inside, and its advice ([`OVERLAY_MARKER`]).
+    pub overlay: Option<String>,
     /// The game's stderr reached its end within the drain grace (else a program the game
     /// started still holds it; the reader goes on reading until it ends).
     pub output_ended: bool,
 }
 
 impl Ended {
-    /// What the launcher says: nothing for a clean exit; a lost device in its own words;
+    /// What the launcher says: nothing for a clean exit; a crash inside an overlay (before a
+    /// lost device, which can be its consequence: #4958) and a lost device in their own words;
     /// else the exit code ([`crate::launch::exit_message`]). `logs` is where the game's
     /// logs are.
     pub fn message(&self, logs: Option<&Path>) -> Option<String> {
+        if let Some(said) = &self.overlay {
+            return Some(overlay_message(said, logs));
+        }
         if self.device_lost {
             return Some(device_lost_message(logs));
         }
@@ -64,6 +81,16 @@ impl Ended {
             Ok(s) => crate::launch::exit_message(s.code(), s.success(), logs),
             Err(e) => Some(format!("The launcher lost track of the game ({e}).")),
         }
+    }
+}
+
+/// What the launcher says after the game crashed inside an overlay; `said` is what the
+/// engine's line says after [`OVERLAY_MARKER`].
+pub fn overlay_message(said: &str, logs: Option<&Path>) -> String {
+    let first = format!("The game crashed inside another program's overlay: {}.", said.trim_end_matches('.'));
+    match logs {
+        Some(l) => format!("{first} The game's logs are in {}.", l.display()),
+        None => first,
     }
 }
 
@@ -96,9 +123,11 @@ impl Watch {
     pub fn start(mut child: Child, logs: Option<PathBuf>, grace: Duration, on_end: impl FnOnce() + Send + 'static) -> std::io::Result<Watch> {
         let started = SystemTime::now();
         let lost = Arc::new(AtomicBool::new(false));
+        let overlay = Arc::new(Mutex::new(None));
         let (done_tx, done_rx) = channel::<()>();
         if let Some(err) = child.stderr.take() {
             let lost = lost.clone();
+            let err = OverlaySaid::new(err, overlay.clone());
             std::thread::Builder::new().name("nvf-launcher-game-stderr".into()).spawn(move || {
                 read_to_end(err, &lost);
                 let _ = done_tx.send(());
@@ -114,7 +143,8 @@ impl Watch {
             let output_ended = !matches!(done_rx.recv_timeout(grace), Err(RecvTimeoutError::Timeout));
             let device_lost = lost.load(Ordering::SeqCst) || logs.as_deref().is_some_and(|l| crash_report_says_lost(l, started));
             // The window gone (the launcher closing): nobody to tell.
-            let _ = tx.send(Ended { status, device_lost, output_ended });
+            let overlay = overlay.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let _ = tx.send(Ended { status, device_lost, overlay, output_ended });
             on_end();
         })?;
         Ok(Watch { rx })
@@ -127,8 +157,49 @@ impl Watch {
             Err(TryRecvError::Empty) => Poll::Running,
             // The waiter stopped without a word (it panicked): the game is not watched any
             // more, so it counts as ended rather than holding the launcher's starts forever.
-            Err(TryRecvError::Disconnected) => Poll::Ended(Ended { status: Err("the watch stopped".into()), device_lost: false, output_ended: false }),
+            Err(TryRecvError::Disconnected) => Poll::Ended(Ended { status: Err("the watch stopped".into()), device_lost: false, overlay: None, output_ended: false }),
         }
+    }
+}
+
+/// A reader that passes `from` through and notes what the first line with [`OVERLAY_MARKER`]
+/// says after it.
+struct OverlaySaid<R> {
+    from: R,
+    /// The line being read, up to [`LINE_AT_MOST`] bytes.
+    line: Vec<u8>,
+    said: Arc<Mutex<Option<String>>>,
+}
+
+impl<R: Read> OverlaySaid<R> {
+    fn new(from: R, said: Arc<Mutex<Option<String>>>) -> Self {
+        OverlaySaid { from, line: Vec::new(), said }
+    }
+
+    /// The line read so far has ended.
+    fn end_line(&mut self) {
+        let line = String::from_utf8_lossy(&self.line);
+        if let Some((_, what)) = line.split_once(OVERLAY_MARKER) {
+            self.said.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| what.trim().to_string());
+        }
+        self.line.clear();
+    }
+}
+
+impl<R: Read> Read for OverlaySaid<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.from.read(buf)?;
+        for piece in buf[..n].split_inclusive(|b| *b == b'\n') {
+            let room = LINE_AT_MOST.saturating_sub(self.line.len());
+            self.line.extend_from_slice(&piece[..piece.len().min(room)]);
+            if piece.ends_with(b"\n") {
+                self.end_line();
+            }
+        }
+        if n == 0 {
+            self.end_line();
+        }
+        Ok(n)
     }
 }
 
@@ -311,6 +382,35 @@ mod tests {
         read_to_end(Pieces(vec![b"INFO the device was found\n", b"WARN DeviceLost? no\n"]), &lost);
         assert!(!lost.load(Ordering::SeqCst));
         assert!(says_device_lost(b"ERROR render: DeviceLost GPU error, the game stops: x"));
+    }
+
+    /// #9767: a crash inside an overlay is told in the engine's words, also when the line comes
+    /// in pieces and the device was lost after it; any other output names none.
+    #[test]
+    fn a_crash_inside_an_overlay_is_named() {
+        struct Bytes(Vec<u8>);
+        impl Read for Bytes {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.0.len().min(7).min(buf.len());
+                buf[..n].copy_from_slice(&self.0[..n]);
+                self.0.drain(..n);
+                Ok(n)
+            }
+        }
+        let read = |text: &str| {
+            let (said, lost) = (Arc::new(Mutex::new(None)), AtomicBool::new(false));
+            assert_eq!(read_to_end(OverlaySaid::new(Bytes(text.as_bytes().to_vec()), said.clone()), &lost), text.len() as u64);
+            let overlay = said.lock().unwrap().take();
+            Ended { status: Err("x".into()), device_lost: lost.load(Ordering::SeqCst), overlay, output_ended: true }
+        };
+        let line = format!("{OVERLAY_MARKER}ReShade, in reshade64.dll. NVForever does not support ReShade");
+        let e = read(&format!("INFO a\nnative crash, exception 0xC0000005\n{line}\r\nERROR x: Caught DeviceLost error: Unknown\n"));
+        assert!(e.device_lost);
+        assert_eq!(e.message(None).unwrap(), "The game crashed inside another program's overlay: ReShade, in reshade64.dll. NVForever does not support ReShade.");
+        // The last line, without its end.
+        assert!(read(&line).message(Some(Path::new("logs"))).unwrap().ends_with("ReShade. The game's logs are in logs."));
+        assert_eq!(read("INFO overlay loaded in the game: ReShade, in reshade64.dll\n").overlay, None);
+        assert_eq!(read(&format!("{}\n", "x".repeat(3 * LINE_AT_MOST))).overlay, None);
     }
 
     /// The crash report fallback: a lost device's report written since the start counts; an
