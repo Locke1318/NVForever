@@ -24,5 +24,10 @@ On that first build, granting the trait to the guest with `addperk` no longer ma
 guest's world diverge from the host's [observed: pair runs ww228a (host has the trait)
 and ww228b (guest has the trait), build ww228-7a8d2717e, both sides reading the same
 enabler, marker, R.O.U.S. and rat state]. Automated coverage includes the guard's
-command dispatch, side-menu quest execution and activation handling. A pair run of
-the guard build is still pending.
+command dispatch, side-menu quest execution and activation handling.
+
+The guard itself was pair-run on build e4c845bde1 with only the guest holding the trait
+[observed: two windows in Broc Flower Cave, two reads of the references 55 seconds
+apart]. Host and guest both read 000ED563, its marker 00162B3F and the eleven R.O.U.S.
+disabled, and the eleven Giant Rats enabled and alive. The host logged no desync for
+any of those references.
