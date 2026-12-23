@@ -2056,6 +2056,10 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
     ];
     for (key, label, note, switches, get, set) in switches {
         add_setting(app, Setting { key, group: GROUP_GRAPHICS, label, note, switches, get, set, slider: None });
+        if key == MESH_BLEND_KEY {
+            // #8607: greyed with the reason where the known-crash rule refuses it.
+            crate::mesh_blend_rule::grey_row(app);
+        }
         if key == crate::graphics::AUTHORED_MATERIALS_KEY {
             // #2981 reflections, right after Authored materials: a list of Off, Sky and room
             // and Scene (#6035, graphics-enhanced.md §8.9: one row, since one cube fits a
@@ -3125,7 +3129,7 @@ pub(crate) fn upscaler_after_ini(command_line: UpscalerChoice, ini: Option<&Upsc
 
 /// The Frame generation row's key and note (#2317).
 pub(crate) const FRAME_GENERATION_KEY: &str = "frame-generation";
-pub(crate) const FRAME_GENERATION_NOTE: &str = "Frames made between the real ones: smoother motion, input a little later. FSR 3.1 needs FSR upscaling; DLSS an RTX 40 or newer. Not in the original.";
+pub(crate) const FRAME_GENERATION_NOTE: &str = "Frames made between the real ones: smoother motion, input a little later. FSR 3.1 needs FSR 3.1 or DLSS upscaling; DLSS an RTX 40 or newer. Not in the original.";
 
 /// The Frame generation row's command-line switch: a test run that gives it keeps the row at
 /// the command line's choice over the INI.

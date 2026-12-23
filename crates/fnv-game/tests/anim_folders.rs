@@ -221,6 +221,27 @@ fn folder_overrides_follow_the_weapon_and_the_condition() {
     assert!(g.anim_folders.entries.iter().filter(|e| e.forms.contains(&FormId(WEAPON))).all(|e| e.forms.contains(&FormId(OTHER_GUN))));
 }
 
+/// The folders read ahead on their own thread are the folders read at the first use: the
+/// same entries, in the same order, with the same files.
+#[test]
+fn folders_read_ahead_are_the_folders_read_at_first_use() {
+    files();
+    let f = fixture();
+    let read = |prefetch: bool| {
+        let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig::default());
+        if prefetch {
+            g.prefetch_anim_folders();
+            g.prefetch_anim_folders(); // a second call while the read runs starts none
+        }
+        g.player_entered(Some(FormId(ROOM)));
+        g.tick();
+        g.anim_folders.entries.iter().map(|e| format!("{} {:?} {:?} {:?} {:?}", e.folder, e.forms, e.condition, e.first, e.third)).collect::<Vec<_>>()
+    };
+    let at_use = read(false);
+    assert!(!at_use.is_empty());
+    assert_eq!(read(true), at_use);
+}
+
 /// SetActorAnimationPath takes a folder (its KF files) and a condition function: the
 /// path applies only while the condition holds [documented: SetActorAnimationPath].
 #[test]
@@ -244,6 +265,35 @@ fn script_paths_take_folders_and_conditions() {
     // Disabled: gone.
     q(&mut g, "player.SetActorAnimationPath 0 0 \"AnimGroupOverride/Gun/_male\"");
     assert!(gun(g.anim_overrides_now(FormId::PLAYER_REF, false)).is_empty());
+}
+
+/// A folder path's KF files are kept between frames and read again once the files are said
+/// to have changed: one added shows, one taken away goes.
+#[test]
+fn a_folder_path_is_read_again_when_its_files_change() {
+    files();
+    let folder = std::env::temp_dir().join(format!("nvf-anim-folders-{}", std::process::id())).join("Meshes/Kept");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("one.kf"), "x").unwrap();
+    let f = fixture();
+    let world = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut g = Game::new(&f.data, world, GameConfig::default());
+    g.player_entered(Some(FormId(ROOM)));
+    g.tick();
+    let kept = |g: &mut Game| {
+        let now = g.anim_overrides_now(FormId::PLAYER_REF, true);
+        assert_eq!(now, g.anim_overrides(FormId::PLAYER_REF, true), "both ask the same files");
+        now.into_iter().map(|p| p.replace(char::from(92), "/")).filter(|p| p.contains("Kept")).collect::<Vec<_>>()
+    };
+    q(&mut g, "player.SetActorAnimationPath 1 1 \"Kept\"");
+    assert_eq!(kept(&mut g), ["Kept/one.kf"]);
+    assert_eq!(kept(&mut g), ["Kept/one.kf"], "asked again");
+    std::fs::write(folder.join("Two.kf"), "x").unwrap();
+    fnv_game::mod_files::files_changed();
+    assert_eq!(kept(&mut g), ["Kept/one.kf", "Kept/Two.kf"]);
+    std::fs::remove_file(folder.join("one.kf")).unwrap();
+    fnv_game::mod_files::files_changed();
+    assert_eq!(kept(&mut g), ["Kept/Two.kf"]);
 }
 
 /// SetWeaponAnimationPath's files apply to whoever holds the weapon, a folder giving its
