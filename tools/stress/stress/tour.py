@@ -10,6 +10,7 @@ comes back to a waypoint.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import re
@@ -86,8 +87,8 @@ def ring_on_cells(cells, n: int = 12, inset: float = 0.3, fill: float = 2.0) -> 
     # neighbours), every `fill`-th cell of it kept: a straight leg could cross the empty
     # land in a bend of the area.
     on = {(x, y) for x, y, *_ in cells}
-    cell_of = lambda p: (math.floor(p[0] / CELL), math.floor(p[1] / CELL))  # noqa: E731
-    centre = lambda c: ((c[0] + 0.5) * CELL, (c[1] + 0.5) * CELL)  # noqa: E731
+    cell_of = lambda p: (math.floor(p[0] / CELL), math.floor(p[1] / CELL))
+    centre = lambda c: ((c[0] + 0.5) * CELL, (c[1] + 0.5) * CELL)
     out: list[tuple[float, float]] = []
     every = max(1, round(fill))
     for i, a in enumerate(corners):
@@ -174,7 +175,7 @@ def slice_points(points: list, spec: str) -> list:
     return points[lo - 1:hi]
 
 
-ROUTE_KEYS = ("world", "step", "dwell", "laps")
+ROUTE_KEYS = ("world", "step", "dwell", "laps", "move")
 
 
 def is_route_point(line: str) -> bool:
@@ -192,9 +193,14 @@ def slice_route_text(text: str, spec: str) -> str:
     return "".join(ln + "\n" for i, ln in enumerate(lines) if i in keep or not is_route_point(ln))
 
 
-def route_text(world: str, points, step: float, dwell: float, laps: int) -> str:
-    return (f"# tools/stress tour\nworld {world}\nstep {step:g}\ndwell {dwell:g}\nlaps {laps}\n"
-            + "".join(f"{x:g} {y:g}\n" for x, y in points))
+def route_text(world: str, points, step: float, dwell: float, laps: int, move: str | None = None) -> str:
+    """The route file (`nvf-play stress.rs:parse_route`); `move` is `walk` or `run` for a
+    tour that walks or runs the route holding the movement keys instead of teleporting
+    along it (`None`: the teleporting tour)."""
+    head = f"# tools/stress tour\nworld {world}\nstep {step:g}\ndwell {dwell:g}\nlaps {laps}\n"
+    if move:
+        head += f"move {move}\n"
+    return head + "".join(f"{x:g} {y:g}\n" for x, y in points)
 
 
 def parse_sample(line: str) -> dict | None:
@@ -261,7 +267,7 @@ def growth(samples: list[dict], fields=WATCHED, tolerance: float = 0.05) -> dict
             first = at.get((laps[0], wp))
             if first is not None and v > first[0] * (1 + tolerance) + 1:
                 grew.append({"lap": l, "waypoint": wp, "first": first[0], "now": v, "at": place})
-        rising = len(ends) >= 2 and all(b > a * (1 + tolerance) for a, b in zip(ends, ends[1:]))
+        rising = len(ends) >= 2 and all(b > a * (1 + tolerance) for a, b in itertools.pairwise(ends))
         if grew or rising:
             out[f] = {"lap_ends": ends, "rising_every_lap": rising, "grew_at": grew[:30]}
     return out
@@ -327,8 +333,7 @@ def write_csv(path, samples: list[dict]) -> None:
     keys = ["t", "lap", "waypoint"] + sorted({k for s in samples for k in s} - {"t", "lap", "waypoint", "at"}) + ["at"]
     with open(path, "w", encoding="utf-8") as f:
         f.write(",".join(keys) + "\n")
-        for s in samples:
-            f.write(",".join('"' + str(s.get(k, "")).replace('"', "'") + '"' if k == "at" else str(s.get(k, "")) for k in keys) + "\n")
+        f.writelines(",".join('"' + str(s.get(k, "")).replace('"', "'") + '"' if k == "at" else str(s.get(k, "")) for k in keys) + "\n" for s in samples)
 
 
 def world_cells(ctx: lib.Ctx, world: str) -> list[dict]:
@@ -350,6 +355,27 @@ def world_bounds(ctx: lib.Ctx, world: str):
         if (w.get("edid") or "").lower() == world.lower() or w["formid"].lower() == world.lower():
             return w["formid"], w["grid_min"], w["grid_max"]
     raise SystemExit(f"no worldspace {world} in fnvtool's world list")
+
+
+def memory_trend(samples: list[dict], fields=("working set", "private bytes", "gpu allocated", "gpu reserved")) -> dict:
+    """Process and GPU memory over a run: for each count with two samples or more, the
+    first and last value, their change, and the least-squares slope (bytes a second, or
+    units a second for GPU counts that are not bytes) over the samples' time (`t`, seconds).
+    A trend is a description, not a leak verdict: a short run's slope says little."""
+    out = {}
+    for f in fields:
+        pts = [(s["t"], s[f]) for s in samples if f in s]
+        if len(pts) < 2:
+            continue
+        n = len(pts)
+        mt = sum(t for t, _ in pts) / n
+        mv = sum(v for _, v in pts) / n
+        den = sum((t - mt) ** 2 for t, _ in pts)
+        slope = sum((t - mt) * (v - mv) for t, v in pts) / den if den > 0 else None
+        out[f] = {"first": pts[0][1], "last": pts[-1][1], "change": pts[-1][1] - pts[0][1],
+                  "span_seconds": round(pts[-1][0] - pts[0][0], 1),
+                  "per_second": None if slope is None else round(slope, 2), "samples": n}
+    return out
 
 
 def run(ctx: lib.Ctx, route: str, laps: int, every: float, hang: float, start_args: list[str], est_seconds: float,
@@ -392,6 +418,8 @@ def run(ctx: lib.Ctx, route: str, laps: int, every: float, hang: float, start_ar
                                            "frame_mean_ms": float(actors.group(5)), "frame_worst_ms": float(actors.group(6)),
                                            "over_100": int(actors.group(7))},
         "peak": {f: max((s[f] for s in samples if f in s), default=None) for f in WATCHED},
+        "memory_trend": memory_trend(samples),
+        "seconds": r.seconds,
         "possible_leaks": growth(samples),
         "not_released": not_released(samples),
         "startup": startup,
@@ -409,12 +437,12 @@ def run(ctx: lib.Ctx, route: str, laps: int, every: float, hang: float, start_ar
 
 
 def report(res: dict) -> list[str]:
-    out = ["# Stress test: tour", "", f"Status {res['status']}: {res['laps_done']} of {res['laps_asked']} laps, "
-           f"{res['samples']} samples (samples.csv)."]
+    out = ["# Stress test: tour", "", (f"Status {res['status']}: {res['laps_done']} of {res['laps_asked']} laps, "
+                                       f"{res['samples']} samples (samples.csv).")]
     if res["frames"]:
         f = res["frames"]
-        out += ["", f"Frames: {f['count']}, mean {f['mean_ms']} ms, 1% low {f['low1_ms']} ms ({f['low1_fps']} fps), worst {f['worst_ms']} ms"
-                " (after start-up)"]
+        out += ["", (f"Frames: {f['count']}, mean {f['mean_ms']} ms, 1% low {f['low1_ms']} ms ({f['low1_fps']} fps), worst {f['worst_ms']} ms"
+                     " (after start-up)")]
         if f.get("crossed") is not None:
             out.append(f"Left out: {f['hidden']} frames behind loading screens, {f['crossed']} that a loading screen "
                        "went up or came down in.")
@@ -431,15 +459,15 @@ def report(res: dict) -> list[str]:
                 f"| {h['at']} |" for h in res["hitches"]]
     if res.get("crossing_hitches"):
         out += ["", "## Hitches across a phase change (left out of the frame times)", "",
-                "A loading screen went up or came down in these frames: their time is real, but whether the "
-                "loading or the game took it is not known.", "",
+                ("A loading screen went up or came down in these frames: their time is real, but whether the "
+                 "loading or the game took it is not known."), "",
                 "| ms | t | change | cells loaded in it | actors drawn in it | from | to |", "|---|---|---|---|---|---|---|"]
         out += [f"| {h['ms']:g} | {h['t']:g} | {h['from']} to {h['to']} | {h['cells']} ({h['cell_ms']:g} ms) "
                 f"| {h['actors']} ({h['actor_ms']:g} ms) | {h['from_at']} | {h['at']} |" for h in res["crossing_hitches"]]
     if res.get("windows_across_changes"):
-        out += ["", f"{res['windows_across_changes']} of {res['samples']} sample windows held a loading screen's coming "
-                "or going (`phase changes`): their frame mean and worst cover only the seen frames, and their place "
-                "is where the window ended."]
+        out += ["", (f"{res['windows_across_changes']} of {res['samples']} sample windows held a loading screen's coming "
+                     "or going (`phase changes`): their frame mean and worst cover only the seen frames, and their place "
+                     "is where the window ended.")]
     out += lib.load_report(res.get("machine"))
     out += lib.locked_report(res.get("session_lock_checks"))
     out += lib.profile_hitch_report(res.get("profile_hitches", []))
@@ -447,6 +475,14 @@ def report(res: dict) -> list[str]:
     for k, v in res["peak"].items():
         if v is not None:
             out.append(f"| {k} | {lib.mb(v) if k in ('working set', 'private bytes') else f'{v:g}'} |")
+    if res.get("memory_trend"):
+        out += ["", "## Memory trend", "",
+                "Least-squares slope over the samples (`t`, seconds): a description of this run, not a leak verdict.", "",
+                "| count | first | last | change | seconds | per second |", "|---|---:|---:|---:|---:|---:|"]
+        for k, t in res["memory_trend"].items():
+            size = lib.mb if k in ("working set", "private bytes") else (lambda v: f"{v:g}")
+            out.append(f"| {k} | {size(t['first'])} | {size(t['last'])} | {'+' if t['change'] >= 0 else ''}{size(abs(t['change']))} "
+                       f"| {t['span_seconds']:g} | {t['per_second'] if t['per_second'] is not None else ''} |")
     out += ["", "## Possible leaks", ""]
     if not res["possible_leaks"]:
         out.append("None: no count grew lap over lap or stayed up on coming back to a waypoint.")

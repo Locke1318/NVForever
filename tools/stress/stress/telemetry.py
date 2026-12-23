@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import math
 import re
@@ -228,7 +229,7 @@ def validate(path):
         _header(h, path)
         result["header_valid"] = True
         require(all(uint(r["seq"]) and uint(r["t_ns"]) for r in records), "invalid seq or timestamp")
-        require(all(a["seq"] < b["seq"] and a["t_ns"] <= b["t_ns"] for a, b in zip(records, records[1:])),
+        require(all(a["seq"] < b["seq"] and a["t_ns"] <= b["t_ns"] for a, b in itertools.pairwise(records)),
                 "records are out of order")
         require(sum(r["type"] == "trailer" for r in records) <= 1, "duplicate trailer")
         require(not any(r["type"] == "trailer" for r in records[:-1]), "trailer is not last")
@@ -280,7 +281,9 @@ def validate(path):
 
 
 def _same_path(value, path, home):
-    p = Path(value)
+    # The engine abbreviates the home directory as `~` in its log (Linux): expand it
+    # before resolving, or a start line pointing into the player's home never matches.
+    p = Path(value).expanduser()
     if not p.is_absolute():
         p = home.parent / p
     return p.resolve() == path.resolve()
@@ -319,13 +322,13 @@ def consume(home, lines, run_id, scenario_id, settle_seconds=10, measure_seconds
     for line in lines:
         if m := re.search(r"frame telemetry: (.+) (?:trailer in progress, final status unavailable|truncated \([^)]*\), trailer unavailable.*)$", line):
             uncertain |= _same_path(m[1], p, home)
-        if m := re.search(r"frame telemetry: capturing ([\d.]+) s to (.+) \(frames(?: \+ render timings)?\)$", line):
-            if _same_path(m[2], p, home):
-                starts.append(m)
-        if m := re.search(r"frame telemetry: (.+) (complete|truncated) \((\w+)\), (\d+) frames, "
-                          r"gameplay p50 (\S+) ms p95 (\S+) ms p99 (\S+) ms, dropped (\d+), (\d+) bytes(.*)$", line):
-            if _same_path(m[1], p, home):
-                summaries.append(m)
+        if (m := re.search(r"frame telemetry: capturing ([\d.]+) s to (.+) \(frames(?: \+ render timings)?\)$", line)) \
+                and _same_path(m[2], p, home):
+            starts.append(m)
+        if (m := re.search(r"frame telemetry: (.+) (complete|truncated) \((\w+)\), (\d+) frames, "
+                           r"gameplay p50 (\S+) ms p95 (\S+) ms p99 (\S+) ms, dropped (\d+), (\d+) bytes(.*)$", line)) \
+                and _same_path(m[1], p, home):
+            summaries.append(m)
     t = result["trailer"]
     if uncertain or len(starts) != 1 or len(summaries) != 1:
         return {**result, "outcome": "flush_unconfirmed", "reasons": ["matching start or terminal summary unavailable or ambiguous"]}
