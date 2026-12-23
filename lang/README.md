@@ -119,6 +119,13 @@ line is a sound level's), `Effects` on an item's card (the sound volume's), `Kee
 marker's question (keep a setting), `Neutral` karma (a colour), Caravan's `Play` button (play a
 recording), and Photo Mode's light `Type` (to type) and `Point` (to point at something).
 
+An armour's class on the item card (`Light`, `Medium`, `Heavy`) is the load order's
+`sArmorWeightLight`, `sArmorWeightMedium` or `sArmorWeightHeavy` when a plugin defines it,
+else its line here (#3399). An English word used with two meanings has a line for each: the
+second one's English names the meaning in brackets (`"Light (armour class)"`, beside
+`"Light"`, a lamp's). Translate only the word and leave the brackets out: they are never
+shown.
+
 ## Simplified Chinese and fonts
 
 Choose **简体中文** under Display → Interface → Language, or set `language=zh` in
