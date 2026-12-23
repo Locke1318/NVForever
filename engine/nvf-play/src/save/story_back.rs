@@ -108,10 +108,10 @@ mod tests {
     #[test]
     fn a_message_names_a_few_items_with_their_counts() {
         assert!(lines(&[]).is_empty());
-        let items: Vec<(String, i32)> = [("1st Recon Beret", 1), ("Stimpak", 5), ("C", 1), ("D", 1), ("E", 1)].map(|(n, c)| (n.to_string(), c)).into();
+        let items: Vec<(String, i32)> = [("Test Beret", 1), ("Test Tonic", 5), ("C", 1), ("D", 1), ("E", 1)].map(|(n, c)| (n.to_string(), c)).into();
         assert_eq!(
             lines(&items),
-            ["Not kept in your own save, because the host's story gave it to you: 1st Recon Beret, Stimpak (5), C, D", "Not kept in your own save, because the host's story gave it to you: E"]
+            ["Not kept in your own save, because the host's story gave it to you: Test Beret, Test Tonic (5), C, D", "Not kept in your own save, because the host's story gave it to you: E"]
         );
     }
 
