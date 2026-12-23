@@ -1015,10 +1015,12 @@ impl<'a> Game<'a> {
             // The stages it sets name this line, for joint progression's replay
             // (`crate::coop_joint::Line`).
             let outer = self.coop_line.replace((info, end));
+            let from = self.coop_source.replace(crate::coop_joint::Source::Line { info, end });
             // A Goodbye line may end the conversation as it begins: nothing waits for it.
             let beginning = std::mem::replace(&mut self.line_beginning, !end && !def.goodbye && self.dialogue.as_ref().is_some_and(|c| c.actor == actor && c.line.is_some()));
             self.run_info_result(actor, u, def.quest);
             self.line_beginning = beginning;
+            self.coop_source = from;
             self.coop_line = outer;
         }
     }
