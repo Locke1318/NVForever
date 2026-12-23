@@ -511,8 +511,8 @@ pub struct App {
     monitors: Vec<crate::display::Monitor>,
     /// This PC's graphics cards, for the GPU row (asked once at start, src/gpu.rs, #6636).
     gpus: Vec<nvf_settings_layout::gpu::Gpu>,
-    /// This Windows build runs under Wine or Proton (src/wine.rs), for the ray-traced rows'
-    /// known-crash hint (#8367).
+    /// This Windows build runs under Wine or Proton (src/wine.rs), for the known-crash hints
+    /// (#8367, #8607).
     under_wine: bool,
     /// The Language list (the language files found at start).
     languages: Vec<crate::display::Choice>,
@@ -3529,8 +3529,8 @@ impl App {
                         }
                         heading = Some(r.heading.clone());
                     }
-                    // The ray-traced rows where the game's known-crash rule may refuse them
-                    // (#8367): a line under the note, the row not greyed.
+                    // The rows a known-crash rule of the game's may refuse (#8367, #8607): a line
+                    // under the note, the row not greyed.
                     // A row an enabled mod overlaps (#8682): its line under the note too.
                     let hints: Vec<String> = self.known_crash_hint(&r.key).into_iter().chain(Self::mod_overlap_hints(&overlaps, &r.key)).collect();
                     let note = [r.note.clone()].into_iter().chain(hints).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
@@ -4119,17 +4119,14 @@ impl App {
     }
 
     /// The value of `key` as the page shows it now: an unsaved change, else the INI's.
-    /// The known-crash hint for row `key` (nvf_settings_layout `known_crash`, #8367): one of the
-    /// four ray-traced rows, on a Windows build not under Wine, the player's key not on, and the
-    /// card the game will use AMD's.
+    /// The known-crash hint for row `key` (nvf_settings_layout `known_crash::hint_for`): one of the
+    /// four ray-traced rows (#8367) or Blend meshes into ground (#8607), on a Windows build not
+    /// under Wine, the player's key not on, and the card the game will use one its rule may name.
     fn known_crash_hint(&self, key: &str) -> Option<String> {
         use nvf_settings_layout::known_crash;
-        if !known_crash::ROWS.contains(&key) {
-            return None;
-        }
         let key_on = self.current(known_crash::KEY).as_deref().and_then(nvf_settings_layout::parse_switch) == Some(true);
         let choice = self.current(nvf_settings_layout::gpu::KEY).unwrap_or_default();
-        known_crash::hint_applies(cfg!(windows), self.under_wine, key_on, &self.gpus, &choice).then(known_crash::hint)
+        known_crash::hint_for(key, cfg!(windows), self.under_wine, key_on, &self.gpus, &choice)
     }
 
     fn current(&self, key: &str) -> Option<String> {
@@ -4261,9 +4258,9 @@ impl App {
         let known: HashSet<String> = self.mod_rows.iter().map(|r| r.name.clone()).collect();
         self.mod_selected.retain_known(&known);
         let listed = std::fs::read_to_string(home.root.join("mod-order.txt")).unwrap_or_default();
-        for row in fnv_install::mod_order::read_mod_order(&listed) {
-            if !row.separator && fnv_install::plugins::not_a_mod_folder(&row.name) && self.not_mods_logged.insert(row.name.to_ascii_lowercase()) {
-                self.log_mod(&format!("left {} out of the mod list: a folder the game writes or an asset folder, not a mod", row.name));
+        for name in Self::left_out_folders(&home.mods(), &listed, &self.not_mods_logged) {
+            if self.not_mods_logged.insert(name.to_ascii_lowercase()) {
+                self.log_mod(&format!("left {name} out of the mod list: a folder the game writes or an asset folder, not a mod"));
             }
         }
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
@@ -4274,6 +4271,30 @@ impl App {
         self.keep_data_plugins();
         self.drop_inactive_mod_plugins();
         self.saved_lists = self.lists_text();
+    }
+
+    /// The `mod-order.txt` lines (`listed`) left out of the mod list as not a mod
+    /// (`not_a_mod_folder`) whose folder is in `mods`, skipping names already in `logged`
+    /// (lower case). Names match folders ignoring ASCII case, as the layer logic in
+    /// `mod_content_layers` does; a plain path join would miss `+Config` for a real `config`
+    /// folder on Linux. The mods folder is read once, and only when a line is left to check.
+    fn left_out_folders(mods: &Path, listed: &str, logged: &HashSet<String>) -> Vec<String> {
+        let candidates: Vec<String> = fnv_install::mod_order::read_mod_order(listed)
+            .into_iter()
+            .filter(|row| !row.separator && fnv_install::plugins::not_a_mod_folder(&row.name) && !logged.contains(&row.name.to_ascii_lowercase()))
+            .map(|row| row.name)
+            .collect();
+        if candidates.is_empty() {
+            return candidates;
+        }
+        let folders: HashSet<String> = std::fs::read_dir(mods)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().to_str().map(str::to_ascii_lowercase))
+            .collect();
+        candidates.into_iter().filter(|name| folders.contains(&name.to_ascii_lowercase())).collect()
     }
 
     fn enter_mods(&mut self) {
@@ -10627,6 +10648,25 @@ mod tests {
         assert_eq!(App::find_mod_dir(&profile, "Mod", Some(&mods)), None);
         std::fs::create_dir_all(mods.join("Group").join("Mod")).unwrap();
         assert_eq!(App::find_mod_dir(&profile, "Mod", Some(&mods)), Some(mods.join("Group").join("Mod")));
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// #7242 review: a `mod-order.txt` line left out as not a mod is logged only when its
+    /// folder is in the mods folder (matched ignoring ASCII case), and only once.
+    #[test]
+    fn a_left_out_line_is_logged_only_when_its_folder_exists() {
+        let t = std::env::temp_dir().join(format!("nvf-app-leftout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let mods = t.join("mods");
+        std::fs::create_dir_all(mods.join("config")).unwrap();
+        std::fs::create_dir_all(mods.join("MyMod")).unwrap();
+        std::fs::write(mods.join("meshes"), b"").unwrap();
+        let listed = "+Config\n+MyMod\n-Textures\n+Meshes\n";
+        let none = HashSet::new();
+        assert_eq!(App::left_out_folders(&mods, listed, &none), vec!["Config".to_string()]);
+        let logged: HashSet<String> = ["config".to_string()].into();
+        assert!(App::left_out_folders(&mods, listed, &logged).is_empty());
+        assert!(App::left_out_folders(&t.join("no-mods"), listed, &none).is_empty());
         let _ = std::fs::remove_dir_all(&t);
     }
 

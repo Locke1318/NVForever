@@ -57,7 +57,7 @@ impl Fixture {
     }
     fn copy_of_gun(&mut self) -> FormId {
         let game = &mut self.state.rt.as_mut().unwrap().game;
-        match fnv_game::nvse::call(game, &RunCtx::default(), "tempcloneform", None, &[XVal::Ref(GUN.0)]) {
+        match fnv_extender::nvse::call(game, &RunCtx::default(), "tempcloneform", None, &[XVal::Ref(GUN.0)]) {
             Some(Ok(XVal::Ref(id))) => FormId(id),
             other => panic!("{other:?}"),
         }
@@ -113,7 +113,7 @@ fn a_copy_has_its_originals_stats_and_its_own_changes() {
     f.run("SetWeaponClipRounds 9 SyncGun");
     let copy = f.copy_of_gun();
     let game = &mut f.state.rt.as_mut().unwrap().game;
-    fnv_game::nvse::call(game, &RunCtx::default(), "setattackdamage", None, &[XVal::Num(55.0), XVal::Ref(copy.0)]).unwrap().unwrap();
+    fnv_extender::nvse::call(game, &RunCtx::default(), "setattackdamage", None, &[XVal::Num(55.0), XVal::Ref(copy.0)]).unwrap().unwrap();
     f.sync();
     let (c, g) = (&f.forms.weapons[&copy], &f.forms.weapons[&GUN]);
     assert_eq!((c.base_damage, c.clip_size), (55, 9));

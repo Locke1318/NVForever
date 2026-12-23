@@ -79,7 +79,7 @@ impl Game<'_> {
     /// `weapon`'s number in field `sub`/`path` as the getters read it: a script's, else the
     /// record's.
     pub fn weapon_number(&self, weapon: FormId, sub: &str, path: &str) -> Option<f64> {
-        match crate::nvse::record_value(self, weapon, sub, path) {
+        match crate::live_reads::record_value(self, weapon, sub, path) {
             Some(XVal::Num(n)) if n.is_finite() => Some(n),
             _ => None,
         }
