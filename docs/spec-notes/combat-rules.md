@@ -75,8 +75,8 @@ For one projectile (or one swing) that hits [documented unless marked]:
 3. **Modifiers.** Ammo Damage Mod effects (add, multiply, subtract, in list order), then
    the "Calculate Weapon Damage" perk hook, then × (1 + Companion Nerve) when the
    attacker is one of the player's teammates: 0.05 per point of the player's Charisma
-   [documented: Fallout Wiki, Charisma (Fallout: New Vegas), "+5% to their damage and
-   armor"; hypothesis: the place in the order] (`Attacker::nerve`,
+   [hypothesis: the amount and the place in the order; observer check
+   9672-companion-nerve] (`Attacker::nerve`,
    `Game::companion_nerve`).
 4. **Sneak attacks.** × `fCombatDamageBonusSneakingMult` for guns,
    × `fCombatDamageBonusMeleeSneakingMult` for melee and unarmed.
@@ -122,8 +122,7 @@ For one projectile (or one swing) that hits [documented unless marked]:
    - These four in this order are the original's [observed 2026-11-21:
      damage-armour.md §1, §2 and §4].
    - A teammate's DT and DR are × (1 + Companion Nerve) before the ammo effects and
-     perks [documented: as step 3, "armor"; hypothesis: that armour means both, and
-     the order] (`Target::nerve`). Its energy and fire resistances are not changed.
+     perks [hypothesis: as step 3; that it raises both, and the order] (`Target::nerve`). Its energy and fire resistances are not changed.
 8. **Child flag.** A target whose race has the Child flag takes nothing.
 
 Also in `damage.rs`:
@@ -211,14 +210,14 @@ each the identity by default. Reading PERK records is a later step.
     reload clips play at 0.5 + 0.1 × Agility (1 at Agility 5, 0.6 at 1, 1.5 at 10)
     times the "Reload Speed" entry point of the player's perks with the weapon's tab
     (Rapid Reload multiplies by 1.25), and the reload, or each part of a round-by-round
-    one, takes 1 ÷ that as long [documented: Fallout Wiki, Agility (Fallout: New Vegas):
-    the weapon's reload time ÷ ((0.5 + Agility × 0.1) × Rapid Reload); observed: Rapid
+    one, takes 1 ÷ that as long [hypothesis: Agility's part, observer check
+    9672-agility-weapon-handling-times; observed: Rapid
     Reload's entry, Multiply Value 1.25, as its description's "25% faster"]. Agility is
     the current value within 1 to 10 [hypothesis: current, as the other derived
     statistics]. The body sets the reload layer's rate (`WeaponAnim::reload_rate`), so
     the clip and the cycle end together. Logged `combat: reloads at x<rate> (Agility
-    <n>)` when the rate changes. The page also has Agility change draw and holster
-    times; not built (Equip Speed, perk-entry-points.md). NPCs reload at their clips'
+    <n>)` when the rate changes. Draws and
+    holsters take the same rate (docs/design/player-body.md). NPCs reload at their clips'
     own speed.
 - **Round by round** (`Timing::rounds`, `RoundReload`). Some reloads load one round at
   a time and can be stopped:
@@ -647,20 +646,24 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
 - **The world.** Projectiles fly against the physics world (`PhysView`):
   - rays skip the player's capsule and the layers the character passes;
   - actor hit volumes (§7) report the actor;
-  - small-transparent colliders are the layers TRANSPARENT_SMALL and
-    TRANSPARENT_SMALL_ANIM.
+  - shots pass TRANSPARENT_SMALL (26) whatever the projectile: the wire of a barbed wire
+    wall, for the 9mm, 10mm and laser pistols [observed: capture `p50g_ncrcf_shots_9781`,
+    #9781]; other meshes of the layer (yuccas, chain-link fence ends) and thrown or slow
+    projectiles the same [hypothesis]. TRANSPARENT_SMALL_ANIM (28, gate leaves) stops a
+    projectile without the flag below [hypothesis].
   - **The plain Transparent layer (3) lets every shot through** (issue #2340): the
     original's Transparent is a layer where "nothing can pass through except
     projectiles", and Transparent Small is the same except that only projectiles with
     the Pass Through Small Transparent flag pass it [documented: GECK wiki "Collision
     layer", TRANSPARENT and TRANSPARENT SMALL]. So `layers::shot_ignores` holds
-    TRANSPARENT (characters still stop on it), and the small-transparent layers stay
-    under the projectile flag above. The same filter serves the aim ray, VATS mode's line
-    of fire and aim assist, so those pass layer 3 too. A melee swing's rays do not: the
+    TRANSPARENT (characters still stop on it), and TRANSPARENT_SMALL since #9781, where the
+    wiki's line does not hold; only the animated layer is left to the projectile flag. The
+    same filter serves the aim ray, VATS mode's line
+    of fire and aim assist, so those pass layers 3 and 26 too. A melee swing's rays do not: the
     exception is for projectiles, so the player's blows (the fan, the reach across the
     ground, VATS mode's straight blow and the look ahead for an impact) take
     `layers::melee_ignores`, the character's layers and invisible walls as before, and
-    stop on layer 3 (`PhysView::for_melee`). NPC blows land by reach and facing, with no
+    stop on layers 3 and 26 (`PhysView::for_melee`). NPC blows land by reach and facing, with no
     ray through the world, so they are unchanged. Blast cover lines already passed layer 3,
     and so does sight (`detection.rs` `see_through`; the same wiki line: actors see
     through it). Whether the original lets a 9mm through a layer-3 chain link is observer
@@ -1242,8 +1245,10 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
 - **The fire gecko used its own attack only**: all 105 hits came with no weapon beyond the
   bare-handed one, 65 a hit, most with the gecko 200 to 240 units away (centre to centre).
   NVForever's fired `WeapNVFireGeckoFlame` instead in all three fights, bursts of 11.5 a
-  hit, and never struck. Why the original does not use the flame here is not known; a player
-  farther away was not tried.
+  hit, and never struck. The original's breathes no fire at a player it can reach, from any
+  distance up to 2,000 units [observed: captures `p53a_fire_gecko_9836` and
+  `p53b_gecko_backing_9836`, 2026-12-24]. Since #9836 NVForever's closes in and strikes, and
+  flames only a player out of its reach (docs/design/combat-ai.md §19).
 - **Seen once in NVForever:** one of its three night stalkers ran up and never struck in
   45 s; the log's last distance for it is 144 units. Not looked into.
 - Not measured: a player who moves or fights back, several creatures at once, other levels.
@@ -1323,12 +1328,33 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   - the stages' explosions go off 40 units above the object [design] and can damage
     other objects.
 
-  [hypothesis, #4798] A destroyed object in a burning stage continues advancing
-  through the stage's timed self-damage. Additional hits from outside do not
-  advance it. A destruction-stage blast can damage other destructibles and
-  does not damage its emitter. Observer check
-  [4798-burning-vehicle-stage-damage](../handoff/observer-checks/4798-burning-vehicle-stage-damage.md)
-  covers the original-game timing and stage progression.
+  **Damage to a wreck** (#4798, #9844) [observed 2026-12-24, original game, base game's
+  data, a `Car01` (0x00014E78) placed alone on the airport runway: captures
+  `p51a_car_burn_4798`, `p51b_car_after_blast_4798`, `p51c_wreck_blast_4798`]:
+  - *Left alone*, from an opening `DamageObject` that set it burning (two runs, the same
+    to 0.1 s): the first blast after 7.7 s, the next stage 2.6 s later, the big blast that
+    destroys it 3.3 s after that. The wreck then burned for 211 s before its last stage,
+    which has no blast.
+  - *The first blast does not touch its own car.* The health went on falling at the
+    burning rate only, and the next stage came by burning. The same explosion placed on
+    an intact car by a script did damage it.
+  - *Before it is destroyed every kind of damage counts* on top of the fire. From the same
+    opening the big blast came after 4.5 s with small `DamageObject` calls and after 3.0 s
+    with four shots of a 9mm pistol (two runs each), against 13.6 s alone.
+  - *Once destroyed, weapon hits and explosions do nothing.* Six pistol hits in each of
+    two runs, six hits of an anti-materiel rifle and six explosions placed on it by a
+    script took no health beyond the fire's. The hits do run OnHit. After the rifle's six
+    the last stage came at the same moment as with no hit at all.
+  - *Once destroyed, `DamageObject` still counts*, in full: four calls brought the last
+    stage 9 s after the big blast instead of 211 s. The vertibird 0x000AC3AE did the same.
+    The GECK wiki says that the function works on an object "not already destroyed"
+    [documented: GECK wiki DamageObject]; the game does not keep to that.
+
+  Ours does the same since #8289: hits and blasts (`Game::damage_object`) take nothing from
+  a destroyed object, the script function (`Game::script_damage_object`) counts in full; an
+  object that a script's SetDestroyed marked is taken the same way [hypothesis: not tried].
+  Also not tried: a melee hit on a wreck, and hits on a wrecked vertibird (the shots there
+  missed; three explosions did nothing).
 
   [design] Numerical policy (`crates/fnv-game/src/combat.rs`,
   `destruction_damage_threshold` / `destruction_threshold_reached`;
@@ -2308,8 +2334,12 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
     more on this card), in DAM and in DPS.
     DPS rises by a little less for the pistol (55 to 67, 1.22), as it would with the
     critical's share left as it is [hypothesis]. The card follows the
-    perk at once, with the Pip-Boy open. NVForever's card leaves perks out
-    (`pipboy::items::card_damage`), while its shots count them.
+    perk at once, with the Pip-Boy open. NVForever's card counts them by the shots' own rule
+    (`combat::card_perks`, which is `hit_perks` with no target; `pipboy::items::card_damage`):
+    in DAM, and in DPS but for the critical's share. An entry with a condition on the
+    target does not count, as a card has none to answer it [hypothesis]. The barter and
+    container cards show the same figures. The repair list's have a rule of their own, with
+    neither skill nor perks (repair.md), and so do the mod menu's and the weapon wheel's.
   - An NPC's weapons and armour start at the condition its leveled lists give them:
     the COED after an LVLO (the CondNV… lists, e.g. CondNVServiceRiflelLoot: a Service
     Rifle at 30 to 60 %) [documented: GECK wiki Container, "Health %"; observed: the
