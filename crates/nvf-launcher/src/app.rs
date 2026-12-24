@@ -2544,7 +2544,7 @@ impl App {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_enabled_ui(!running, |ui| {
-                        ui.menu_button(RichText::new("More").size((bar_h * 0.26).clamp(10.0, 28.0)), |ui| {
+                        theme::menu_button(ui, RichText::new("More").size((bar_h * 0.26).clamp(10.0, 28.0)), |ui| {
                             if ui.add(theme::button(theme::Kind::Regular, "New game")).clicked() {
                                 self.start(ctx, Start::NewGame);
                                 ui.close();
@@ -2622,7 +2622,7 @@ fn write_dropped_bytes(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 const COOP_START: Start = Start::MainMenu;
 
 /// The Co-op page's text: the game's own menu names (nvf-play `lobby.rs`, `main_menu.rs`, `pause.rs`).
-const COOP_ABOUT: &str = "Play the Mojave with friends: one player hosts a lobby and the others join it with its code. Co-op is off until you turn it on in the game's Settings, under Gameplay, with the Co-op row. The host then loads a game, opens the pause menu's Co-op and picks Create Lobby; friends (they turn Co-op on too) pick Join Lobby on their main menu and type the code.";
+const COOP_ABOUT: &str = "Play the Mojave with friends: one player hosts a lobby and the others join it with its code. Co-op is off until you turn it on in the game's Settings, on the Co-op tab, with the Co-op row. The host then loads a game, opens the pause menu's Co-op and picks Create Lobby; friends (they turn Co-op on too) pick Join Lobby on their main menu and type the code.";
 
 /// The Benchmark page's words (#5085): our own, in English as the rest of the launcher.
 const BENCH_ABOUT: &str = "Measures how smoothly NVForever runs on this PC: a camera flies the same route through each scene while every frame's time is recorded. Close other programs first.";
@@ -4271,9 +4271,9 @@ impl App {
         let known: HashSet<String> = self.mod_rows.iter().map(|r| r.name.clone()).collect();
         self.mod_selected.retain_known(&known);
         let listed = std::fs::read_to_string(home.root.join("mod-order.txt")).unwrap_or_default();
-        for row in fnv_install::mod_order::read_mod_order(&listed) {
-            if !row.separator && fnv_install::plugins::not_a_mod_folder(&row.name) && self.not_mods_logged.insert(row.name.to_ascii_lowercase()) {
-                self.log_mod(&format!("left {} out of the mod list: a folder the game writes or an asset folder, not a mod", row.name));
+        for name in Self::left_out_folders(&home.mods(), &listed, &self.not_mods_logged) {
+            if self.not_mods_logged.insert(name.to_ascii_lowercase()) {
+                self.log_mod(&format!("left {name} out of the mod list: a folder the game writes or an asset folder, not a mod"));
             }
         }
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
@@ -4284,6 +4284,30 @@ impl App {
         self.keep_data_plugins();
         self.drop_inactive_mod_plugins();
         self.saved_lists = self.lists_text();
+    }
+
+    /// The `mod-order.txt` lines (`listed`) left out of the mod list as not a mod
+    /// (`not_a_mod_folder`) whose folder is in `mods`, skipping names already in `logged`
+    /// (lower case). Names match folders ignoring ASCII case, as the layer logic in
+    /// `mod_content_layers` does; a plain path join would miss `+Config` for a real `config`
+    /// folder on Linux. The mods folder is read once, and only when a line is left to check.
+    fn left_out_folders(mods: &Path, listed: &str, logged: &HashSet<String>) -> Vec<String> {
+        let candidates: Vec<String> = fnv_install::mod_order::read_mod_order(listed)
+            .into_iter()
+            .filter(|row| !row.separator && fnv_install::plugins::not_a_mod_folder(&row.name) && !logged.contains(&row.name.to_ascii_lowercase()))
+            .map(|row| row.name)
+            .collect();
+        if candidates.is_empty() {
+            return candidates;
+        }
+        let folders: HashSet<String> = std::fs::read_dir(mods)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().to_str().map(str::to_ascii_lowercase))
+            .collect();
+        candidates.into_iter().filter(|name| folders.contains(&name.to_ascii_lowercase())).collect()
     }
 
     fn enter_mods(&mut self) {
@@ -4619,7 +4643,7 @@ impl App {
             ui.add(egui::Label::new(RichText::new(theme::heading_text(&heading)).heading()).truncate()).on_hover_text(help);
             ui.add(egui::Label::new(RichText::new("drag to reorder; lower mods win a shared file").small().color(theme::p().weak)).truncate()).on_hover_text(help);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.menu_button("…", |ui| {
+                theme::menu_button(ui, "…", |ui| {
                     if let Some(h) = &self.home {
                         if ui.add(theme::button(theme::Kind::Regular, "Open mods folder")).clicked() {
                             let _ = std::fs::create_dir_all(h.mods());
@@ -4632,7 +4656,6 @@ impl App {
                         ui.close();
                     }
                 })
-                .response
                 .on_hover_text("More");
                 if ui.add(theme::button(theme::Kind::Regular, "Refresh")).on_hover_text("Picks up new mod folders (they start off), their plugins and the profiles. The order is left as it is.").clicked() {
                     self.rescan_mods();
@@ -5731,11 +5754,10 @@ impl App {
 
     /// The header's menu for the optional columns.
     fn mod_columns_menu(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("…", |ui| {
+        theme::menu_button(ui, "…", |ui| {
             ui.checkbox(&mut self.mod_col_priority, "Priority");
             ui.checkbox(&mut self.mod_col_plugins, "Plugin count");
         })
-        .response
         .on_hover_text("Columns. Priority and plugin count start hidden.");
     }
 
@@ -10640,6 +10662,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&t);
     }
 
+    /// #7242 review: a `mod-order.txt` line left out as not a mod is logged only when its
+    /// folder is in the mods folder (matched ignoring ASCII case), and only once.
+    #[test]
+    fn a_left_out_line_is_logged_only_when_its_folder_exists() {
+        let t = std::env::temp_dir().join(format!("nvf-app-leftout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let mods = t.join("mods");
+        std::fs::create_dir_all(mods.join("config")).unwrap();
+        std::fs::create_dir_all(mods.join("MyMod")).unwrap();
+        std::fs::write(mods.join("meshes"), b"").unwrap();
+        let listed = "+Config\n+MyMod\n-Textures\n+Meshes\n";
+        let none = HashSet::new();
+        assert_eq!(App::left_out_folders(&mods, listed, &none), vec!["Config".to_string()]);
+        let logged: HashSet<String> = ["config".to_string()].into();
+        assert!(App::left_out_folders(&mods, listed, &logged).is_empty());
+        assert!(App::left_out_folders(&t.join("no-mods"), listed, &none).is_empty());
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
     /// Azza's review of #3723 item 10: Play Co-Op starts the plain game, as Play's main
     /// menu start does, with no co-op program and no co-op arguments.
     #[test]
@@ -10668,9 +10709,8 @@ mod tests {
             assert!(COOP_ABOUT.contains(name) && (lobby.contains(&format!("\"{name}\"")) || menu.contains(&format!("\"{name}\""))), "{name}");
         }
         assert!(lobby.contains("const TITLE: &str = \"Co-op\";") && lobby.contains("key: COOP_KEY") && lobby.contains("label: \"Co-op\"") && lobby.contains("pub const COOP_KEY: &str = \"coop\";"));
-        let pause = std::fs::read_to_string(format!("{root}pause.rs")).unwrap();
-        assert!(lobby.contains("group: crate::pause::GROUP_MENUS"));
-        assert!(pause.contains("pub const GROUP_MENUS: &str = \"Gameplay\";") && COOP_ABOUT.contains("Gameplay") && COOP_ABOUT.contains("Settings"));
+        assert!(COOP_ABOUT.contains(nvf_settings_layout::COOP_TAB) && COOP_ABOUT.contains("Settings"));
+        assert!(nvf_settings_layout::SECTIONS.iter().any(|s| s.placement.tab == nvf_settings_layout::COOP_TAB && s.keys.contains(&"coop")));
     }
 
     /// #5085: the Benchmark page names TTW only when it runs TTW's scenes, and its fixed look's

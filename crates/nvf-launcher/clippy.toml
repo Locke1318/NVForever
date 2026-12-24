@@ -1,5 +1,5 @@
-# Every launcher button goes through `theme::button` / `theme::selectable` (src/theme.rs), so a
-# theme can dress each kind of button in one place. Use `theme::button(theme::Kind::Regular, "Label")`
+# Every launcher button goes through `theme::button` / `theme::selectable` / `theme::menu_button`
+# (src/theme.rs), so a theme can dress each kind of button in one place. Use `theme::button(theme::Kind::Regular, "Label")`
 # with `ui.add(...)`, not these.
 disallowed-methods = [
     { path = "egui::Button::new", reason = "use theme::button (src/theme.rs)" },
@@ -8,4 +8,7 @@ disallowed-methods = [
     { path = "egui::Ui::button", reason = "use ui.add(theme::button(..)) (src/theme.rs)" },
     { path = "egui::Ui::small_button", reason = "use ui.add(theme::button(..).small()) (src/theme.rs)" },
     { path = "egui::Ui::selectable_label", reason = "use ui.add(theme::selectable(..)) (src/theme.rs)" },
+    { path = "egui::Ui::menu_button", reason = "use theme::menu_button (src/theme.rs)" },
+    { path = "egui::Ui::menu_image_button", reason = "use theme::menu_button (src/theme.rs)" },
+    { path = "egui::Ui::menu_image_text_button", reason = "use theme::menu_button (src/theme.rs)" },
 ]
