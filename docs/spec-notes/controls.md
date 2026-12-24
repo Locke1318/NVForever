@@ -162,8 +162,31 @@ from the original's centre: 101 units straight uphill with the view level (the o
 Tilted low it is 74 at the nearest. That is not to be set beside the original's 85, as the
 real hill is no plane; its gap to the slope is: 6 to 8 units square to it, a few less than the
 original's, because ours stops 8 units short along its line (`WALL_MARGIN`), whatever the
-angle it meets the ground at. On the hill itself it has not been measured yet: the smoke
-scenario `orbit-camera-steep-hill` does that.
+angle it meets the ground at.
+
+On the hill itself, circled straight uphill at 126 units [observed: NVForever at d039e2c36, the
+smoke scenario `orbit-camera-steep-hill`, 2026-12-24, one run]:
+
+| View | From the centre | To the side | Above the feet | Off the slope |
+|---|---|---|---|---|
+| level | 109 | 109 | 113 | 5.7 |
+| tilted 20° | 86 | 79 | 84 | 7.3 |
+| tilted 44° | 79 | 55 | 60 | 8.0 |
+| tilted 60° | 83 | 40 | 44 | 7.7 |
+| tilted 80° | 101 | 17 | 18 | 6.4 |
+| running uphill, button let go | 133 | 132 | 105 | 161 |
+| the same, 1 s later | 133 | 132 | 106 | 149 |
+
+So held in by the hill ours stays 5.7 to 8.0 units off the slope, the original 9.5 to 12; the
+nearest is 79 for ours and 85 for the original, whose camera was about 30 units to one side of
+straight uphill then.
+
+**Recommendation: leave the margin as it is** (the owner decides; nothing was changed). The
+camera behaves as the original's: in along its line, never in the ground, never at the player's
+head. What is left is 2 to 6 units, about a twentieth of the camera's distance, against one run
+of the original. A wider margin, square to the surface, would bring the camera nearer to the
+player along every wall and low ceiling it meets at a slant, and nothing in the original was
+measured there.
 
 ## 4. Captures wanted
 
