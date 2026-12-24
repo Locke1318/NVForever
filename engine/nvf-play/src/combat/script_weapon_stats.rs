@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use bevy::prelude::*;
 use fnv_combat::data::WeaponStats;
 use fnv_combat::CombatForms;
+use fnv_extender::traits::*;
 use fnv_script::vm::XVal;
 use fnv_sim::FormId;
 
