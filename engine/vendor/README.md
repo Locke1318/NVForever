@@ -2628,6 +2628,17 @@ their order and a click's tracking loop never starts inside the run loop observe
 is taken outside the default run loop mode (a window dragged or resized, a menu open) [design].
 No other platform changes. Drop it when winit hands over pending events before a redraw.
 
+Fourth change (#9862, Windows), marked `NVForever invalid monitor handle` in
+`src/platform_impl/windows/monitor.rs` and `window.rs`: a monitor handle becomes invalid when
+its monitor is turned off, unplugged or set up anew, and upstream's `name`,
+`native_identifier`, `size` and `set_fullscreen` unwrap the failed `GetMonitorInfoW`
+[observed: crash report, error 1461 "Invalid monitor handle.", in `name`, after the window's
+surface changed size twice in a second]. Now an invalid handle has no name, an empty
+identifier, and the primary monitor's size, position and scale factor (upstream gave the
+origin and 1.0 for the last two); exclusive full screen on it becomes borderless on the
+window's own monitor [design]. Its refresh rate and video modes were none already. A valid
+handle answers as before. Drop it when winit handles these errors itself.
+
 ## rapier3d 0.36.1 (Apache-2.0, Dimforge)
 
 Vendored at the repository root (`vendor/rapier3d/`) and wired via `[patch.crates-io]`

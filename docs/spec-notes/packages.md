@@ -108,6 +108,28 @@ Enumerations and flags:
   any, 0–6 Sunday–Saturday, 7 weekdays, 8 weekends, 9 Monday/Wednesday/Friday,
   10 Tuesday/Thursday; date 0 any, else the day of the month; hour −1 any, else 0–23;
   duration in hours.
+- **A starting hour with duration 0 is valid for that whole hour** (#9863) [observed: capture
+  jobs `p53y_duration_zero_9863` and `p53z_duration_zero_edges_9863`, 2026-12-24, time scale 30,
+  one run for each hour]. Read: JIP's `GetCurrentPackage`, `GameHour`, the position.
+
+  Times from the start of the package's own hour:
+
+  | Package | Taken up when first looked at | Not taken up |
+  |---|---|---|
+  | `VChupacabraNightkinMoveToPen` (0x000B9A27), the Novac nightkin 0x000B9A2D, its quest conditions set true | 32, 54 and 59 minutes in; waiting from an hour and from 12 minutes before, within a game minute of the start | 1, 2, 12 and 30 minutes after the hour's end; an hour before; ten hours after the start |
+  | `EvergreenSuperMutantGladiatorEntrance` (0x0002903D), no conditions, copies placed | 30 and 58 minutes in | 2 minutes after the hour's end; three hours before and after the start; half a day away |
+  | `EvergreenAntSoldierGladiatorEntrance` (0x0002903E), the same | 30 minutes in | 2 minutes after the hour's end; three hours before |
+
+  So it is chosen like a package of duration 1. Once under way it goes on past the hour: the
+  mutant's walk begun 58 minutes in still ran 12 minutes after the hour's end, when the watch
+  ended, and the nightkin's begun 59 minutes in reached the pen 18 minutes after it. One of the
+  two must complete, the other goes on while the player is near (they were); whether one with
+  neither is dropped at the hour's end was not tried.
+  - Taken up 32 and 54 minutes in, the nightkin's package ran its begin script, which makes its
+    own condition false, and was gone by the next reading: the nightkin stood still. At 59 minutes
+    the condition was made true again after 1.5 s, and it walked. At the start of the hour, already
+    loaded, it walked with no such help [hypothesis: just enabled, it was looked at again
+    before the package had really started].
 - **Package lists**: NPC_ and CREA hold their packages as repeated PKID, in order (not
   sorted). An actor whose template flags include "AI Packages" takes its template's list
   (already read by `fnv-game`, `Game::package_list`).
