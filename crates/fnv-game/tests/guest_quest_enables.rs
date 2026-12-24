@@ -1,7 +1,7 @@
 //! Synthetic quest and activation consumers exercising the placed-enable guard.
 use crate::common::{group, record, script, sub, tes4, top, u32s, unit, z};
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::game::{Game, GameConfig, menus};
+use fnv_game::game::{menus, Game, GameConfig};
 use fnv_game::GameData;
 use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, World};
@@ -95,7 +95,7 @@ End"#);
         assert!(data.source_units.iter().any(|source| source.key == key && source.error.is_none()));
     }
     let world = World::new(&forms, &refs, Default::default());
-    let mut game = Game::new(&data, world, GameConfig { strict: true, ..Default::default() });
+    let mut game = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..Default::default() });
     game.quest(QUEST).running = true;
     game.quest(QUEST).delay = Some(0.001);
     run(&mut game);
