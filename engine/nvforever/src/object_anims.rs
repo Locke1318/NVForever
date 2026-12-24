@@ -66,7 +66,7 @@ use fnv_extender::traits::*;
 use crate::actor_groups::ActorGroups;
 use crate::limbs::ActorRig;
 use bevy::prelude::*;
-use fnv_game::anims::{AnimRequest, Start};
+use fnv_game::anims::AnimRequest;
 use fnv_sim::FormId;
 use nvf_assets::anim_play::{Clip, Playing};
 use nvf_assets::material_anim::RigMaterials;
@@ -479,7 +479,7 @@ pub fn drive(
     let has_freq_overrides = game.has_anim_frequencies();
 
     // Ends, live frequency overrides, and sound keys.
-    for (root, mut rig, playing, mats, at) in &mut rigs {
+    for (root, mut rig, playing, _, at) in &mut rigs {
         if started.contains(&root) {
             continue;
         }
@@ -656,6 +656,7 @@ impl Plugin for ObjectAnimsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fnv_game::anims::Start;
 
     #[test]
     fn sound_keys_are_passed_once() {

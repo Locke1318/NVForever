@@ -265,9 +265,10 @@ pub fn destruction_stage(g: &Game, r: FormId) -> i32 {
 }
 
 /// `ref.DamageObject amount`: object damage on a destructible reference [documented: GECK
-/// wiki DamageObject], a destroyed one too ([`Game::script_damage_object`]). Reaching a stage with the Destroy
-/// flag marks it destroyed and one with the Disable flag disables it; a stage change
-/// runs OnDestructionStageChange [hypothesis: as the stage flags' names say].
+/// wiki DamageObject], a destroyed one too ([`Game::script_damage_object`]). Reaching a
+/// stage with the Destroy flag marks it destroyed and one with the Disable flag disables
+/// it; a stage change runs OnDestructionStageChange [hypothesis: as the stage flags' names
+/// say].
 pub fn damage_object(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
     let amount = a.num(0)?;
