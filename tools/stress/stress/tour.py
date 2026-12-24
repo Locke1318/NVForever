@@ -10,7 +10,6 @@ comes back to a waypoint.
 """
 from __future__ import annotations
 
-import itertools
 import json
 import math
 import re
@@ -87,8 +86,8 @@ def ring_on_cells(cells, n: int = 12, inset: float = 0.3, fill: float = 2.0) -> 
     # neighbours), every `fill`-th cell of it kept: a straight leg could cross the empty
     # land in a bend of the area.
     on = {(x, y) for x, y, *_ in cells}
-    cell_of = lambda p: (math.floor(p[0] / CELL), math.floor(p[1] / CELL))
-    centre = lambda c: ((c[0] + 0.5) * CELL, (c[1] + 0.5) * CELL)
+    cell_of = lambda p: (math.floor(p[0] / CELL), math.floor(p[1] / CELL))  # noqa: E731
+    centre = lambda c: ((c[0] + 0.5) * CELL, (c[1] + 0.5) * CELL)  # noqa: E731
     out: list[tuple[float, float]] = []
     every = max(1, round(fill))
     for i, a in enumerate(corners):
@@ -267,7 +266,7 @@ def growth(samples: list[dict], fields=WATCHED, tolerance: float = 0.05) -> dict
             first = at.get((laps[0], wp))
             if first is not None and v > first[0] * (1 + tolerance) + 1:
                 grew.append({"lap": l, "waypoint": wp, "first": first[0], "now": v, "at": place})
-        rising = len(ends) >= 2 and all(b > a * (1 + tolerance) for a, b in itertools.pairwise(ends))
+        rising = len(ends) >= 2 and all(b > a * (1 + tolerance) for a, b in zip(ends, ends[1:]))
         if grew or rising:
             out[f] = {"lap_ends": ends, "rising_every_lap": rising, "grew_at": grew[:30]}
     return out
@@ -333,7 +332,8 @@ def write_csv(path, samples: list[dict]) -> None:
     keys = ["t", "lap", "waypoint"] + sorted({k for s in samples for k in s} - {"t", "lap", "waypoint", "at"}) + ["at"]
     with open(path, "w", encoding="utf-8") as f:
         f.write(",".join(keys) + "\n")
-        f.writelines(",".join('"' + str(s.get(k, "")).replace('"', "'") + '"' if k == "at" else str(s.get(k, "")) for k in keys) + "\n" for s in samples)
+        for s in samples:
+            f.write(",".join('"' + str(s.get(k, "")).replace('"', "'") + '"' if k == "at" else str(s.get(k, "")) for k in keys) + "\n")
 
 
 def world_cells(ctx: lib.Ctx, world: str) -> list[dict]:
@@ -437,12 +437,12 @@ def run(ctx: lib.Ctx, route: str, laps: int, every: float, hang: float, start_ar
 
 
 def report(res: dict) -> list[str]:
-    out = ["# Stress test: tour", "", (f"Status {res['status']}: {res['laps_done']} of {res['laps_asked']} laps, "
-                                       f"{res['samples']} samples (samples.csv).")]
+    out = ["# Stress test: tour", "", f"Status {res['status']}: {res['laps_done']} of {res['laps_asked']} laps, "
+           f"{res['samples']} samples (samples.csv)."]
     if res["frames"]:
         f = res["frames"]
-        out += ["", (f"Frames: {f['count']}, mean {f['mean_ms']} ms, 1% low {f['low1_ms']} ms ({f['low1_fps']} fps), worst {f['worst_ms']} ms"
-                     " (after start-up)")]
+        out += ["", f"Frames: {f['count']}, mean {f['mean_ms']} ms, 1% low {f['low1_ms']} ms ({f['low1_fps']} fps), worst {f['worst_ms']} ms"
+                " (after start-up)"]
         if f.get("crossed") is not None:
             out.append(f"Left out: {f['hidden']} frames behind loading screens, {f['crossed']} that a loading screen "
                        "went up or came down in.")
@@ -459,15 +459,15 @@ def report(res: dict) -> list[str]:
                 f"| {h['at']} |" for h in res["hitches"]]
     if res.get("crossing_hitches"):
         out += ["", "## Hitches across a phase change (left out of the frame times)", "",
-                ("A loading screen went up or came down in these frames: their time is real, but whether the "
-                 "loading or the game took it is not known."), "",
+                "A loading screen went up or came down in these frames: their time is real, but whether the "
+                "loading or the game took it is not known.", "",
                 "| ms | t | change | cells loaded in it | actors drawn in it | from | to |", "|---|---|---|---|---|---|---|"]
         out += [f"| {h['ms']:g} | {h['t']:g} | {h['from']} to {h['to']} | {h['cells']} ({h['cell_ms']:g} ms) "
                 f"| {h['actors']} ({h['actor_ms']:g} ms) | {h['from_at']} | {h['at']} |" for h in res["crossing_hitches"]]
     if res.get("windows_across_changes"):
-        out += ["", (f"{res['windows_across_changes']} of {res['samples']} sample windows held a loading screen's coming "
-                     "or going (`phase changes`): their frame mean and worst cover only the seen frames, and their place "
-                     "is where the window ended.")]
+        out += ["", f"{res['windows_across_changes']} of {res['samples']} sample windows held a loading screen's coming "
+                "or going (`phase changes`): their frame mean and worst cover only the seen frames, and their place "
+                "is where the window ended."]
     out += lib.load_report(res.get("machine"))
     out += lib.locked_report(res.get("session_lock_checks"))
     out += lib.profile_hitch_report(res.get("profile_hitches", []))
@@ -481,7 +481,7 @@ def report(res: dict) -> list[str]:
                 "| count | first | last | change | seconds | per second |", "|---|---:|---:|---:|---:|---:|"]
         for k, t in res["memory_trend"].items():
             size = lib.mb if k in ("working set", "private bytes") else (lambda v: f"{v:g}")
-            out.append(f"| {k} | {size(t['first'])} | {size(t['last'])} | {'+' if t['change'] >= 0 else ''}{size(abs(t['change']))} "
+            out.append(f"| {k} | {size(t['first'])} | {size(t['last'])} | {'+' if t['change'] >= 0 else '-'}{size(abs(t['change']))} "
                        f"| {t['span_seconds']:g} | {t['per_second'] if t['per_second'] is not None else ''} |")
     out += ["", "## Possible leaks", ""]
     if not res["possible_leaks"]:

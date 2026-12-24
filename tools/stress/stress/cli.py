@@ -25,6 +25,9 @@ TESTS = {
     "scene": "one named scenario of tools/profile/campaign.toml (stationary, interior, crowd, moving, combat)",
 }
 
+# The player's measured movement speeds, units a second
+# (engine/nvf-play/src/player.rs MoveSpeeds::OBSERVED).
+TOUR_SPEEDS = {"walk": 86.8, "run": 344.0}
 COMPARISON_TESTS = {"tour", "battle", "soak", "scene"}
 # Additional tests supply configure(parser) and run(args, context). The latter returns
 # the ordinary (results, report lines, failure count) tuple used by run_once.
@@ -250,6 +253,15 @@ def requested_config(a) -> dict:
     }
 
 
+def tour_time_limit(a, steps: float) -> float:
+    """Seconds a tour run is allowed. A stepped tour spends its dwell (plus a few seconds
+    to travel) on each step; a walked or run tour spends the step's length over the
+    engine's measured speed, whatever `--step` is."""
+    speed = TOUR_SPEEDS.get(getattr(a, "move", None))
+    pace = a.step / speed if speed else a.dwell + 3.0
+    return a.laps * steps * pace + 300
+
+
 def run_once(a, ctx: lib.Ctx) -> tuple[dict, list[str], int]:
     """Run one selected stress test and return its existing result/report pair."""
     manifest = None
@@ -313,10 +325,7 @@ def run_once(a, ctx: lib.Ctx) -> tuple[dict, list[str], int]:
             npts = len(pts)
             perimeter = sum(((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5 for i in range(len(pts)))
         steps = (perimeter / a.step if perimeter else npts * 20) + npts
-        # Walking or running to each point takes seconds of its own (not the dwell), so a
-        # walk tour's time limit is its pace, not the teleporting tour's dwell.
-        pace = {"walk": 8.0, "run": 4.0}.get(getattr(a, "move", None), a.dwell + 3.0)
-        est = a.laps * steps * pace + 300
+        est = tour_time_limit(a, steps)
         # Start outdoors in the tour's worldspace; the first step goes to the first waypoint.
         start = ["--cell", "Goodsprings", "--hour", f"{a.hour:g}"]
         print(f"tour: {npts} waypoints, about {steps:.0f} steps a lap, {a.laps} laps; run limit {est:.0f} s")

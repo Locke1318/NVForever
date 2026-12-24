@@ -551,7 +551,8 @@ fn tour(
 /// Advance a walking (or running) tour: face the next point, hold the movement keys, and
 /// count the point reached once the player's feet are within [`WALK_ARRIVE`] of it. A point
 /// not reached in [`WALK_TIMEOUT`] seconds (a blocked way, a wall between) is put on the
-/// player instead ([`land`]) and the tour goes on, so the run always ends.
+/// player instead ([`land`]) and the tour goes on, so the run always ends; where no ground
+/// is loaded the point is passed over, as the stepped tour does.
 #[allow(clippy::too_many_arguments)]
 fn walk_tour(
     now: f64,
@@ -581,8 +582,11 @@ fn walk_tour(
             intent.walk = t.route.motion == Motion::Walk;
             return;
         }
-        info!("stress tour: ({:.0}, {:.0}) not reached in {:.0} s; put on it", p[0], p[1], WALK_TIMEOUT);
-        land(phys, player, p);
+        if land(phys, player, p).is_none() {
+            info!("stress tour: no ground at ({:.0}, {:.0}); passed over", p[0], p[1]);
+        } else {
+            info!("stress tour: ({:.0}, {:.0}) not reached in {:.0} s; put on it", p[0], p[1], WALK_TIMEOUT);
+        }
     }
     intent.forward = 0.0;
     intent.right = 0.0;

@@ -136,6 +136,18 @@ class Move(unittest.TestCase):
         self.assertEqual(s.duration, 1800.0)
         self.assertIsNone(cli.parser().parse_args(["run", "soak"]).duration)
 
+    def test_a_walked_or_run_tour_time_limit_scales_with_the_step_and_the_speed(self):
+        walk = cli.parser().parse_args(["run", "tour", "--move", "walk", "--step", "1024"])
+        run = cli.parser().parse_args(["run", "tour", "--move", "run", "--step", "1024"])
+        big = cli.parser().parse_args(["run", "tour", "--move", "walk", "--step", "2048"])
+        # 1024 units at 86.8 units/s is about 11.8 s a step; at 344 units/s about 3 s.
+        self.assertAlmostEqual(cli.tour_time_limit(walk, 10), 10 * 1024 / 86.8 + 300)
+        self.assertAlmostEqual(cli.tour_time_limit(run, 10), 10 * 1024 / 344.0 + 300)
+        self.assertAlmostEqual(cli.tour_time_limit(big, 10), 2 * cli.tour_time_limit(walk, 10) - 300)
+        self.assertGreater(cli.tour_time_limit(walk, 10), 10 * 8.0 + 300)
+        tele = cli.parser().parse_args(["run", "tour", "--dwell", "1"])
+        self.assertAlmostEqual(cli.tour_time_limit(tele, 10), 10 * (1.0 + 3.0) + 300)
+
 
 class Trend(unittest.TestCase):
     def test_a_memory_trend_is_the_least_squares_slope_over_the_samples(self):
@@ -153,6 +165,14 @@ class Trend(unittest.TestCase):
         self.assertEqual(tour.memory_trend([{"t": 0, "working set": 1}]), {})
         one_time = tour.memory_trend([{"t": 5, "working set": 1}, {"t": 5, "working set": 2}])
         self.assertIsNone(one_time["working set"]["per_second"])
+
+    def test_a_drop_is_printed_with_a_minus_sign(self):
+        res = {"status": "ok", "laps_done": 1, "laps_asked": 1, "samples": 2, "frames": None, "peak": {},
+               "memory_trend": {"working set": {"first": 100 * 2**20, "last": 50 * 2**20, "change": -50 * 2**20,
+                                                "span_seconds": 10.0, "per_second": -5 * 2**20}},
+               "possible_leaks": {}, "crash_groups": [], "tail": []}
+        rows = [ln for ln in tour.report(res) if ln.startswith("| working set |")]
+        self.assertEqual(rows, ["| working set | 100 MB | 50 MB | -50 MB | 10 | -5242880 |"])
 
 
 class TildePath(unittest.TestCase):

@@ -41,7 +41,7 @@ OUTCOMES = {
     "containers opened": re.compile(r"menu: open Container\("),
     "loads (doors, steps beyond the loaded ground)": re.compile(r"loading screen down after"),
     "kills": re.compile(r"test aid: the player killed"),
-    "aid steps that failed": re.compile(r"NVF_PLAY_TEST_SCRIPT.*(?:failed|error|not found|cannot)", re.IGNORECASE),
+    "aid steps that failed": re.compile(r"NVF_PLAY_TEST_SCRIPT.*(?:failed|error|not found|cannot)", re.I),
 }
 
 
