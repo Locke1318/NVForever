@@ -159,7 +159,9 @@ killed Gibson's dogs.
     is known for it.
   - Once in Combat the others keep their own target and timers: the caller's death takes
     nothing from them. (They go Lost, `[CAUTION]`, only 15 s after none of them detects the
-    player, and the word leaves `[DANGER]` 10 s after the last detection, alert.md §2.)
+    player. The word goes by detection alone, alert.md §2: it leaves `[DANGER]` in any
+    moment none of the fighters detects the player [design, #9215]; in the original's runs
+    it never did, with the player in open view.)
 - Before, all that detected the player fought in the same round and the rest were alarmed in
   it, so an early kill left `[DANGER]` or `[CAUTION]` behind.
 - **Left as they were, not tried in the original**: a standing player, targets other than a
