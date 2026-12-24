@@ -2,9 +2,9 @@
 
 Priority: P3
 Needs: the base game, a job script and a short recording. Step 3 needs Tale of Two Wastelands and a save on Liberty Prime's march (MQ11).
-Spec: #8288; [idles.md §15](../../spec-notes/idles.md); `engine/nvforever/src/idles.rs` (`Playing::breaks_out`)
+Spec: #8288; [idles.md §15](../../spec-notes/idles.md); `engine/nvforever/src/idles.rs` (`drive`, `holds_in_place`)
 
-NVForever now: a package's end idle that poses the legs, asked for while its actor is already in combat, is not broken off by that combat, only by a new one, by walking on or by what stops any idle [hypothesis]. Any other idle that poses the legs is broken off by combat [design: owner 2026-10-31]. Whether the next package's walk breaks it off is the check of #9506.
+NVForever now: combat breaks off any idle that poses the legs, a package's end idle too, whether the fight was on when it was asked for or not [design: owner 2026-10-31]. Liberty Prime's gate idle does not pose his legs by our rule and plays out. Whether the next package's walk breaks an end idle off is the check of #9506.
 
 In the original:
 

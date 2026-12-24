@@ -221,9 +221,6 @@ pub struct Playing<C> {
     fresh: bool,
     /// Holds its actor in place until it ends ([`holds_in_place`]).
     pub holds: bool,
-    /// A package's end idle asked for while its actor was already in combat: that combat
-    /// does not break it off ([`Playing::breaks_out`]). Over once the combat is.
-    combat_known: bool,
     /// Whether a weapon action interrupts this first-person inspection.
     inspect: bool,
     /// A first-person gameplay overlay keeps the player's look when its camera track ends.
@@ -234,30 +231,6 @@ pub struct Playing<C> {
     pub seated: bool,
     /// The normalized source file, when this is an IDLE loaded from a file.
     file: Option<String>,
-}
-
-impl<C> Playing<C> {
-    /// Note, as it starts, whether its actor is in combat already. Only a package's end idle
-    /// that ends by itself counts: one that loops until replaced would hold its actor for
-    /// the whole fight.
-    fn note_combat(&mut self, in_combat: bool) {
-        self.combat_known = in_combat && self.source == IdleSource::PackageEnd && !self.play.endless();
-    }
-
-    /// Why its actor breaks out of this idle, which poses its legs, if it does (idles.md
-    /// §15): it `walks` somewhere, or it is `in_combat` [design: owner 2026-10-31]. The
-    /// combat a package's end idle was asked for in is no reason: Liberty Prime reaches the
-    /// last gate of his march fighting, his package's end idle is asked for there, and a
-    /// script stops the combat only afterwards (#8288) [hypothesis: that the original plays
-    /// it]. A combat that begins later is one.
-    fn breaks_out(&mut self, walks: bool, in_combat: bool) -> Option<&'static str> {
-        self.combat_known &= in_combat;
-        if walks {
-            Some("to walk")
-        } else {
-            (in_combat && !self.combat_known).then_some("for combat")
-        }
-    }
 }
 
 /// The idles of one rig: the one playing and, while that fades in, the one before it.
@@ -313,7 +286,7 @@ impl<C> IdleSlot<C> {
             self.prev = Some(old);
         }
         self.serial = self.serial.wrapping_add(1);
-        self.cur = Some(Playing { idle, group: None, source, owner, clip, play, serial: self.serial, fresh: true, holds: false, combat_known: false, inspect: false, gameplay_overlay: false, seated: false, file });
+        self.cur = Some(Playing { idle, group: None, source, owner, clip, play, serial: self.serial, fresh: true, holds: false, inspect: false, gameplay_overlay: false, seated: false, file });
         true
     }
 
@@ -1452,10 +1425,16 @@ pub fn drive(
         }
         // An idle that poses its actor's legs ends when the actor has somewhere to go
         // (`residents.rs`), or goes into combat (alerted, fighting or searching): it
-        // breaks out of it [design: owner 2026-10-31, idles.md §15], but for a package's
-        // end idle asked for in that combat (`Playing::breaks_out`).
+        // breaks out of it [design: owner 2026-10-31, idles.md §15].
         if let Some(c) = idle.0.cur.as_mut().filter(|c| c.holds && !c.play.ended()) {
-            if let Some(why) = c.breaks_out(holds.breaking.contains(&v.0), game.awareness.state(FormId(v.0)).in_combat()) {
+            let why = if holds.breaking.contains(&v.0) {
+                Some("to walk")
+            } else if game.awareness.state(FormId(v.0)).in_combat() {
+                Some("for combat")
+            } else {
+                None
+            };
+            if let Some(why) = why {
                 info!("idle hold: {} ({:08X}) breaks out of its idle {why}", game.data.name(FormId(v.0)), v.0);
                 c.play.stop();
             }
@@ -2043,13 +2022,11 @@ pub fn drive(
             }
             let bound = Arc::new(bound);
             let seated = on_furniture(game, actor.0);
-            let in_combat = game.awareness.state(actor).in_combat();
             let started = match slot {
                 Some(mut s) => {
                     let started = s.0.start_file(idle.0, source, owner, bound, play, file);
                     if let Some(c) = s.0.cur.as_mut() {
                         c.holds = holds;
-                        c.note_combat(in_combat);
                         if started {
                             c.seated = seated;
                         }
@@ -2061,7 +2038,6 @@ pub fn drive(
                     s.0.start_file(idle.0, source, owner, bound, play, file);
                     if let Some(c) = s.0.cur.as_mut() {
                         c.holds = holds;
-                        c.note_combat(in_combat);
                         c.seated = seated;
                     }
                     commands.entity(e).insert(s);
@@ -2622,33 +2598,6 @@ mod tests {
 
     fn play(length: f32, blend_in: f32, passes: Option<u32>) -> IdlePlay {
         IdlePlay::new(IdleKeys { length, loop_range: None, blend_in, blend_out: 0.25 }, passes)
-    }
-
-    /// #8288: the idle at a package's end, asked for in a fight, is not broken off by that
-    /// fight, only by a new one or by walking on; any other idle is, as is one that loops
-    /// until replaced.
-    #[test]
-    fn a_package_end_idle_asked_for_in_combat_plays_out_in_that_combat() {
-        let start = |source: IdleSource, passes: Option<u32>, in_combat: bool| {
-            let mut s: IdleSlot<u8> = IdleSlot::default();
-            s.start(5, source, None, 5, play(4.0, 0.2, passes));
-            let mut c = s.cur.take().unwrap();
-            c.note_combat(in_combat);
-            c
-        };
-        let mut c = start(IdleSource::PackageEnd, Some(1), true);
-        assert_eq!(c.breaks_out(false, true), None);
-        assert_eq!(c.breaks_out(true, true), Some("to walk"));
-        // The script stops the combat, and it fights again: a new combat.
-        assert_eq!(c.breaks_out(false, false), None);
-        assert_eq!(c.breaks_out(false, true), Some("for combat"));
-        // Asked for in peace: the fight breaks it off.
-        assert_eq!(start(IdleSource::PackageEnd, Some(1), false).breaks_out(false, true), Some("for combat"));
-        // Looping until replaced, or asked for by anything else.
-        assert_eq!(start(IdleSource::PackageEnd, None, true).breaks_out(false, true), Some("for combat"));
-        for source in [IdleSource::Script, IdleSource::PackageBegin, IdleSource::PackageChange, IdleSource::Speaker] {
-            assert_eq!(start(source, Some(1), true).breaks_out(false, true), Some("for combat"), "{source:?}");
-        }
     }
 
     fn weights(s: &IdleSlot<u8>) -> Vec<(u8, f32)> {

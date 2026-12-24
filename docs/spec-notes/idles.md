@@ -1097,20 +1097,9 @@ gestures, combat idles, cowering and stimpaks are not held: they end (or play on
 their actor moves, as before.
 
 **What else ends such an idle** [design]: combat (the actor alert, fighting or
-searching: it breaks out at once, but for the case below); `StopIdle` / `ForceStopIdle`;
-another idle asked for (it replaces it); a stagger (the hit reaction plays over it and
-holds the actor anyway). A conversation that does not move holds the actor anyway, and its
-dialogue idles play.
-
-**A package's end idle asked for in combat** (#8288) is not broken off by that combat
-[hypothesis]. At the last gate of Liberty Prime's march (Tale of Two Wastelands, MQ11LD)
-the package 0x0A078828 ends with `LPpylonShake` (0x0008F7BD), and the script that stops his
-combat does so only after the idle was asked for [observed: the plugins' records, #8289]:
-broken off at once, the idle would never show. It is noted when the idle starts and is over
-when that combat ends, so a new fight breaks it off; so does walking on, as before. An end
-idle that loops until it is replaced is left out [design: it would hold its actor for the
-whole fight]. Observer check
-[8288-package-end-idle-in-combat](../handoff/observer-checks/8288-package-end-idle-in-combat.md).
+searching: it breaks out at once); `StopIdle` / `ForceStopIdle`; another idle asked for
+(it replaces it); a stagger (the hit reaction plays over it and holds the actor anyway).
+A conversation that does not move holds the actor anyway, and its dialogue idles play.
 
 [design] The script catalogue accepts `ref.StopIdle [idleForm:form]` for the call shape
 reported in #3580. With or without the optional form, NVForever queues an actor-wide
@@ -1120,6 +1109,15 @@ stop using the existing idle stop path.
 <name> (<ref>) stands while its idle shows`, `idle hold: <name> (<ref>) breaks out of its
 idle to walk` (or `for combat`) and `idle hold: <name> (<ref>) may walk again: its idle
 has gone`. Smoke `idle-hold-oliver`.
+
+**Liberty Prime's gate idle** (#8288; Tale of Two Wastelands, MQ11LD). At the last gate of
+his march the package 0x0A078828 ends with `LPpylonShake` (0x0008F7BD), asked for while he
+is still in combat. In NVForever it is not held (no `, its legs held` in its line), so
+combat does not break it off: he walked on 15.7 s after it began, the clip's length
+[observed in NVForever, 2026-12-24, smoke `ttw-prime-gate-idle-in-combat`]. Whether the
+original lets a package's end idle that *does* pose the legs play on through the combat it
+was asked for in is open: observer check
+[8288-package-end-idle-in-combat](../handoff/observer-checks/8288-package-end-idle-in-combat.md).
 
 ## 16. Activating: the drinking idles (issue #2349, 2026-11-14)
 
