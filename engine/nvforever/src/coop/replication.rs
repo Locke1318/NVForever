@@ -2715,7 +2715,7 @@ pub(super) fn blasts_in(
                 sounds.write(nvf_play::sfx::PlaySound { sound, at: Some(b.pos) });
             }
             // The dirt it throws up, on this game's own ground; none where it throws up water.
-            let (ExplosionLook::Own, Some(p), Some(s), Some(set)) = (look, phys.as_deref_mut(), sfx.as_deref(), e.impact_dataset) else { continue };
+            let (nvf_play::combat::ExplosionLook::Own, Some(p), Some(s), Some(set)) = (look, phys.as_deref_mut(), sfx.as_deref(), e.impact_dataset) else { continue };
             if let Some(hit) = nvf_play::combat::RemoteImpact::blast_ground(p, s, set, b.pos) {
                 debug!("replication: explosion {id} of another game strikes the ground here at {:?}: impact {}", hit.point, hit.impact);
                 impacts.write(hit);
