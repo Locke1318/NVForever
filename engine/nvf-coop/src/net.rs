@@ -64,6 +64,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::acts::{self, Act, Receiver as ActsReceiver, Who};
 use crate::guard::{FormCheck, Guard, Kind, Rate, Reason, Rule, Stats, Verdict};
 use crate::item_use::{self, ItemUse, Receiver as ItemUseReceiver, Sender as ItemUseSender};
 use crate::rel::{Frame, Reliable, ITEM_MAX, PACKET_BUDGET};
@@ -180,6 +181,9 @@ pub const VOICE_EVENTS_MAX: usize = 256;
 pub const ITEM_USE_EVENTS_MAX: usize = 64;
 /// Optional early-reward events waiting for the game at most; the oldest are dropped first [design].
 pub const REWARD_EARLY_EVENTS_MAX: usize = 64;
+/// Packets of acts ([`crate::acts`]) waiting for the game at most; the oldest are dropped
+/// first [design].
+pub const ACTS_EVENTS_MAX: usize = 64;
 
 /// Where a player is: an interior cell, or a worldspace (exterior), by FormID in the
 /// game's load order. Both games must run the same load order for the IDs to agree.
@@ -806,6 +810,9 @@ pub enum Msg {
     /// Early quest completion reward ([`crate::reward_early`]), optional kind-32 lane
     /// (feature `8652`, host-only): sent in [`COPIES`] copies to guests that negotiated the lane.
     RewardEarly(RewardEarly),
+    /// What some actors did ([`crate::acts`]), optional kind-32 lane: the host's NPCs' to
+    /// each guest near them, and a player's to every other player.
+    Acts(Vec<Act>),
 }
 
 impl Msg {
@@ -841,6 +848,7 @@ impl Msg {
             Msg::CodemodUnreliable { .. } => Kind::CodemodUnreliable,
             Msg::ItemUse(_) => Kind::ItemUse,
             Msg::RewardEarly(_) => Kind::RewardEarly,
+            Msg::Acts(_) => Kind::Acts,
         }
     }
 }
@@ -941,8 +949,11 @@ pub enum Event {
     /// [`Session::relay_item_use`].
     ItemUse(ItemUse),
     /// An early quest completion reward from the host on the optional kind-32 lane (guests
-    /// only; burst copies deduplicated on `(quest, stage)`).
+    /// only; burst copies deduplicated on `(quest, award)`).
     RewardEarly(RewardEarly),
+    /// What some actors did, each act taken once: from the host (`from` 0), or on the host
+    /// from guest `from`, whose own player's they are (the other guests have been told).
+    Acts { from: u8, acts: Vec<Act> },
 }
 
 impl Event {
@@ -953,7 +964,7 @@ impl Event {
             Event::Welcomed(id) | Event::Lost(id) | Event::Back(id) | Event::Left(id) => Some(*id),
             Event::Joined { id, .. } | Event::State { id, .. } | Event::Look { id, .. } | Event::Named { id, .. } | Event::Reliable { id, .. } | Event::RelReset { id } | Event::Restarted { id } | Event::CodemodUnreliable { id, .. } => Some(*id),
             Event::Incompatible(_) | Event::JoinRejected(_) | Event::Refused | Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone | Event::Kicked { .. } => Some(0),
-            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::RewardEarly(_) => None,
+            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Acts { .. } | Event::RewardEarly(_) => None,
         }
     }
 
@@ -1156,6 +1167,8 @@ pub struct Session {
     item_use_in: ItemUseReceiver,
     /// The optional early-reward lane: burst-copy deduplication on heard host messages (guest only).
     reward_early_in: RewardEarlyReceiver,
+    /// The optional lane of acts: each act heard is taken once.
+    acts_in: ActsReceiver,
 }
 
 impl Session {
@@ -1222,6 +1235,7 @@ impl Session {
             item_use_out: ItemUseSender::default(),
             item_use_in: ItemUseReceiver::default(),
             reward_early_in: RewardEarlyReceiver::default(),
+            acts_in: ActsReceiver::default(),
         }
     }
 
@@ -1238,6 +1252,7 @@ impl Session {
         self.host_build = None;
         self.item_use_in.clear();
         self.reward_early_in.clear();
+        self.acts_in.clear();
         self.world.hit_copies.clear();
         *candidates = vec![to];
         *host = Some(to);
@@ -1690,6 +1705,29 @@ impl Session {
         true
     }
 
+    /// What some of the host's NPCs did, to guest `to` if it negotiated the lane ([`COPIES`]
+    /// times; host only). Sent before the poses that count them.
+    pub fn send_npc_acts(&self, to: u8, acts: &[Act]) {
+        if !self.is_host() {
+            return;
+        }
+        let Some(addr) = self.peers.iter().find(|p| p.id == to).and_then(|p| p.addr) else { return };
+        for chunk in acts.chunks(acts::PER_PACKET) {
+            let msg = Msg::Acts(chunk.to_vec());
+            for _ in 0..COPIES {
+                self.sock_send(&msg, addr);
+            }
+        }
+    }
+
+    /// This player's own newest attack, its state's `count`th: to the host, or from the host
+    /// to every guest that negotiated the lane ([`COPIES`] times). Sent before the state
+    /// that counts it.
+    pub fn send_own_attack(&self, count: u16, attack: acts::Attack) {
+        let Some(id) = self.id() else { return };
+        self.to_all_copies(&Msg::Acts(vec![Act { who: Who::Player(id), count, what: acts::What::Attack(attack) }]));
+    }
+
     /// Guest `except`'s door [`Event::Door`], once the game's own checks passed: to every
     /// other guest ([`COPIES`] times; host only).
     pub fn relay_door(&mut self, except: u8, reference: u32, open: bool) {
@@ -1794,6 +1832,7 @@ impl Session {
                 self.host_agreement = None;
                 self.item_use_in.clear();
                 self.reward_early_in.clear();
+                self.acts_in.clear();
                 self.world.hit_copies.clear();
                 self.events.push(Event::HostLost);
             }
@@ -2015,6 +2054,9 @@ impl Session {
         if matches!(msg, Msg::RewardEarly(_)) && !self.supports(to, features::REWARD_EARLY) {
             return;
         }
+        if matches!(msg, Msg::Acts(_)) && !self.supports(to, features::ACTS) {
+            return;
+        }
         let bytes = encode(msg);
         let known = |a: SocketAddr| known_addr(&self.role, &self.peers, a);
         tally(&mut self.sent.borrow_mut(), to, bytes.len() as u64 + UDP_OVERHEAD, known);
@@ -2058,12 +2100,21 @@ impl Session {
         self.peers.iter().find(|p| p.addr == Some(from)).map(|p| p.id)
     }
 
+    /// The acts of a packet not heard before, for the game.
+    fn heard_acts(&mut self, from: u8, acts: Vec<Act>, now: Instant) {
+        let acts = self.acts_in.take(acts, now);
+        if !acts.is_empty() {
+            self.push_event(Event::Acts { from, acts });
+        }
+    }
+
     /// Note an event for the game (module notes: bounded).
     fn push_event(&mut self, e: Event) {
         // A player that left starts its voice and item-use runs from the start when it comes back.
         if let Event::Left(id) = &e {
             self.voice_in.forget(*id);
             self.item_use_in.forget(*id);
+            self.acts_in.forget(*id);
         }
         if let Event::State { id, .. } | Event::Look { id, .. } = &e {
             let (id, state) = (*id, matches!(e, Event::State { .. }));
@@ -2109,6 +2160,16 @@ impl Session {
             let held = self.events.iter().filter(|o| matches!(o, Event::RewardEarly(_))).count();
             if held >= REWARD_EARLY_EVENTS_MAX {
                 if let Some(i) = self.events.iter().position(|o| matches!(o, Event::RewardEarly(_))) {
+                    self.events.remove(i);
+                    self.events_dropped += 1;
+                }
+            }
+        }
+        // Nor do the acts, whose attacks are counted in the poses and states anyway.
+        if matches!(e, Event::Acts { .. }) {
+            let held = self.events.iter().filter(|o| matches!(o, Event::Acts { .. })).count();
+            if held >= ACTS_EVENTS_MAX {
+                if let Some(i) = self.events.iter().position(|o| matches!(o, Event::Acts { .. })) {
                     self.events.remove(i);
                     self.events_dropped += 1;
                 }
@@ -2205,6 +2266,7 @@ impl Session {
                     // A game started again numbers its voice and item-use runs from 0, so the order checks forget the old run.
                     self.voice_in.forget(id);
                     self.item_use_in.forget(id);
+                    self.acts_in.forget(id);
                     self.push_event(Event::RelReset { id });
                     if restarted {
                         self.push_event(Event::Restarted { id });
@@ -2421,6 +2483,18 @@ impl Session {
                     self.push_event(Event::ItemUse(u));
                 }
             }
+            // Checked by the guard (its own player's attacks, rate); copies end here. The rest
+            // go on to the other guests at once, as the state that counts them does, or that
+            // state would get there first.
+            Msg::Acts(acts) => {
+                if let Some(from) = peer {
+                    let acts = self.acts_in.take(acts, now);
+                    if !acts.is_empty() {
+                        self.relay_from(from, &Msg::Acts(acts.clone()));
+                        self.push_event(Event::Acts { from, acts });
+                    }
+                }
+            }
         }
     }
 
@@ -2531,6 +2605,7 @@ impl Session {
                 self.host_agreement = None;
                 self.item_use_in.clear();
                 self.reward_early_in.clear();
+                self.acts_in.clear();
                 self.world.hit_copies.clear();
                 for p in std::mem::take(&mut self.peers) {
                     self.push_event(Event::Left(p.id));
@@ -2558,6 +2633,7 @@ impl Session {
                 self.pending_welcome = None;
                 self.host_agreement = None;
                 self.item_use_in.clear();
+                self.acts_in.clear();
                 self.world.hit_copies.clear();
                 if id.is_some() {
                     *host_lost = true;
@@ -2624,6 +2700,7 @@ impl Session {
                 self.pending_welcome = None;
                 self.item_use_in.clear();
                 self.reward_early_in.clear();
+                self.acts_in.clear();
                 self.world.hit_copies.clear();
                 *asked = true;
                 *last_hello = None;
@@ -2713,6 +2790,8 @@ impl Session {
                         // (nothing of it went yet).
                         if was.is_some() {
                             self.rel = Reliable::new();
+                            // A host started again counts its NPCs' acts from the start.
+                            self.acts_in.forget_npcs(now);
                         }
                         self.host_epoch = Some(epoch);
                         self.push_event(Event::RelReset { id: 0 });
@@ -2809,6 +2888,11 @@ impl Session {
                 if self.reward_early_in.take(&r, now) {
                     self.push_event(Event::RewardEarly(r));
                 }
+            }
+            // From the host: its NPCs' acts, and the other players' (never this one's).
+            Msg::Acts(mut acts) => {
+                acts.retain(|a| me.is_none_or(|id| a.who != Who::Player(id)));
+                self.heard_acts(0, acts, now);
             }
             // A guest's messages, for the host only; the host's restart is taken above.
             Msg::Incompatible { .. } | Msg::Hello { .. } | Msg::Ping | Msg::Restarting => {}
@@ -3253,6 +3337,17 @@ impl Link {
         self.with(|s| s.send_reward_early(reward))
     }
 
+    /// [`Session::send_npc_acts`].
+    pub fn send_npc_acts(&self, to: u8, acts: &[Act]) {
+        self.with(|s| s.send_npc_acts(to, acts));
+    }
+
+    /// [`Session::send_own_attack`].
+    pub fn send_own_attack(&self, count: u16, attack: acts::Attack) {
+        self.with(|s| s.send_own_attack(count, attack));
+    }
+
+
     /// [`Session::relay_door`].
     pub fn relay_door(&self, except: u8, reference: u32, open: bool) {
         self.with(|s| s.relay_door(except, reference, open));
@@ -3629,6 +3724,14 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
                 b.extend_from_slice(&body);
             }
         }
+        Msg::Acts(acts) => {
+            if let Some(body) = acts::encode(acts) {
+                b.push(32);
+                b.extend_from_slice(&features::ACTS.to_le_bytes());
+                b.extend_from_slice(&(body.len() as u16).to_le_bytes());
+                b.extend_from_slice(&body);
+            }
+        }
         Msg::Actors { seq, ms, poses } => {
             b.push(31);
             b.extend_from_slice(&seq.to_le_bytes());
@@ -3895,6 +3998,7 @@ pub(crate) fn decode(b: &[u8]) -> Option<Msg> {
                 (features::RESTART, []) => Msg::Restarting,
                 (features::ITEM_USE, body) => Msg::ItemUse(item_use::decode(body)?),
                 (features::REWARD_EARLY, body) => Msg::RewardEarly(reward_early::decode(body)?),
+                (features::ACTS, body) => Msg::Acts(acts::decode(body)?),
                 _ => return None,
             };
             r.0 = &[];
@@ -4085,6 +4189,7 @@ mod tests {
             Msg::ItemUse(ItemUse { player: 0, seq: u16::MAX, kind: item_use::use_kind::INJECT }),
             Msg::RewardEarly(RewardEarly { quest: 0x0010_4C1D, award: 100, xp: 250, caps: 50 }),
             Msg::RewardEarly(RewardEarly { quest: 0x0010_4C1E, award: 101, xp: 0, caps: 10 }),
+            Msg::Acts(vec![Act { who: Who::Npc(0x0010_A2B3), count: 300, what: acts::What::Reload { round: true } }]),
             Msg::Bye { id: 3 },
             Msg::Restarting,
         ] {
