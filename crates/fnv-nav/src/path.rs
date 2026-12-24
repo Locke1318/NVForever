@@ -261,8 +261,8 @@ const REVERSE_CHECK_AFTER: usize = 10_000;
 const REVERSE_CHECK_CAP: usize = 4_096;
 /// Routes planned again in one search after a leg not found, at most [design].
 const REPLANS: usize = 16;
-/// Of those, after the leg to the goal, when the ground around the goal is too large to
-/// tell which doors lead to it ([`GOAL_SIDE_CAP`]): each may cost a search of a whole area
+/// Of those, after the leg to the goal: each may cost a search of a whole area where the
+/// ground around the goal is too large to tell which doors lead to it ([`GOAL_SIDE_CAP`])
 /// [design, #9338].
 const GOAL_REPLANS: usize = 4;
 /// The ground around the goal looked through backwards for the doors that lead there,
@@ -828,6 +828,8 @@ impl NavGraph {
             let mut walked = WalkedLegs::new();
             let mut excluded: Vec<LoadDoor> = Vec::new();
             let mut entries: Vec<LoadDoor> = Vec::new();
+            // Doors into the goal's area that do not lead to the goal: left out for good.
+            let mut useless: Vec<LoadDoor> = Vec::new();
             let (mut tries, mut last_tries, mut by_entry) = (0, 0, false);
             let mut expanded = 0usize;
             loop {
@@ -837,6 +839,7 @@ impl NavGraph {
                     }
                     by_entry = true;
                     excluded = std::mem::take(&mut entries);
+                    excluded.extend(&useless);
                     continue;
                 };
                 let mut chain: Vec<(u32, Via)> = Vec::new();
@@ -899,18 +902,20 @@ impl NavGraph {
                     ((NONE, _), None) => return Err(PathError::Unreachable { expanded }),
                     ((NONE, _), Some(entry)) => {
                         last_tries += 1;
-                        excluded.push(entry);
+                        useless.push(entry);
                         // All that leads to the goal on the ground, when it is not too
-                        // much: only a door that arrives there is worth a route.
-                        match self.behind(None, goal, p, false, &door_endpoints, GOAL_SIDE_CAP) {
-                            Some(side) => {
+                        // much: only a door that arrives there is worth a route. Looked
+                        // for once: the doors are the same after another failed leg.
+                        if last_tries == 1 {
+                            if let Some(side) = self.behind(None, goal, p, false, &door_endpoints, GOAL_SIDE_CAP) {
                                 let into = self.incoming_doors_by_area.get(&self.area[goal as usize]).map_or(&[][..], Vec::as_slice);
-                                let useless: Vec<LoadDoor> = into.iter().copied().filter(|&(f, i)| !side.contains(&self.doors[&f][i].to) && !excluded.contains(&(f, i))).collect();
-                                excluded.extend(useless);
+                                useless.extend(into.iter().copied().filter(|&(f, i)| (f, i) != entry && !side.contains(&self.doors[&f][i].to)));
                             }
-                            None if last_tries >= GOAL_REPLANS => return Err(PathError::Unreachable { expanded }),
-                            None => {}
                         }
+                        if last_tries >= GOAL_REPLANS {
+                            return Err(PathError::Unreachable { expanded });
+                        }
+                        excluded.extend(&useless);
                     }
                     (_, Some(entry)) if by_entry => excluded.push(entry),
                     (d, entry) => {
