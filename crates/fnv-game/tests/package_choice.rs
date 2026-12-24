@@ -379,6 +379,11 @@ fn a_package_of_hour_0_and_no_duration_is_the_night_pick() {
     set(&mut g, G_HOUR, 0.98);
     assert_eq!(g.evaluate_package(n), Some(id(P_MIDNIGHT)));
     assert!(g.package_none_notes.is_empty() && !g.package_refusals.contains_key(&n));
+    // Asking what it would choose is no choice: nothing is noted.
+    set(&mut g, G_SWITCH, 0.0);
+    assert_eq!(g.select_package(n), None);
+    assert!(g.package_none_notes.is_empty() && !g.package_refusals.contains_key(&n));
+    set(&mut g, G_SWITCH, 1.0);
     // Under way it goes on past the hour with nothing else valid, as any other window.
     set(&mut g, G_HOUR, 1.02);
     assert_eq!(g.evaluate_package(n), Some(id(P_MIDNIGHT)));

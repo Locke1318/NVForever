@@ -262,6 +262,12 @@ impl<'a> Game<'a> {
     ///   no package of his list applies, and Lucas Simms' script (Fallout 3's and TTW's
     ///   alike) has Burke shoot him only once Burke's GetSitting reads 0; issue #2235].
     pub fn select_package(&mut self, actor: FormId) -> Option<FormId> {
+        self.select_package_with_refusals(actor).0
+    }
+
+    /// [`Game::select_package`], and the packages of the list it turned down before the
+    /// chosen one, with why.
+    fn select_package_with_refusals(&mut self, actor: FormId) -> (Option<FormId>, Vec<(FormId, PackageCheck)>) {
         let now = self.world.calendar().map(|c| c.days_passed as f64).unwrap_or(0.0);
         let clock = self.time;
         if let Some(e) = self.extra.get_mut(&actor) {
@@ -285,8 +291,7 @@ impl<'a> Game<'a> {
             }
         }
         if let Some(p) = self.extra.get(&actor).and_then(|e| e.script_package) {
-            self.note_no_package(actor, None);
-            return Some(p);
+            return (Some(p), Vec::new());
         }
         let list = self.package_list(actor);
         // The conditions may ask for the actor's current package (GetIsCurrentPackage):
@@ -324,14 +329,13 @@ impl<'a> Game<'a> {
             }
         };
         self.choosing_package.pop();
-        let chosen = valid.or(kept);
-        self.note_no_package(actor, chosen.is_none().then_some(refused));
-        chosen
+        (valid.or(kept), refused)
     }
 
     /// Keep for the engine's log why a choice left `actor` without a package: `refused`,
     /// each package of its list with the reason ([`Game::package_none_notes`]); `None`
-    /// when it chose one. Noted again only once the reasons are others (#9863).
+    /// when it chose one. Only for a choice that is carried out, not for one that asks
+    /// what would be chosen ([`Game::would_choose`]). Noted again only once the reasons are others (#9863).
     fn note_no_package(&mut self, actor: FormId, refused: Option<Vec<(FormId, PackageCheck)>>) {
         match refused.filter(|r| !r.is_empty()) {
             Some(refused) => {
@@ -574,7 +578,8 @@ impl<'a> Game<'a> {
     /// [`crate::game::GameConfig::package_interval`] the package is not started (its
     /// begin result script, OnPackageStart); the runner's `package` input stands in.
     pub fn evaluate_package(&mut self, actor: FormId) -> Option<FormId> {
-        let p = self.select_package(actor);
+        let (p, refused) = self.select_package_with_refusals(actor);
+        self.note_no_package(actor, p.is_none().then_some(refused));
         self.set_package(actor, p);
         self.extra.get(&actor).and_then(|e| e.current_package)
     }
