@@ -8,6 +8,7 @@ name = "Deutsch"
 [words]
 "Enter: Save   Esc: Cancel" = "Eingabe: Speichern   Esc: Abbrechen"
 "Esc: Cancel" = "Esc: Abbrechen"
+"Left/Right: Adjust   Enter: Accept   Esc: Cancel" = "Links/Rechts: Anpassen   Eingabe: Übernehmen   Esc: Abbrechen"
 "Left/Right: Adjust   Enter: Accept   R: Default   Esc: Cancel" = "Links/Rechts: Anpassen   Eingabe: Übernehmen   R: Standard   Esc: Abbrechen"
 "Mod Configuration ({count})" = "Mod-Konfiguration ({count})"
 "Press a control..." = "Steuerungstaste drücken..."

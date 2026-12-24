@@ -102,6 +102,8 @@ pub struct McmJsonVar {
     pub num_var: Option<String>,
     /// Default numeric value.
     pub default: f64,
+    /// True when the JSON entry explicitly provided a finite `"default"` value.
+    pub has_default: bool,
 }
 
 /// Optional change callback (`call`) invoked after a setting is modified [hypothesis].
@@ -125,6 +127,16 @@ pub struct McmJsonOption {
     pub strings: Vec<String>,
     pub vars: Vec<McmJsonVar>,
     pub call: Option<McmJsonCall>,
+}
+
+impl McmJsonOption {
+    /// Explicit finite numeric default declared on the option's primary variable binding, if any.
+    pub fn explicit_default(&self) -> Option<f64> {
+        self.vars
+            .first()
+            .filter(|v| v.has_default && v.default.is_finite())
+            .map(|v| v.default)
+    }
 }
 
 /// One submenu (`submenus.<id>`) in a `Data/MCM/*.json` file [hypothesis].
@@ -360,6 +372,9 @@ pub fn parse_mcm_json(json_text: &str, translations: &BTreeMap<String, String>) 
                                 ui_trait: json_str(vo.get("uiTrait")),
                                 num_var: json_str(vo.get("numVar")),
                                 default: json_f64(vo.get("default"), 0.0),
+                                has_default: vo
+                                    .get("default")
+                                    .is_some_and(|v| json_f64_raw(Some(v), f64::NAN).is_finite()),
                             });
                         }
                     }
@@ -1307,6 +1322,7 @@ mod tests {
             ui_trait: None,
             num_var: None,
             default: 0.0,
+            has_default: false,
         };
 
         // Safe relative names (including subfolders with `/` or `\`) are accepted.

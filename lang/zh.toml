@@ -7,6 +7,7 @@ name = "简体中文"
 [words]
 "Enter: Save   Esc: Cancel" = "Enter：保存   Esc：取消"
 "Esc: Cancel" = "Esc：取消"
+"Left/Right: Adjust   Enter: Accept   Esc: Cancel" = "左/右：调整   Enter：确认   Esc：取消"
 "Left/Right: Adjust   Enter: Accept   R: Default   Esc: Cancel" = "左/右：调整   Enter：确认   R：默认   Esc：取消"
 "Mod Configuration ({count})" = "模组配置（{count}）"
 "Press a control..." = "请按下一个按键……"

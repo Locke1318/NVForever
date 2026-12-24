@@ -8,6 +8,7 @@ name = "Français"
 [words]
 "Enter: Save   Esc: Cancel" = "Entrée : Enregistrer   Échap : Annuler"
 "Esc: Cancel" = "Échap : Annuler"
+"Left/Right: Adjust   Enter: Accept   Esc: Cancel" = "Gauche/Droite : Ajuster   Entrée : Accepter   Échap : Annuler"
 "Left/Right: Adjust   Enter: Accept   R: Default   Esc: Cancel" = "Gauche/Droite : Ajuster   Entrée : Accepter   R : Par défaut   Échap : Annuler"
 "Mod Configuration ({count})" = "Configuration des mods ({count})"
 "Press a control..." = "Appuyez sur une touche..."

@@ -214,9 +214,51 @@ pub struct ScaleDraft {
     pub json_target: Option<(usize, usize, usize)>,
     /// If editing a bounded numeric WASM Code Mod setting directly.
     pub codemod_target: Option<CodeModScaleTarget>,
+    /// Default value to reset the active slider to when pressing `R` (JSON / Code Mod sliders).
+    /// Always `None` for Legacy MCM sliders, which query the mod script via `_DefaultScale`.
+    pub default_value: Option<f64>,
+    /// True after `McmDriver::default_scale` has been sent and before the MCM script replies.
+    pub awaiting_default: bool,
 }
 
 impl ScaleDraft {
+    /// Whether pressing `R` in the slider modal can reset to a default.
+    pub fn has_default(&self) -> bool {
+        self.default_value.is_some() || (self.json_target.is_none() && self.codemod_target.is_none())
+    }
+
+    /// Clamp and snap `raw` to `[min, max]` and the active slider's step and decimals.
+    fn snap_value(&self, idx: usize, raw: f64) -> Option<f64> {
+        let idx = idx.min(2);
+        let lo = self.mins[idx];
+        let hi = self.maxs[idx];
+        let clamped = safe_clamp(raw, lo, hi)?;
+        let inc = self.increments[idx];
+        let snapped = if inc.is_finite() && inc > 0.0 {
+            lo + ((clamped - lo) / inc).round() * inc
+        } else {
+            clamped
+        };
+        let dec = self.decimals[idx].min(4);
+        let factor = 10_f64.powi(i32::from(dec));
+        let rounded = (snapped * factor).round() / factor;
+        safe_clamp(rounded, lo, hi)
+    }
+
+    /// Reset the active slider to `default_value`, clamped and snapped to bounds/step.
+    /// Returns `true` if a default was applied.
+    pub fn reset_to_default(&mut self) -> bool {
+        let Some(raw) = self.default_value else {
+            return false;
+        };
+        if let Some(val) = self.snap_value(self.active_slider, raw) {
+            self.values[self.active_slider.min(2)] = val;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Step the active slider safely; returns without panicking if bounds or increment are invalid.
     pub fn step(&mut self, dir: f64) {
         if !dir.is_finite() {
@@ -247,6 +289,18 @@ impl ScaleDraft {
         current: f64,
         target: (usize, usize, usize),
     ) -> Option<Self> {
+        Self::try_from_json_with_default(title, suffix, scale, current, target, None)
+    }
+
+    /// Like [`Self::try_from_json`], carrying an optional explicit default for `R: Default`.
+    pub fn try_from_json_with_default(
+        title: &str,
+        suffix: &str,
+        scale: &McmJsonScale,
+        current: f64,
+        target: (usize, usize, usize),
+        default_value: Option<f64>,
+    ) -> Option<Self> {
         if !scale.is_valid() {
             return None;
         }
@@ -265,6 +319,8 @@ impl ScaleDraft {
             suffix: suffix.to_owned(),
             json_target: Some(target),
             codemod_target: None,
+            default_value: default_value.filter(|v| v.is_finite()),
+            awaiting_default: false,
         })
     }
 
@@ -276,14 +332,14 @@ impl ScaleDraft {
         setting: &ConfigKey,
         current_raw: &str,
     ) -> Option<Self> {
-        let (is_int, min, max, cur, default_step, default_dec) = match (&setting.default, &setting.min, &setting.max) {
+        let (is_int, default_val, min, max, cur, default_step, default_dec) = match (&setting.default, &setting.min, &setting.max) {
             (ConfigValue::Int(d), Some(ConfigValue::Int(lo)), Some(ConfigValue::Int(hi))) => {
                 let c = current_raw.trim().parse::<i64>().unwrap_or(*d) as f64;
-                (true, *lo as f64, *hi as f64, c, 1.0, 0u8)
+                (true, *d as f64, *lo as f64, *hi as f64, c, 1.0, 0u8)
             }
             (ConfigValue::Float(d), Some(ConfigValue::Float(lo)), Some(ConfigValue::Float(hi))) => {
                 let c = current_raw.trim().parse::<f64>().unwrap_or(*d);
-                (false, *lo, *hi, c, 0.1, 2u8)
+                (false, *d, *lo, *hi, c, 0.1, 2u8)
             }
             _ => return None,
         };
@@ -317,6 +373,8 @@ impl ScaleDraft {
                 key: key.to_owned(),
                 is_int,
             }),
+            default_value: default_val.is_finite().then_some(default_val),
+            awaiting_default: false,
         })
     }
 }
@@ -779,12 +837,13 @@ pub(super) fn activate_selected_option(
                             }
                             McmOptionType::ScaleInt | McmOptionType::ScaleFloat => {
                                 let sc = opt.scale.clone().unwrap_or_default();
-                                if let Some(draft) = ScaleDraft::try_from_json(
+                                if let Some(draft) = ScaleDraft::try_from_json_with_default(
                                     &opt.title,
                                     &opt.suffix,
                                     &sc,
                                     cur,
                                     (json_index, sm_idx, state.selected_option),
+                                    opt.explicit_default(),
                                 ) {
                                     state.scale_draft = Some(draft);
                                     state.focus = NativeMcmFocus::ScaleModal;
@@ -1202,14 +1261,12 @@ fn draw_scale_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, sca
             let shade = if i == scale.active_slider { Shade::Bright } else { Shade::Dim };
             sm_text(box_root, &f.entry, &val_str, 18.0, y + 26.0, color(shade));
         }
-        sm_text(
-            box_root,
-            &f.small,
-            tr("Left/Right: Adjust   Enter: Accept   R: Default   Esc: Cancel"),
-            18.0,
-            height - 20.0,
-            color(Shade::Dim),
-        );
+        let hint = if scale.has_default() {
+            tr("Left/Right: Adjust   Enter: Accept   R: Default   Esc: Cancel")
+        } else {
+            tr("Left/Right: Adjust   Enter: Accept   Esc: Cancel")
+        };
+        sm_text(box_root, &f.small, hint, 18.0, height - 20.0, color(Shade::Dim));
     });
 }
 
@@ -1450,9 +1507,19 @@ pub(super) fn sync_native_mcm(
     }
 
     // Sync legacy modals opened by a mod script (_ShowScale == 2 / _ShowList == 2)
-    if let Some(sm) = &state.legacy_snapshot.scale_modal {
-        if state.scale_draft.is_none() {
-            state.scale_draft = Some(ScaleDraft {
+    let st = &mut *state;
+    if let Some(sm) = &st.legacy_snapshot.scale_modal {
+        if let Some(draft) = st.scale_draft.as_mut() {
+            if draft.awaiting_default
+                && draft.json_target.is_none()
+                && draft.codemod_target.is_none()
+                && !st.legacy_snapshot.default_scale_pending
+            {
+                draft.values = sm.values;
+                draft.awaiting_default = false;
+            }
+        } else {
+            st.scale_draft = Some(ScaleDraft {
                 title: sm.title.clone(),
                 multi: sm.multi,
                 scales: sm.scales,
@@ -1466,8 +1533,10 @@ pub(super) fn sync_native_mcm(
                 suffix: sm.suffix.clone(),
                 json_target: None,
                 codemod_target: None,
+                default_value: None,
+                awaiting_default: false,
             });
-            state.focus = NativeMcmFocus::ScaleModal;
+            st.focus = NativeMcmFocus::ScaleModal;
         }
     }
     if let Some(lm) = &state.legacy_snapshot.list_modal {
@@ -1601,8 +1670,10 @@ pub(super) fn handle_input(
         }
         if let Some(draft) = state.scale_draft.as_mut() {
             if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) {
+                draft.awaiting_default = false;
                 draft.step(-1.0);
             } else if keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) {
+                draft.awaiting_default = false;
                 draft.step(1.0);
             } else if keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) && draft.scales > 1 {
                 draft.active_slider = draft.active_slider.saturating_sub(1);
@@ -1612,9 +1683,16 @@ pub(super) fn handle_input(
                 if draft.json_target.is_none() && draft.codemod_target.is_none() {
                     if let Some(g) = game.as_deref_mut() {
                         McmDriver::default_scale(g);
+                        draft.awaiting_default = true;
                     }
+                } else {
+                    draft.reset_to_default();
                 }
             } else if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space]) {
+                // Wait for a pending legacy MCM _DefaultScale reply rather than committing a stale value.
+                if draft.awaiting_default {
+                    return false;
+                }
                 let committed = state.scale_draft.take().unwrap();
                 if let Some((ji, smi, oi)) = committed.json_target {
                     if let (Some(g), Some(jm)) = (game.as_deref_mut(), state.json_mods.get(ji)) {
@@ -1861,6 +1939,8 @@ pub(super) fn native_mods_input_system(
     ) {
         info!("pause menu: native mods page closed");
         *page = Page::Main;
+        keys.clear_just_pressed(KeyCode::Escape);
+        keys.clear_just_pressed(KeyCode::Backspace);
     } else if was_modal_or_opts {
         keys.clear_just_pressed(KeyCode::Escape);
         keys.clear_just_pressed(KeyCode::Backspace);
@@ -2136,6 +2216,8 @@ mod tests {
             suffix: String::new(),
             json_target: None,
             codemod_target: None,
+            default_value: None,
+            awaiting_default: false,
         };
         malformed.step(1.0);
         assert_eq!(malformed.values[0], 50.0);
@@ -3250,6 +3332,8 @@ choices = ["Low", "Medium", "High"]
                         suffix: String::new(),
                         json_target: None,
                         codemod_target: None,
+                        default_value: None,
+                        awaiting_default: false,
                     }),
                     ..default()
                 },
@@ -3309,5 +3393,384 @@ choices = ["Low", "Medium", "High"]
                 "{name} modal panel must carry FocusPolicy::Block"
             );
         }
+    }
+
+    fn rendered_texts(st: &NativeMcmState) -> Vec<String> {
+        let look = PauseLook::plain();
+        let lb = ListBox { left: -560.0, width: 920.0 };
+        let mut world = World::new();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        {
+            let mut cmds = Commands::new(&mut queue, &world);
+            cmds.spawn(Node::default()).with_children(|root| {
+                draw(root, &look.faces, lb, st, None, &[]);
+            });
+        }
+        queue.apply(&mut world);
+        let mut texts = Vec::new();
+        let mut q = world.query::<&Text>();
+        for t in q.iter(&world) {
+            texts.push(t.0.clone());
+        }
+        texts
+    }
+
+    #[test]
+    fn esc_and_backspace_at_mod_list_return_to_pause_main_without_resuming() {
+        for key in [KeyCode::Escape, KeyCode::Backspace] {
+            let mut app = App::new();
+            app.insert_resource(NativeMcmConfig {
+                enabled: true,
+                data_dir: None,
+                config_dir: None,
+                allow_home_writes: false,
+            })
+            .insert_resource(Paused(true))
+            .insert_resource(Page::Mods)
+            .insert_resource(ModsEntry(true))
+            .init_resource::<NativeMcmState>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<PlayClock>()
+            .init_resource::<PauseAid>()
+            .init_resource::<PauseView>()
+            .init_resource::<Settings>()
+            .init_resource::<NextState<PlayState>>()
+            .insert_resource(State::new(PlayState::Menu))
+            .init_resource::<crate::graphics_resume::GraphicsResume>()
+            .init_resource::<PageRequest>()
+            .init_resource::<LoadList>()
+            .init_resource::<PauseStatus>()
+            .init_resource::<Listening>()
+            .init_resource::<SettingsLayout>()
+            .init_resource::<Assets<Image>>()
+            .insert_resource(crate::save::SaveConfig::with_dir(None))
+            .add_message::<crate::save::SaveRequest>()
+            .add_message::<crate::save::LoadRequest>()
+            .add_message::<MainMenuRequest>()
+            .add_message::<AppExit>()
+            .add_message::<crate::ui_sounds::UiSound>()
+            .add_systems(Update, (native_mods_input_system, choose, finish_resume).chain());
+
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+
+            assert_eq!(
+                *app.world().resource::<Page>(),
+                Page::Main,
+                "{key:?} at mod list must return to Page::Main"
+            );
+            assert!(
+                app.world().resource::<Paused>().0,
+                "{key:?} at mod list must keep pause menu open"
+            );
+            assert!(
+                matches!(
+                    app.world().resource::<NextState<PlayState>>(),
+                    NextState::Unchanged
+                ),
+                "{key:?} at mod list must not resume PlayState"
+            );
+        }
+    }
+
+    #[test]
+    fn scale_default_reset_works_for_legacy_mcm_json_and_codemod_and_hides_hint_without_default() {
+        // 1. Legacy MCM: R requests _DefaultScale, sync updates draft after script replies, Enter commits default.
+        let base = Plugin::parse(&tes4(), "FalloutNV.esm".into()).unwrap();
+        let mut script = make_runtime_from_plugins(&[base], true);
+        {
+            let g = &mut script.rt.as_mut().unwrap().game;
+            McmDriver::open(g);
+            g.ui_tree.set("StartMenu/MCM/_ShowScale", fnv_ui::Value::Num(2.0));
+            g.ui_tree.set("StartMenu/MCM/MCM_Scale/_Title", fnv_ui::Value::Str("Test Slider".into()));
+            g.ui_tree.set("StartMenu/MCM/_Value", fnv_ui::Value::Num(75.0));
+            g.ui_tree.set("StartMenu/MCM/_ValueMin", fnv_ui::Value::Num(0.0));
+            g.ui_tree.set("StartMenu/MCM/_ValueMax", fnv_ui::Value::Num(100.0));
+            g.ui_tree.set("StartMenu/MCM/_ValueIncrement", fnv_ui::Value::Num(5.0));
+            g.ui_tree.set("StartMenu/MCM/_ValueDecimal", fnv_ui::Value::Num(0.0));
+        }
+
+        let mut app = App::new();
+        app.insert_resource(NativeMcmConfig {
+            enabled: true,
+            data_dir: None,
+            config_dir: None,
+            allow_home_writes: false,
+        })
+        .insert_resource(Paused(true))
+        .insert_resource(Page::Mods)
+        .init_resource::<ModsEntry>()
+        .init_resource::<LegacyModsAvailable>()
+        .init_resource::<NativeMcmState>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<SearchKeys>()
+        .insert_resource(script);
+
+        app.world_mut().run_system_once(sync_native_mcm).unwrap();
+        assert_eq!(app.world().resource::<NativeMcmState>().focus, NativeMcmFocus::ScaleModal);
+        assert_eq!(
+            app.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().values[0],
+            75.0
+        );
+        assert!(
+            rendered_texts(app.world().resource::<NativeMcmState>())
+                .iter()
+                .any(|t| t.contains("R: Default")),
+            "Legacy MCM slider must show R: Default hint"
+        );
+
+        // Press R -> requests default from script.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        {
+            let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_DefaultScale"), Some(1.0));
+        }
+        assert!(app.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().awaiting_default);
+
+        // Sync before script responds keeps the draft waiting at 75.0.
+        app.world_mut().run_system_once(sync_native_mcm).unwrap();
+        assert_eq!(
+            app.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().values[0],
+            75.0
+        );
+        assert!(app.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().awaiting_default);
+
+        // Pressing Enter / NumpadEnter / Space while awaiting_default must NOT commit stale 75.0
+        // or close the modal / clear _DefaultScale.
+        for key in [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space] {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.world_mut().run_system_once(native_mods_input_system).unwrap();
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+            let st = app.world().resource::<NativeMcmState>();
+            assert_eq!(st.focus, NativeMcmFocus::ScaleModal, "{key:?} while awaiting default must keep ScaleModal open");
+            let draft = st.scale_draft.as_ref().expect("scale_draft must remain open");
+            assert_eq!(draft.values[0], 75.0);
+            assert!(draft.awaiting_default);
+            let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_DefaultScale"), Some(1.0));
+            assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_ShowScale"), Some(2.0));
+            assert_ne!(g.ui_tree.get_float("StartMenu/MCM/_NewValue"), Some(1.0));
+            assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value"), Some(75.0));
+        }
+
+        // Script answers: puts default 30.0 in _Value, clears _DefaultScale, keeps _ShowScale = 2.
+        {
+            let mut st = app.world_mut().resource_mut::<ScriptState>();
+            let g = &mut st.rt.as_mut().unwrap().game;
+            g.ui_tree.set("StartMenu/MCM/_Value", fnv_ui::Value::Num(30.0));
+            g.ui_tree.set("StartMenu/MCM/_DefaultScale", fnv_ui::Value::Num(0.0));
+            g.ui_tree.set("StartMenu/MCM/_ShowScale", fnv_ui::Value::Num(2.0));
+        }
+        app.world_mut().run_system_once(sync_native_mcm).unwrap();
+        {
+            let draft = app.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap();
+            assert_eq!(draft.values[0], 30.0);
+            assert!(!draft.awaiting_default);
+        }
+
+        // Enter commits the default 30.0 back to MCM.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.world_mut().run_system_once(native_mods_input_system).unwrap();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        {
+            let g = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_Value"), Some(30.0));
+            assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_NewValue"), Some(1.0));
+            assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_ShowScale"), Some(0.0));
+            assert_eq!(g.ui_tree.get_float("StartMenu/MCM/_DefaultScale"), Some(0.0));
+        }
+
+        // 2. JSON slider with explicit default (snapped to min/max/step) and without default.
+        let tmp = tempfile::tempdir().unwrap();
+        let mcm_dir = tmp.path().join("MCM");
+        std::fs::create_dir_all(&mcm_dir).unwrap();
+        std::fs::write(
+            mcm_dir.join("JsonDefaults.json"),
+            r#"{
+  "modName": "JsonDefaults",
+  "displayName": "JSON Defaults",
+  "submenus": {
+    "0": {
+      "listTitle": "Main",
+      "options": {
+        "0": {
+          "title": "With Default",
+          "type": 2,
+          "scale": { "valueMin": 10, "valueMax": 100, "valueIncrement": 5, "valueDecimal": 0 },
+          "vars": [ { "form": "00000014", "auxVar": "*_JD_With", "key": 0, "default": 52 } ]
+        },
+        "1": {
+          "title": "No Default",
+          "type": 2,
+          "scale": { "valueMin": 0, "valueMax": 100, "valueIncrement": 5, "valueDecimal": 0 },
+          "vars": [ { "form": "00000014", "auxVar": "*_JD_Without", "key": 0 } ]
+        }
+      }
+    }
+  }
+}"#,
+        )
+        .unwrap();
+
+        let base2 = Plugin::parse(&tes4(), "FalloutNV.esm".into()).unwrap();
+        let mut script2 = make_runtime_from_plugins(&[base2], true);
+        {
+            let g = &mut script2.rt.as_mut().unwrap().game;
+            let e = g.ext.jip.aux.entry(0x14).or_default();
+            e.insert("*_jd_with".into(), vec![XVal::Num(80.0)]);
+            e.insert("*_jd_without".into(), vec![XVal::Num(40.0)]);
+        }
+
+        let mut japp = App::new();
+        japp.insert_resource(NativeMcmConfig {
+            enabled: true,
+            data_dir: Some(tmp.path().to_path_buf()),
+            config_dir: None,
+            allow_home_writes: false,
+        })
+        .insert_resource(Paused(true))
+        .insert_resource(Page::Mods)
+        .init_resource::<ModsEntry>()
+        .init_resource::<LegacyModsAvailable>()
+        .init_resource::<NativeMcmState>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<SearchKeys>()
+        .insert_resource(script2);
+
+        japp.world_mut().run_system_once(sync_native_mcm).unwrap();
+        // Open option 0 ("With Default") via pointer click.
+        let b0 = japp.world_mut().spawn((Button, NativeMcmButton::OptionRow(0), PointerState::Pressed)).id();
+        japp.world_mut().run_system_once(native_mods_input_system).unwrap();
+        japp.world_mut().despawn(b0);
+        {
+            let st = japp.world().resource::<NativeMcmState>();
+            let draft = st.scale_draft.as_ref().unwrap();
+            assert_eq!(draft.values[0], 80.0);
+            assert!(draft.has_default());
+            assert!(
+                rendered_texts(st).iter().any(|t| t.contains("R: Default")),
+                "JSON slider with explicit default must show R: Default hint"
+            );
+        }
+        japp.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
+        japp.world_mut().run_system_once(native_mods_input_system).unwrap();
+        japp.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        assert_eq!(
+            japp.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().values[0],
+            50.0,
+            "JSON default 52 must snap to min=10, step=5 -> 50"
+        );
+        japp.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        japp.world_mut().run_system_once(native_mods_input_system).unwrap();
+        japp.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        {
+            let g = &japp.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(
+                g.ext.jip.aux.get(&0x14).and_then(|m| m.get("*_jd_with")).and_then(|v| v.first()),
+                Some(&XVal::Num(50.0))
+            );
+        }
+
+        // Open option 1 ("No Default") via pointer click.
+        let b1 = japp.world_mut().spawn((Button, NativeMcmButton::OptionRow(1), PointerState::Pressed)).id();
+        japp.world_mut().run_system_once(native_mods_input_system).unwrap();
+        japp.world_mut().despawn(b1);
+        {
+            let st = japp.world().resource::<NativeMcmState>();
+            let draft = st.scale_draft.as_ref().unwrap();
+            assert_eq!(draft.values[0], 40.0);
+            assert!(!draft.has_default());
+            assert!(
+                rendered_texts(st).iter().all(|t| !t.contains("R: Default")),
+                "JSON slider without explicit default must hide R: Default hint"
+            );
+        }
+        japp.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
+        japp.world_mut().run_system_once(native_mods_input_system).unwrap();
+        japp.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        assert_eq!(
+            japp.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().values[0],
+            40.0,
+            "pressing R on JSON slider without default must leave value unchanged"
+        );
+
+        // 3. Code Mod slider: adjusts away from default, R resets to default, Enter saves default.
+        let ctmp = tempfile::tempdir().unwrap();
+        let home = fnv_install::EngineHome::new(ctmp.path());
+        let folder = installed(&home, "slider-wasm", &["config"], &[]);
+        std::fs::write(
+            folder.join("config.toml"),
+            r#"
+[gain]
+type = "int"
+default = 50
+min = 10
+max = 100
+widget = "slider"
+step = 5
+"#,
+        )
+        .unwrap();
+        let mut launch = discover(&home);
+        launch.set_enabled("slider-wasm", Some("config")).unwrap();
+
+        let mut st = NativeMcmState::default();
+        st.rebuild_mod_list(Some(&launch));
+        st.focus = NativeMcmFocus::Options;
+
+        let mut capp = App::new();
+        capp.insert_resource(NativeMcmConfig {
+            enabled: true,
+            data_dir: Some(ctmp.path().to_path_buf()),
+            config_dir: None,
+            allow_home_writes: false,
+        })
+        .insert_resource(Paused(true))
+        .insert_resource(Page::Mods)
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .init_resource::<SearchKeys>()
+        .init_resource::<PauseView>()
+        .insert_resource(launch)
+        .insert_resource(st);
+
+        let cb = capp.world_mut().spawn((Button, NativeMcmButton::OptionRow(0), PointerState::Pressed)).id();
+        capp.world_mut().run_system_once(native_mods_input_system).unwrap();
+        capp.world_mut().despawn(cb);
+        assert!(
+            rendered_texts(capp.world().resource::<NativeMcmState>())
+                .iter()
+                .any(|t| t.contains("R: Default")),
+            "Code Mod slider must show R: Default hint"
+        );
+        capp.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ArrowRight);
+        capp.world_mut().run_system_once(native_mods_input_system).unwrap();
+        capp.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        assert_eq!(
+            capp.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().values[0],
+            55.0
+        );
+        capp.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyR);
+        capp.world_mut().run_system_once(native_mods_input_system).unwrap();
+        capp.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        assert_eq!(
+            capp.world().resource::<NativeMcmState>().scale_draft.as_ref().unwrap().values[0],
+            50.0
+        );
+        capp.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        capp.world_mut().run_system_once(native_mods_input_system).unwrap();
+        capp.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        assert_eq!(
+            capp.world().resource::<Launch>().configurable_value(
+                "slider-wasm",
+                "gain",
+                &capp.world().resource::<Launch>().schema("slider-wasm").unwrap().keys["gain"],
+            ),
+            "50"
+        );
     }
 }

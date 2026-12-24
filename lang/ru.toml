@@ -8,6 +8,7 @@ name = "Русский"
 [words]
 "Enter: Save   Esc: Cancel" = "Enter: Сохранить   Esc: Отмена"
 "Esc: Cancel" = "Esc: Отмена"
+"Left/Right: Adjust   Enter: Accept   Esc: Cancel" = "Влево/Вправо: Изменить   Enter: Принять   Esc: Отмена"
 "Left/Right: Adjust   Enter: Accept   R: Default   Esc: Cancel" = "Влево/Вправо: Изменить   Enter: Принять   R: По умолчанию   Esc: Отмена"
 "Mod Configuration ({count})" = "Настройка модов ({count})"
 "Press a control..." = "Нажмите клавишу..."
