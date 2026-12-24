@@ -9,6 +9,6 @@ args = ["--cell", "Goodsprings", "--play", "--hour", "21", "--no-voice"]
 run_seconds = 18
 order = [[
   { re = 'playgroup:.*0x0016B5E8.* plays Left \(loop', label = "the saloon's lights loop their night group" },
-  { re = 'playgroup:.*0x0016B5E8.* plays Right \([^)]*\), flag 0(?!:)', label = "the group asked with flag 0 starts at once" },
+  { re = 'playgroup:.*0x0016B5E8.* plays Right \([^)]*\), flag 0', label = "the group asked with flag 0 starts at once" },
 ]]
 forbid = [{ re = 'playgroup:.*0x0016B5E8.* flag 0: after Left', label = "it waits for the loop" }]

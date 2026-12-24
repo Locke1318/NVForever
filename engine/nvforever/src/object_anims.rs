@@ -13,14 +13,15 @@
 //!   group replaces it [hypothesis: as the NIF cycle types]. The start flag
 //!   [documented: GECK wiki PlayGroup]: 1 and 2 start at once from the beginning (no
 //!   activator sequence marks a loop start, so 2 is as 1 [observed: activators.md §5]);
-//!   0 starts at once too, over a loop and over a group played once [observed: original
-//!   game, 2026-12-24, #8288: on both objects tried it did as flag 1 did, against the
-//!   wiki's "finishes its full cycle"; hypothesis: the object's own idle loop is taken the
-//!   same way]. With flag 0 two cases wait for a group played once to end, as before
-//!   [hypothesis: neither was captured]: a group asked for in the frame that one was
-//!   started in, and that same group asked for again while it runs (a script asking every
-//!   frame would else hold it at its start). A loop asked for again while it plays goes on
-//!   [design].
+//!   0 starts at once too, over a loop and over a group played once, that same group
+//!   included, which starts over [observed: original game, 2026-12-24, #8288: flag 0 did
+//!   as flag 1 on every activator tried, against the wiki's "finishes its full cycle";
+//!   hypothesis: the object's own idle loop is taken the same way]. A loop asked for again
+//!   while it plays goes on [design].
+//! - **Several groups in one script pass**: only the last one plays, from its start; the
+//!   others leave no trace, no pose, sound or material [observed: original game,
+//!   2026-12-24, capture p52h_playgroup_same_pass_9534, with either flag]. Here a pass is a
+//!   frame, and a group the model lacks does not take the place of one it has [design].
 //! - **What the rules see**: the engine tells `fnv_game` (`ObjectAnims::set_playing`)
 //!   when a group cannot be played (no such sequence, the object not drawn) and when one
 //!   played once ends; `IsAnimPlaying` answers from that.
@@ -92,8 +93,6 @@ pub struct GroupRig {
     current: Option<(u16, usize)>,
     /// The selected clip also stays selected when its final pose is held.
     selected: Option<usize>,
-    /// A group waiting for what plays to finish (flag 0).
-    next: Option<(u16, usize)>,
     /// Sequence time and cycle count last seen, to find passed keys and cycle ends.
     last: Option<(f32, i64)>,
     /// Drawn by `nvf_play::script_draw` (enabled at run time), not render streaming.
@@ -113,7 +112,6 @@ impl GroupRig {
             nodes,
             current: None,
             selected: None,
-            next: None,
             last: None,
             run_time: false,
             freq_overridden: false,
@@ -203,7 +201,7 @@ pub struct ObjectAnims {
 struct Stats {
     asked: u32,
     started: u32,
-    queued: u32,
+    overtaken: u32,
     already: u32,
     ended: u32,
     not_drawn: u32,
@@ -267,7 +265,6 @@ fn start(
     rig.freq_overridden = overridden;
     rig.current = Some((group, i));
     rig.selected = Some(i);
-    rig.next = None;
     // From its start, keys at the start time included; shown at its end, none.
     rig.last = (!at_end).then_some((clip_start - 1.0, 0));
 }
@@ -276,7 +273,7 @@ fn describe(clip: &Clip) -> String {
     format!("{} ({}, {:.2} s)", clip.name, if clip.cycle_type == CLAMP { "once" } else { "loop" }, clip.length())
 }
 
-/// Take the game's requests and play them; follow each playing group's end, its queued
+/// Take the game's requests and play them; follow each playing group's end, its
 /// successor and its sound keys. The sound keys of an object in the place staged behind a
 /// seamless door are not sent: nobody hears that place, whose coordinates the listener's
 /// can share (`world::in_staged_place`) [design, #5771].
@@ -373,13 +370,14 @@ pub fn drive(
         if let Some((root, mut rig, ..)) = drawn {
             rig.current = None;
             rig.selected = None;
-            rig.next = None;
             rig.last = None;
             commands.entity(root).remove::<Playing>();
         }
         info!("playgroup: {} reset (Reset3DState)", game.data.name(on));
     }
 
+    // What each object plays: the last group its model has of those asked this frame.
+    let mut plays: Vec<(Entity, AnimRequest, usize, bool)> = Vec::new();
     for r in requests {
         if is_actor(r.on) && !by_ref.contains_key(&r.on.0) {
             st.stats.to_actors += 1;
@@ -400,7 +398,7 @@ pub fn drive(
             st.waiting.insert(r.on.0, (r, now));
             continue;
         };
-        let Ok((root, mut rig, playing, mats, _)) = rigs.get_mut(e) else { continue };
+        let Ok((_, rig, ..)) = rigs.get(e) else { continue };
         let Some(i) = r.name.as_deref().and_then(|n| rig.find(n)) else {
             st.stats.no_sequence += 1;
             if fresh {
@@ -413,28 +411,24 @@ pub fn drive(
             }
             continue;
         };
+        if let Some(k) = plays.iter().position(|p| p.0 == e) {
+            let (_, before, _, fresh) = plays.remove(k);
+            st.stats.overtaken += 1;
+            if fresh {
+                info!("playgroup: {who} does not play {}: {group} was asked for after it in the same frame", before.name.as_deref().unwrap_or("-"));
+            }
+        }
+        plays.push((e, r, i, fresh));
+    }
+    for (root, r, i, fresh) in plays {
+        let Ok((_, mut rig, _, mats, _)) = rigs.get_mut(root) else { continue };
+        let who = game.data.name(r.on);
         let desc = rig.clip(i).map(describe).unwrap_or_default();
         // The loop asked for already plays (a script asking every frame until it sees
         // it play): left as it is [design].
         let looping = rig.clip(i).is_some_and(|c| c.cycle_type != CLAMP);
-        if looping && (rig.current == Some((r.group, i)) || rig.next == Some((r.group, i))) {
+        if looping && rig.current == Some((r.group, i)) {
             st.stats.already += 1;
-            continue;
-        }
-        // Flag 0 waits for a group played once in two cases only (module notes): one
-        // started this frame (not on the entity yet: its rig tells), and the same again.
-        let running = rig.current.filter(|&(_, c)| rig.clip(c).is_some_and(|c| c.cycle_type == CLAMP));
-        let busy = if started.contains(&root) {
-            running.is_some()
-        } else {
-            running == Some((r.group, i)) && playing.as_deref().is_some_and(|p| !clamped_ended(p) && !p.held)
-        };
-        if r.start == Start::Normal && busy {
-            rig.next = Some((r.group, i));
-            st.stats.queued += 1;
-            if fresh {
-                info!("playgroup: {who} plays {desc}, flag 0: after {} ends", rig.current.and_then(|(_, c)| rig.clip(c)).map_or("-", |c| c.name.as_str()));
-            }
             continue;
         }
         start(&mut commands, root, &mut rig, r.group, i, StartAt::Start, mats.map(|m| m.into_inner()), game);
@@ -447,7 +441,7 @@ pub fn drive(
 
     let has_freq_overrides = game.has_anim_frequencies();
 
-    // Ends, queued groups, live frequency overrides, and sound keys.
+    // Ends, live frequency overrides, and sound keys.
     for (root, mut rig, playing, mats, at) in &mut rigs {
         if started.contains(&root) {
             continue;
@@ -473,16 +467,6 @@ pub fn drive(
             }
         }
         rig.last = Some((t, cycles));
-        if let Some((g, i)) = rig.next {
-            if ended {
-                start(&mut commands, root, &mut rig, g, i, StartAt::Start, mats.map(|m| m.into_inner()), game);
-                st.stats.started += 1;
-                if let Some(c) = rig.clip(i) {
-                    info!("playgroup: {} plays {}, its turn come", game.data.name(FormId(rig.form_id)), describe(c));
-                }
-                continue;
-            }
-        }
         if ended {
             if let Some((g, _)) = rig.current.take() {
                 st.stats.ended += 1;
@@ -534,11 +518,11 @@ pub fn report(mut exit: MessageReader<AppExit>, st: Res<ObjectAnims>) {
     let s = &st.stats;
     let groups: Vec<String> = s.by_group.iter().map(|(g, n)| format!("{g} {n}")).collect();
     info!(
-        "playgroup summary: {} asked ({}); {} started, {} waited for the playing one, {} loops already playing, {} played once and ended, {} for objects not drawn ({} shown when drawn), {} shown again when drawn again, {} without a sequence of that name; {} sound keys; {} for actors (actor group summary); {} resets (Reset3DState)",
+        "playgroup summary: {} asked ({}); {} started, {} overtaken in the same frame, {} loops already playing, {} played once and ended, {} for objects not drawn ({} shown when drawn), {} shown again when drawn again, {} without a sequence of that name; {} sound keys; {} for actors (actor group summary); {} resets (Reset3DState)",
         s.asked,
         if groups.is_empty() { "-".to_string() } else { groups.join(", ") },
         s.started,
-        s.queued,
+        s.overtaken,
         s.already,
         s.ended,
         s.not_drawn,
@@ -754,56 +738,99 @@ mod tests {
         assert_eq!(rig.selected_clip(), Some(0), "the final pose still belongs to Forward");
     }
 
-    /// Flag 0 starts a group at once, over a loop and over a group played once [observed:
-    /// original game, 2026-12-24, #8288]. It waits for a group played once that was started
-    /// in the same frame, and for the same group still running [hypothesis].
-    #[test]
-    fn flag_0_starts_at_once_but_for_the_same_frame_and_the_same_group() {
-        let ask = |app: &mut App, on: u32, group: u16, name: &str| {
-            let mut script = app.world_mut().resource_mut::<ScriptState>();
-            let game = &mut script.rt.as_mut().unwrap().game;
-            game.anims.requests.push(AnimRequest { on: FormId(on), group, name: Some(name.to_string()), start: Start::Normal });
-        };
+    /// An object with a loop (Forward, 25 s) and two groups played once (Backward 7 s with
+    /// a sound key at its start, Left 2 s), and the app it is in.
+    fn field_app() -> (App, Entity) {
         let mut app = test_app();
-        let ref_id = 0x0001_0005;
         let open = make_clip("Forward", 0.0, 25.0, 1.0, 0);
-        let close = make_clip("Backward", 0.0, 7.0, 1.0, CLAMP);
+        let mut close = make_clip("Backward", 0.0, 7.0, 1.0, CLAMP);
+        close.text_keys.push((0.0, "Sound: TestClose".to_string()));
         let left = make_clip("Left", 0.0, 2.0, 1.0, CLAMP);
-        let rig = GroupRig::new(ref_id, make_model(vec![open, close, left], None), "test.nif", HashMap::new());
+        let rig = GroupRig::new(FIELD, make_model(vec![open, close, left], None), "test.nif", HashMap::new());
         let root = app.world_mut().spawn((rig, GlobalTransform::default())).id();
-        let shown = |app: &App| {
-            let p = app.world().get::<Playing>(root).unwrap();
-            (p.name.clone(), p.time)
-        };
-        let is = |app: &App, name: &str, time: f32| {
-            let (n, t) = shown(app);
-            assert!(n == name && (t - time).abs() < 1e-3, "expected {name} at {time}, shows {n} at {t}");
-        };
+        (app, root)
+    }
 
-        ask(&mut app, ref_id, 3, "Forward");
-        step_app(&mut app, 6.0);
-        // Over the loop: not after the 19 s left of its pass.
-        ask(&mut app, ref_id, 4, "Backward");
-        step_app(&mut app, 2.0);
-        is(&app, "Backward", 2.0);
-        // Two seconds into a group of seven played once: cut off.
-        ask(&mut app, ref_id, 5, "Left");
-        step_app(&mut app, 0.5);
-        is(&app, "Left", 0.5);
-        // Asked every frame it still gets on, and does not start over.
-        for _ in 0..2 {
-            ask(&mut app, ref_id, 5, "Left");
-            step_app(&mut app, 0.5);
+    const FIELD: u32 = 0x0001_0005;
+
+    /// Ask the field for groups in one frame, and go on by `dt`.
+    fn ask_field(app: &mut App, groups: &[&str], start: Start, dt: f32) {
+        let mut script = app.world_mut().resource_mut::<ScriptState>();
+        let game = &mut script.rt.as_mut().unwrap().game;
+        for name in groups {
+            let group = match *name {
+                "Forward" => 3,
+                "Backward" => 4,
+                "Left" => 5,
+                _ => 6,
+            };
+            game.anims.requests.push(AnimRequest { on: FormId(FIELD), group, name: Some(name.to_string()), start });
         }
-        is(&app, "Left", 1.5);
-        // Two in one frame: the first cuts Left off, the second waits for the first.
-        ask(&mut app, ref_id, 4, "Backward");
-        ask(&mut app, ref_id, 5, "Left");
-        step_app(&mut app, 6.5);
-        is(&app, "Backward", 6.5);
-        step_app(&mut app, 0.6);
-        step_app(&mut app, 0.1);
-        is(&app, "Left", 0.1);
+        step_app(app, dt);
+    }
+
+    #[track_caller]
+    fn field_shows(app: &App, root: Entity, name: &str, time: f32) {
+        let p = app.world().get::<Playing>(root).unwrap();
+        assert!(p.name == name && (p.time - time).abs() < 1e-3, "expected {name} at {time}, shows {} at {}", p.name, p.time);
+    }
+
+    /// Either flag starts a group at once, over a loop and over another played once, which
+    /// does not resume [observed: original game, 2026-12-24, #8288].
+    #[test]
+    fn a_group_cuts_in_at_once_and_what_it_cut_does_not_resume() {
+        for flag in [Start::Normal, Start::Immediate] {
+            let (mut app, root) = field_app();
+            ask_field(&mut app, &["Forward"], flag, 6.0);
+            ask_field(&mut app, &["Backward"], flag, 2.0);
+            field_shows(&app, root, "Backward", 2.0);
+            ask_field(&mut app, &["Left"], flag, 0.5);
+            field_shows(&app, root, "Left", 0.5);
+            for _ in 0..4 {
+                step_app(&mut app, 1.0);
+            }
+            assert_eq!(app.world().get::<Playing>(root).unwrap().name, "Left", "its end is held");
+            assert!(app.world().get::<GroupRig>(root).unwrap().current.is_none());
+        }
+    }
+
+    /// Of two groups asked for in one pass only the last plays, from its start, whichever
+    /// loops; the first leaves no sound key [observed: original game, 2026-12-24, capture
+    /// p52h_playgroup_same_pass_9534]. One the model lacks takes nothing's place [design].
+    #[test]
+    fn of_two_groups_in_one_pass_only_the_last_plays() {
+        for flag in [Start::Normal, Start::Immediate] {
+            for (asked, plays) in [
+                (["Backward", "Left"], "Left"),
+                (["Left", "Backward"], "Backward"),
+                (["Backward", "Forward"], "Forward"),
+                (["Forward", "Backward"], "Backward"),
+                (["Backward", "Right"], "Backward"),
+            ] {
+                let (mut app, root) = field_app();
+                ask_field(&mut app, &asked, flag, 0.5);
+                field_shows(&app, root, plays, 0.5);
+                step_app(&mut app, 0.5);
+                field_shows(&app, root, plays, 1.0);
+                let sounds = app.world().resource::<Messages<ObjectSound>>().len();
+                assert_eq!(sounds, usize::from(plays == "Backward"), "{asked:?}: only what plays is heard");
+            }
+        }
+    }
+
+    /// A group played once asked for again while it runs starts over [observed: original
+    /// game, 2026-12-24, #8288]; a loop goes on [design].
+    #[test]
+    fn a_group_played_once_asked_for_again_starts_over() {
+        for flag in [Start::Normal, Start::Immediate] {
+            let (mut app, root) = field_app();
+            ask_field(&mut app, &["Backward"], flag, 1.0);
+            ask_field(&mut app, &["Backward"], flag, 0.5);
+            field_shows(&app, root, "Backward", 0.5);
+            ask_field(&mut app, &["Forward"], flag, 1.0);
+            ask_field(&mut app, &["Forward"], flag, 0.5);
+            field_shows(&app, root, "Forward", 1.5);
+        }
     }
 
     #[test]
