@@ -292,8 +292,9 @@ fn an_actor_climbs_to_an_item_out_of_reach_without_coming_off_sideways() {
             y.walker.speed = 300.0;
             y.walker.reach_for = Some([0.0, -80.0, item]);
             let (mut top, mut aside): (f32, f32) = (0.0, 0.0);
-            // Under two seconds, the first of them the stuck rule's.
-            for _ in 0..(if climbs { 110 } else { 70 }) {
+            // Both steps take about two seconds, some hops falling short; the one that is not
+            // to climb is watched until the stuck rule comes in.
+            for _ in 0..(if climbs { 180 } else { 70 }) {
                 y.frame();
                 let feet = y.phys.npcs.get(&NPC.0).map_or(y.walker.feet, |b| b.ch.feet);
                 (top, aside) = (top.max(feet[2]), aside.max(feet[0].abs()));
@@ -302,6 +303,9 @@ fn an_actor_climbs_to_an_item_out_of_reach_without_coming_off_sideways() {
             assert_eq!(top > 110.0, climbs, "{case}");
             if climbs {
                 assert!(aside < 20.0, "{case}");
+                // It stands on top: its walk did not end in the air (a body rising along an
+                // edge is called grounded for some frames).
+                assert!((y.walker.feet[2] - 116.0).abs() < 2.0 && y.walker.follower.is_none(), "{case}");
             }
         }
     }
