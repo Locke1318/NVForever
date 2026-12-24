@@ -1,7 +1,7 @@
 [[scenario]]
 name = "script-stereo-sound"
 source = "#9507, docs/spec-notes/audio.md §15.6: a script's PlaySound3D of a stereo file with neither 2D flag is as loud far off as near [observed in the original, 2026-12-24, with this sound]"
-note = "PlaySound3D on EasyPeteRef, held still and moved to 100 and then 3,000 units ahead of the player in the open. The first version failed on 2026-12-24: it named a placed marker by its number, which another spawn can take, and the rule left out moved references"
+note = "PlaySound3D on EasyPeteRef, held still and moved to 100 and then 3,000 units ahead of the player in the open. Run 2026-12-24, passes"
 areas = ["audio"]
 paths = ["engine/nvf-play/src/sfx.rs", "engine/nvf-play/src/world_sounds.rs"]
 env = { RUST_LOG = "info,nvf_play::sfx=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "4:call:EasyPeteRef:SetRestrained:1,5:moveto:EasyPeteRef:player:0:100:0,5.5:call:EasyPeteRef:PlaySound3D:DRSRockDrawerOpen,9:moveto:EasyPeteRef:player:0:3000:0,9.5:call:EasyPeteRef:PlaySound3D:DRSRockDrawerOpen" }
