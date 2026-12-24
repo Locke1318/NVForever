@@ -85,6 +85,14 @@ Depends on `fnv-esm` and `fnv-world` only.
    The raycast follows one surface: it reaches the later corner only on a triangle whose
    height there is within `LEVEL_GAP` (40 units) of the corner's, so a line never joins
    a floor to a catwalk stacked over it (spec-notes/navmesh.md §4b).
+   A line over ground that costs the actor more than land (water, places to avoid) is
+   taken only when it costs no more than the corners it drops [design, #9838:
+   `BentCost`]; before, a way found round a pond at 50 times the cost of land was cut
+   straight through it. Preferred ground holds no line: it is cheap, not dear, and lines
+   leave it as before. Where the funnel itself lies longer in the water than the search's
+   way did, the search's way (the middles of the portals) is straightened instead, so no
+   way costs more than its corridor. An actor to whom water costs nothing more keeps its
+   straight lines.
 
 7. **Door stops** (§6.1): each door that opens in place whose bounds the leg's polyline
    enters gets a stop. The polyline is made to cross the door square through the middle
