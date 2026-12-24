@@ -213,9 +213,10 @@ const SETTINGS: &[(&str, f32)] = &[
     ("fVATSDistanceFactor", 2.0),
     ("fVATSSpreadMult", 0.5),
     ("iVATSConcentratedFireBonus", 5.0),
-    // The classic VATS style (docs/design/vats-classic.md §3, §7) [documented:
-    // fallout.wiki, "Fallout 3 V.A.T.S." settings table and "Fallout: New Vegas V.A.T.S."].
+    // The classic VATS style (docs/design/vats-classic.md §3, §7). 5000 when no plugin
+    // sets it [observed 2026-11-08: docs/spec-notes/ext-showoff.md].
     ("fVATSMaxEngageDistance", 5000.0),
+    // [observed: a GMST record of FalloutNV.esm, fnvtool esm inventory; it replaces this].
     ("fVATSPlayerDamageMult", 0.75),
 ];
 
@@ -516,7 +517,8 @@ mod tests {
     /// must be the rules' own.
     #[test]
     fn every_setting_of_the_rules_can_be_changed_at_run_time() {
-        // Set by FalloutNV.esm [observed: 2026-12-22, each takes a SetNumericGameSetting].
+        // Each is a GMST record of FalloutNV.esm [observed: 2026-12-23, fnvtool esm
+        // inventory].
         const IN_MASTERS: &[&str] = &[
         "fDamageSkillBase",
         "fDamageSkillMult",

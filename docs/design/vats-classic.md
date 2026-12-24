@@ -63,8 +63,8 @@ destructibles (`Game::vats_targetable`), live armed mines (`Mines::live_entries`
 thrown grenades (`Combat::live_grenades`), and projectiles allowed by the
 `vats_target_projectiles` tweak (`Combat::vats_projectiles`) [design: #6911], that is
 
-- within the weapon's reach and `fVATSMaxEngageDistance` (5000) [documented:
-  fallout.wiki "Fallout 3 V.A.T.S.", settings table]. A melee or unarmed weapon's reach
+- within the weapon's reach and `fVATSMaxEngageDistance` (5000 when no plugin sets it)
+  [observed 2026-11-08: docs/spec-notes/ext-showoff.md]. A melee or unarmed weapon's reach
   is the swing's (`fCombatDistance` 107 x the weapon's Reach) times `fVATSMeleeReachMult`
   (2), at most `fVATSMeleeMaxDistance` (300), from the body [documented: GECK wiki "VATS
   Settings"; neither setting is in FalloutNV.esm, so these defaults apply, observed; that
