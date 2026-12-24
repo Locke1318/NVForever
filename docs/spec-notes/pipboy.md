@@ -1667,7 +1667,8 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
     measured]. Drawn over the markers and under the highlighted one [documented:
     depths 1, 7, 11].
   - Quest markers: the targets (`QSTA`) of the active quest's objectives shown and not done,
-    where they are now; a target indoors at the door outdoors into its interior
+    where they are now; a target indoors at the door outdoors into its interior, where
+    the compass marks that door (hud.md, #9314) [design]
     [hypothesis: the screenshots' quest marker for Sunny Smiles stands by the saloon's
     door]; the picture is the HUD compass's objective marker
     `glow_hud_compass_objective_marker.dds` [hypothesis: the shape on the screenshots],

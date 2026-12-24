@@ -4325,15 +4325,7 @@ fn targets_of(st: &mut DataState, game: &Game, q: u32) -> Vec<Target> {
     let checks: Vec<_> = st.target_checks.iter().filter(|c| c.quest.0 == q && c.shown).copied().collect();
     let destroyed = rt.game.destroyed_refs();
     let graph = st.door_graph.get_or_insert_with(|| DoorGraph::build(refs));
-    // A door's place now: its interior (or `None`), its worldspace, where it stands.
-    let door_at = |d: FormId| {
-        let pos = sim.world.peek(d).map(|s| s.pos).or_else(|| refs.get(d).map(|p| p.pos))?;
-        let cell = refs.get(d)?.cell?;
-        Some(match refs.cell_world.get(&cell) {
-            Some(w) => (None, w.0, pos),
-            None => (Some(cell.0), 0, pos),
-        })
-    };
+    let door_at = |d: FormId| door_place(sim, &rt.game.data.object_bounds, d);
     for c in checks {
         let r = c.target;
         let at = c.at.or_else(|| match sim.world.peek(r) {
@@ -4375,6 +4367,18 @@ fn targets_of(st: &mut DataState, game: &Game, q: u32) -> Vec<Target> {
         }
     }
     out
+}
+
+/// A door's place now for the maps' quest markers: its interior (or `None`), its worldspace
+/// (0 indoors) and where it is marked, as the compass marks it
+/// (`crate::compass::door_stand`, #9314).
+fn door_place(sim: &SimState, bounds: &HashMap<FormId, [i16; 6]>, d: FormId) -> Option<(Option<u32>, u32, [f32; 3])> {
+    let pos = crate::compass::door_stand(sim, Some(bounds), d)?;
+    let cell = sim.refs.get(d)?.cell?;
+    Some(match sim.refs.cell_world.get(&cell) {
+        Some(w) => (None, w.0, pos),
+        None => (Some(cell.0), 0, pos),
+    })
 }
 
 // ---- drawing ------------------------------------------------------------------------------
@@ -5230,6 +5234,23 @@ mod tests {
     }
 
     use super::*;
+
+    /// #9314: the maps mark a door where it is drawn, as the compass does, and not at its
+    /// reference's origin.
+    #[test]
+    fn a_quest_marker_through_a_door_stands_on_the_door_drawn() {
+        let at = [1000.0, 4000.0, 64.0];
+        let sim = crate::compass::tests::sim_with_a_door(at, [0.0; 3], None, [1000.0, 4700.0, 64.0]);
+        // The model's middle is 800 units along its own +y.
+        let bounds: HashMap<_, _> = [(FormId(0x100), [-100, 780, 0, 100, 820, 250])].into_iter().collect();
+        let (interior, world, pos) = door_place(&sim, &bounds, FormId(0x10)).unwrap();
+        assert_eq!((interior, world), (None, 0x40));
+        assert!((0..3).all(|i| (pos[i] - [1000.0, 4800.0, 64.0][i]).abs() < 0.01), "{pos:?}");
+        // Indoors by its cell; without bounds at the reference.
+        assert_eq!(door_place(&sim, &HashMap::new(), FormId(0x11)), Some((Some(0x21), 0, [0.0; 3])));
+        assert_eq!(door_place(&sim, &HashMap::new(), FormId(0x10)), Some((None, 0x40, at)));
+        assert_eq!(door_place(&sim, &bounds, FormId(0x99)), None);
+    }
 
     #[test]
     fn outline_batches_match_sequential_rays_and_ordered_ground_fallback() {
