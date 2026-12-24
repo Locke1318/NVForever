@@ -73,7 +73,7 @@
 //! Solo: every system returns at once without a lobby (R1).
 
 use super::*;
-use fnv_game::nvse_data::is_clone_alias;
+use fnv_extender::nvse_data::is_clone_alias;
 use nvf_coop::repl::{self, comp, ActorPose, Blast, Change, Digest, Effect, Impact, ItemData, Loose, PoseBone, Shadow, Shot, ShotGate, Value};
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -235,6 +235,12 @@ pub(super) struct Repl {
     pub summon: Option<(u32, u32, [f32; 3], f32)>,
     /// The host's: the friendly-fire rule as last sent to the guests (`None`: send it).
     rules_sent: Option<bool>,
+    /// The host's: the protected companion roster as last sent, and when it was last
+    /// rebuilt (twice a second is soon enough for a companion hired or dismissed).
+    hit_companions_sent: Option<BTreeSet<FormId>>,
+    hit_companions_at: f32,
+    /// A guest's: the roster being received, until its last entry.
+    hit_companions_in: Option<BTreeSet<FormId>>,
     /// The extra games choice last sent to the guests (`games`).
     games_sent: Option<bool>,
     /// The lobby settings last sent to the guests (`games::sync_lobby_settings`).
@@ -326,6 +332,10 @@ pub(super) struct Repl {
     last_sweep: f32,
     /// The NPCs `share_npcs` found this frame, for the actor stream.
     pub host_npcs: Vec<NpcState>,
+    /// The host's: what its NPCs did since the last tick, for the guests near them ([`acts`]).
+    pub npc_acts: Vec<nvf_coop::acts::Act>,
+    /// A guest's: acts of NPCs no pose came of yet, and when they were heard.
+    early_acts: Vec<(nvf_coop::acts::Act, f32)>,
     /// The host's: its hurt NPCs' Health as `share_npcs` last read it ([`Vitals`]), by
     /// reference, and when (seconds of `Time`).
     pub host_vitals: HashMap<u32, Vitals>,
@@ -953,6 +963,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         r.impacts_in.clear();
         r.traps_in.clear();
         r.shots.clear();
+        r.npc_acts.clear();
         if let Some(g) = game {
             g.coop_effects = None;
             g.coop_notices.clear();
@@ -1035,6 +1046,21 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             r.rules_sent = Some(coop.friendly_fire);
             info!("replication: the rules go to the guests: friendly fire {}", if coop.friendly_fire { "on" } else { "off" });
             effects.push(Effect::Rules { friendly_fire: coop.friendly_fire });
+        }
+        if !coop.friendly_fire && (r.hit_companions_sent.is_none() || now - r.hit_companions_at >= 0.5 || now < r.hit_companions_at) {
+            r.hit_companions_at = now;
+            let companions: BTreeSet<_> = g.teammates().into_iter()
+                .chain(g.coop_party.links().map(|(a, _)| a))
+                .chain(g.extra.keys().copied())
+                .filter(|&a| a.0 != 0 && !g.is_coop_player(a) && g.is_coop_companion(a))
+                .collect();
+            if r.hit_companions_sent.as_ref() != Some(&companions) {
+                effects.push(Effect::HitCompanion { actor: 0, last: companions.is_empty() });
+                effects.extend(companions.iter().map(|a| Effect::HitCompanion { actor: a.0, last: Some(a) == companions.last() }));
+                r.hit_companions_sent = Some(companions);
+            }
+        } else if coop.friendly_fire {
+            r.hit_companions_sent = None;
         }
         if r.games_sent != Some(coop.extra_games) {
             r.games_sent = Some(coop.extra_games);
@@ -1134,6 +1160,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         match e {
             Event::RelReset { id } => {
                 r.rules_sent = None;
+                r.hit_companions_sent = None;
                 r.games_sent = None;
                 r.loot.stream_restarted(id);
                 r.lobby_sent = None;
@@ -1308,6 +1335,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     // What the host's game has destroyed (`SetDestroyed`, a destruction stage): the guests
     // must refuse it too (module notes).
     let destroyed = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| shared_destroyed(&sim.world, rt.game.destroyed_refs())).unwrap_or_default();
+    let npc_acts = std::mem::take(&mut r.npc_acts);
     let rolls = aw.and_then(|w| w.rolls.lock().ok().map(|m| m.clone())).unwrap_or_default();
     let children = super::enable_children(sim.world.placed);
     for &(id, place, feet, yaw) in &guests {
@@ -1400,6 +1428,11 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 }
             }
         }
+        // What they did goes before the poses that count it.
+        let done: Vec<_> = npc_acts.iter().copied().filter(|a| scoped.iter().any(|(n, left)| left.is_none() && a.who == nvf_coop::acts::Who::Npc(n.reference))).collect();
+        if !done.is_empty() {
+            link.send_npc_acts(id, &done);
+        }
         // The compact actor stream.
         let mut poses = Vec::new();
         let eye = [feet[0], feet[1], feet[2] + 120.0];
@@ -1479,8 +1512,26 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
     r.loose_out.flush(|to, item| link.send_reliable(to, item));
     for e in std::mem::take(&mut r.inbox) {
         match e {
+            // What its NPCs did, in its place among their poses.
+            Event::Acts { acts, .. } => {
+                for a in &acts {
+                    if let nvf_coop::acts::Who::Npc(n) = a.who {
+                        match coop.npcs.get_mut(&n) {
+                            Some(t) => t.acts.told(a, now),
+                            // One that came near: its first pose is behind this.
+                            None => r.early_acts.push((*a, now)),
+                        }
+                    }
+                }
+            }
             Event::RelReset { .. } => {
                 info!("replication: the host's stream starts again");
+                r.hit_companions_in = None;
+                r.early_acts.clear();
+                // Its NPCs' attack counts may start again with it.
+                for t in coop.npcs.values_mut() {
+                    t.acts = acts::CopyActs::default();
+                }
                 // What it said of its hurt actors is said again.
                 if let Some(g) = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game) {
                     g.coop_vitals.clear();
@@ -1681,6 +1732,15 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                                         info!("replication: the host's rules: friendly fire {}", if friendly_fire { "on" } else { "off" });
                                     }
                                     coop.friendly_fire = friendly_fire;
+                                    if friendly_fire {
+                                        r.hit_companions_in = None;
+                                        g.coop_hit_companions.clear();
+                                    }
+                                }
+                                Effect::HitCompanion { actor, last } => {
+                                    if let Some(roster) = receive_hit_companion(&mut r.hit_companions_in, actor, last) {
+                                        g.coop_hit_companions = roster;
+                                    }
                                 }
                             }
                         }
@@ -1717,6 +1777,9 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         info!("co-op trace: {:08X} pose heard at {now:.3}: ({:.0}, {:.0}, {:.0})", p.reference, n.feet[0], n.feet[1], n.feet[2]);
                     }
                     let t = coop.npcs.entry(p.reference).or_default();
+                    for (a, at) in r.early_acts.extract_if(.., |(a, _)| a.who == nvf_coop::acts::Who::Npc(p.reference)) {
+                        t.acts.told(&a, at);
+                    }
                     if t.samples.back().is_some_and(|(at, was)| {
                         was.space != n.space
                             || (now - *at > NPC_GAP && Vec3::from_array(was.feet).distance(Vec3::from_array(n.feet)) > NPC_JUMP)
@@ -1730,6 +1793,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
             _ => {}
         }
     }
+    r.early_acts.retain(|(_, at)| now - at < acts::WAIT);
     guest_drops(link, r, sim, phys, now);
     // The perks and traits of this game's character, for the host's scripts that run for
     // it (a perk trigger it walks into that asks `player.HasPerk`).
@@ -2020,6 +2084,16 @@ fn host_loose(link: &Link, r: &mut Repl, (host_checks, guest, phys): (&mut check
         }
         Loose::Made { .. } | Loose::Refused { .. } | Loose::Granted { .. } => {}
     }
+}
+
+/// Commit a complete roster, even when it spans multiple reliable items.
+fn receive_hit_companion(roster: &mut Option<BTreeSet<FormId>>, actor: u32, last: bool) -> Option<BTreeSet<FormId>> {
+    if actor == 0 {
+        *roster = Some(BTreeSet::new());
+    } else {
+        roster.as_mut()?.insert(FormId(actor));
+    }
+    if last { roster.take() } else { None }
 }
 
 /// How many refused loose messages wait at most; past it the oldest goes, with a warning.
@@ -3377,7 +3451,7 @@ mod tests {
         seed.data.upsert_runtime_form_meta(original, *b"MISC", None, None, None);
         let mut before = seed.checked_snapshot().unwrap();
         before.format = "fnv.game.state/2-retired-scenes".into();
-        before.clone_sequence_floor = Some(alias.0 - fnv_game::nvse_data::CLONE_LOCAL);
+        before.clone_sequence_floor = Some(alias.0 - fnv_extender::nvse_data::CLONE_LOCAL);
         before.sim.next_dynamic = id.0 + 1;
         before.sim.deleted_created.insert(id, alias);
         before.retired_scene_bases.insert(alias, RetiredSceneBase { original, kind: *b"MISC", model_override: None });
@@ -3417,7 +3491,7 @@ mod tests {
         let before = retired_clone_save(&seed, id, alias, original);
         let load = |snapshot: &GameSnapshot| {
             let world = fnv_sim::World::restore(forms, refs, &snapshot.sim).unwrap();
-            fnv_game::Game::restore(seed.data, world, seed.cfg, snapshot).unwrap()
+            fnv_extender::restore(seed.data, world, seed.cfg, snapshot).unwrap()
         };
         let mut guest = load(&before);
         assert_eq!(guest.world.deleted_base(id), Some(alias));
@@ -3463,7 +3537,7 @@ mod tests {
         let (forms, refs) = (sim.forms, sim.refs);
         let load = |s: &GameSnapshot| {
             let world = fnv_sim::World::restore(forms, refs, &s.sim).unwrap();
-            fnv_game::Game::restore(seed.data, world, seed.cfg, s).unwrap()
+            fnv_extender::restore(seed.data, world, seed.cfg, s).unwrap()
         };
         let mut guest = load(&before);
         guest.coop_guest = true;
@@ -4854,6 +4928,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_guest_replaces_its_companion_roster_after_the_last_entry() {
+        let mut roster = None;
+        assert_eq!(receive_hit_companion(&mut roster, 0x1234, true), None, "a stream can restart mid-roster");
+        assert_eq!(receive_hit_companion(&mut roster, 0, false), None);
+        assert_eq!(receive_hit_companion(&mut roster, 0x1234, false), None);
+        assert_eq!(receive_hit_companion(&mut roster, 0x1235, true), Some(BTreeSet::from([FormId(0x1234), FormId(0x1235)])));
+        assert_eq!(receive_hit_companion(&mut roster, 0, true), Some(BTreeSet::new()), "all companions dismissed");
     }
 
     /// The host's destroyed references reach a guest once, and every one of them reaches

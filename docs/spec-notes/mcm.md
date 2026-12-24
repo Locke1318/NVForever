@@ -212,6 +212,14 @@ list, a Vanilla UI Plus-style `_Has360Controller`) are written for the tests in 
 this note describes [design]. The table at the top of that file maps each test to its report
 and the pull request that fixed it.
 
+The same causes run in the game as the `mods-page-*` smoke scenarios
+(`tools/smoke/scenarios/23360-…` to `23470-…`), which need no mod in Data: their stand-ins for
+MCM, two mods and MCM Extender are `tools/smoke/fixtures/mods-page-home` (its README.md),
+plugins kept as text and built for the run [design]. `mods-page-unmodded` is their twin without
+a mod: the pause menu's own column drawn, no Mods entry (the log's `pause menu: the column
+draws …` line). `engine/nvf-play/src/pause/mods_page_smoke_fixture.rs` plays the same files and
+clicks headless.
+
 ## 7. Opt-in Native MCM mode [design]
 
 Following the maintainer decision on #8811 (2026-12-20), NVForever plans an opt-in **Native
@@ -270,3 +278,33 @@ used by opt-in Native MCM is classified separately:
     `The Mod Configuration Menu.esp` quests and the external MCM Extender runner files so
     two windows never draw at once and external polling scripts do not race the native
     driver (preserving the real plugin's FormIDs for existing saves).
+
+### 7.2 Native MCM Extender JSON host [design]
+
+When opt-in Native MCM is enabled, `fnv_game::mcm_json` parses plain-text
+`Data/MCM/*.json` files and optional `Data/MCM/Translations/<mod>.ini` `$token` tables
+without running external `.gek` scripts. No extender DLL or source code was consulted.
+
+- **Existing cited evidence in this note (§2.5):** `$token` translation files under
+  `MCM/Translations/<mod>.ini`.
+- **`[hypothesis]` items (observer check 8809-mcm-extender-json-schema):** discovery path
+  `Data/MCM/*.json`; JSON schema keys (`modName`, `displayName`, `description`,
+  `saveFile`, `requirements` (`dll`/`file`/`plugin`/`nvse`), `submenus`, `options`,
+  `scale` (`valueMin`/`valueMax`/`valueIncrement`/`valueDecimal`), `strings`, `vars`
+  (`form`/`auxVar`/`key`/`configINI`/`iniPath`/`global`/`uiTrait`/`numVar`/`default`),
+  `call` (`udf`/`file`)). Because this check asks about an extender's JSON file format
+  rather than original-game behavior, its answer will come from the extender's public
+  documentation (no DLL source).
+- **`[design]` items:** strict validation of finite, ordered scale bounds (`min <= max`)
+  and finite positive `increment > 0` (malformed scale options are rejected cleanly rather
+  than panicking); upper-bound validation of `vars[].key` via `MAX_VAR_KEY_INDEX = 256`
+  (non-finite, negative, fractional, or out-of-range keys reject the option during parsing,
+  and `write_option_value_cached` defensively checks `var.key <= MAX_VAR_KEY_INDEX` with
+  `checked_add(1)` before resizing AuxVar arrays); fail-closed relative-path confinement
+  for mod-supplied `saveFile`, `iniPath`, and `requirements[].file` (reusing
+  `mod_files::on_disk`, refusing `..`, `.`, absolute/UNC paths, drive prefixes, alternate
+  data streams, NUL bytes, Windows device names, and trailing dots/spaces; an unsafe
+  `iniPath` fails closed rather than falling back to `saveFile`); conservative `dll`/`nvse`
+  requirement resolution against NVForever's actual supported extender list and xNVSE
+  `6.4.9` version (unknown DLLs or newer NVSE versions return `false`); in-memory `IniCache`
+  to avoid per-frame INI disk re-reads.
