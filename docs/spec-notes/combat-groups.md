@@ -145,26 +145,39 @@ killed Gibson's dogs.
   - Shot dead after they joined (after 1.8 s and 5.8 s): they fight on to the end of the
     run, 40 s or more, under `[DANGER]`.
   - A death alone starts no fight, and `[CAUTION]` never came after a kill.
+- **The others without a view of the player** [observed: `p53e_comrades_no_view_9443`,
+  2026-12-24, Powder Gangers outdoors, one run each, the others behind a goods wagon at about
+  1,000 units; the table is on #9882]:
+  - The first left alive: in the fight after 2.2 and 2.4 s, without having detected the
+    player (they did at 14.7 and 18.2 s).
+  - Dead after 0.7, 1.5 (the player standing) or 5.9 s: they had not joined and stayed out,
+    until one detected the player itself 39 to 62 s later. The state goes to hidden, never
+    to caution. So the delay is not one number; what it depends on is not known.
+  - A player standing in the open is fought by all at once, whoever dies first.
 - **NVForever** (`fnv_game::joining`) [design, the simplest rule that fits those runs]: a
-  hostile in Normal that perceives a sneaking player while a comrade's fight with that
-  player is younger than `JOIN_DELAY`, 1.5 s, waits: no search, no fight. So does one that
-  is called (§1) with a clear line to the player.
-  - The comrade still fights after the delay: it joins (Combat when it detects the player;
-    a called one that does not, Alert).
+  hostile in Normal that is called (§1) to a comrade's fight with a player, or that
+  half-notices the player or detects it sneaking while that fight is young, waits: no
+  search, no fight. For `JOIN_DELAY`, 1.5 s, with a view of the player, and
+  `JOIN_DELAY_UNSEEN`, 2 s, without.
+  - The comrade still fights after the delay: it joins. What it detects it fights; one that
+    detects nothing goes into Combat all the same, with the player as its target where the
+    comrade has it (`Awareness::join`). §3 keeps it there while a comrade detects the player.
+    A comrade that only searches by then has it search.
   - The comrade is dead, down or calm by then: nobody called it. It leaves the player be
     until it has lost it, or for 20 s (`Timers::alarm`) [design: a bound].
-  - The player stands up, is heard firing or hurts it: the wait is over at once.
-  - One delay for all, though the original's varied: 1.5 s lies between the latest kill
-    that left the others out (1.4 s) and the earliest that did not (1.8 s); no game setting
-    is known for it.
+  - It detects the player standing, hears it fire or is hurt by it: the wait is over at once.
+  - 1.5 s lies between the latest kill that left the others out (1.4 s) and the earliest
+    that did not (1.8 s); 2 s between the 1.5 s kill and the 2.2 s join behind the wagon. No
+    game setting is known for either.
   - Once in Combat the others keep their own target and timers: the caller's death takes
     nothing from them. (They go Lost, `[CAUTION]`, only 15 s after none of them detects the
     player. The word goes by detection alone, alert.md §2: it leaves `[DANGER]` in any
     moment none of the fighters detects the player [design, #9215]; in the original's runs
     it never did, with the player in open view.)
-- Before, all that detected the player fought in the same round and the rest were alarmed in
-  it, so an early kill left `[DANGER]` or `[CAUTION]` behind.
-- **Left as they were, not tried in the original**: a standing player, targets other than a
-  player, comrades without a clear line to the player (called at once, they search), and
-  one that had noticed the player for itself (Alert) before the first fight began. Indoors
-  the rule is the same [hypothesis]. Observer check 9443-comrades-without-a-view.
+- Before #9443 all that detected the player fought in the same round and the rest were
+  alarmed in it, and until #9882 those without a view searched, so an early kill left
+  `[DANGER]` or `[CAUTION]` behind.
+- **Left as they were, not tried in the original**: targets other than a player (their
+  foes' comrades are called at once and search), and one that had noticed the player for
+  itself (Alert) before the first fight began. Indoors the rule is the same [hypothesis].
+  How far a call reaches is §1 and #8021: those far off join as those near do.

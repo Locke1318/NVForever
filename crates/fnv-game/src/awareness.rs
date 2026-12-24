@@ -474,6 +474,21 @@ impl Awareness {
         }
     }
 
+    /// Take up a comrade's fight with `who`, whom it does not detect, at `at`, where the
+    /// comrade has it ([`crate::joining`], #9882): into Combat with `who` as its target, held
+    /// and lost as one it detected at this moment.
+    pub(crate) fn join(&mut self, actor: FormId, who: FormId, at: [f32; 3], now: f64) -> Change {
+        let e = self.targets.entry(who).or_insert(Target { band: Band::Hidden, value: 0.0, at, detected: None, hidden_since: None });
+        e.at = at;
+        e.detected = Some(now);
+        e.hidden_since = Some(now);
+        self.held.insert(who);
+        (self.fighting, self.fighting_since, self.committed) = (Some(who), now, true);
+        let from = std::mem::replace(&mut self.state, State::Combat);
+        (self.since, self.combat_began, self.next_idle_bark) = (now, Some(now), None);
+        Change { actor, from, to: State::Combat, time: now, about: Some(who), cause: Some(Cause::Ally), at: Some(at), value: None }
+    }
+
     /// Every target that is not `measured` any more counts as hidden from `now`: the
     /// engine's round has no measurement of the pair (the actor or the target left the
     /// loaded area, or they are out of detection reach), and nothing but a measurement
@@ -1447,7 +1462,7 @@ impl Game<'_> {
 
     /// Whether `actor`'s current package keeps it out of Alert: the package flag "No
     /// Combat Alert" [hypothesis: what the flag's name says; no source describes it].
-    fn no_combat_alert(&mut self, actor: FormId) -> bool {
+    pub(crate) fn no_combat_alert(&mut self, actor: FormId) -> bool {
         self.current_package(actor).and_then(|p| self.package_def(&p)).is_some_and(|d| d.has(flags::NO_COMBAT_ALERT))
     }
 
@@ -1621,6 +1636,20 @@ impl Game<'_> {
     /// observer check 9149-stealth-boy-walk-and-distance.
     pub fn knows_of(&self, actor: FormId, other: FormId) -> bool {
         self.awareness.get(actor).is_some_and(|a| a.state.in_combat() || a.targets.contains_key(&other) || a.alarms.iter().any(|x| x.owner == other && x.expires > self.time))
+    }
+
+    /// A change of state happened: kept for the log and the alarms, and said aloud.
+    pub(crate) fn note_change(&mut self, c: Change) {
+        // When it first fought in this fight, for the alarms' first starter.
+        if c.to == State::Combat {
+            self.awareness.tactics.searched.retain(|(actor, _), _| *actor != c.actor);
+            self.awareness.tactics.started.entry(c.actor).or_insert(c.time);
+        }
+        self.awareness.changes.push(c);
+        // [design] An unloaded actor's awareness can settle without audible barks.
+        if let Some(topic) = c.from.topic_to(c.to).filter(|_| self.present_in_loaded_space(c.actor, None)) {
+            self.detection_bark(c.actor, c.about, topic);
+        }
     }
 
     /// Whether `actor` takes up a fight with a cloaked `other` it detects: it fights already
@@ -1950,16 +1979,7 @@ impl Game<'_> {
                     self.provocations.calm(id);
                     self.awareness.tactics.calm(id);
                 }
-                // When it first fought in this fight, for the alarms' first starter.
-                if c.to == State::Combat {
-                    self.awareness.tactics.searched.retain(|(actor, _), _| *actor != id);
-                    self.awareness.tactics.started.entry(id).or_insert(now);
-                }
-                self.awareness.changes.push(c);
-                // [design] An unloaded actor's awareness can settle without audible barks.
-                if let Some(topic) = c.from.topic_to(c.to).filter(|_| self.present_in_loaded_space(id, None)) {
-                    self.detection_bark(id, c.about, topic);
-                }
+                self.note_change(c);
             } else if idle_due {
                 if let Some(topic) = state.idle_topic().filter(|_| self.present_in_loaded_space(id, None)) {
                     self.detection_bark(id, about, topic);

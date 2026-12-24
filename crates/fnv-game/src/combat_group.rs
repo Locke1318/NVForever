@@ -869,14 +869,13 @@ impl Game<'_> {
                         self.provocations.grudges.insert((receiver, x), Grudge { why: Why::Assist { victim: c.actor }, since: now });
                     }
                 }
-                // One hostile already, with a view of a sneaking player, joins a moment later, if the sender
-                // still fights then (`crate::joining`, #9443).
-                if hostile && self.call_waits(receiver, c.actor, foe, about, at) {
-                    continue;
+                // One hostile already joins a fight with a player a moment later, if the sender
+                // still fights then (`crate::joining`, #9443, #9882).
+                if !(hostile && self.call_waits(receiver, c.actor, foe, about, at)) {
+                    let t = self.awareness.timers.unwrap_or_default();
+                    let now = self.time;
+                    self.awareness.actors.entry(receiver).or_default().alarm(about, at, 0.0, Cause::Ally, now, &t);
                 }
-                let t = self.awareness.timers.unwrap_or_default();
-                let now = self.time;
-                self.awareness.actors.entry(receiver).or_default().alarm(about, at, 0.0, Cause::Ally, now, &t);
                 self.awareness.tactics.notes.push(GroupNote::Alarm { sender: c.actor, receiver, about, combat });
                 alarmed += 1;
             }

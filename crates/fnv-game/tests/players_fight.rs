@@ -133,11 +133,13 @@ fn a_dying_enemy_leaves_the_others_of_its_group_in_the_fight() {
     let f = fixture();
     let mut g = game(&f);
     assert_eq!(hunters(&g), 0, "hostile and near, but no fight yet");
-    // The first finds the player and calls the others.
+    // The third half-notices the player and searches; the first finds the player and calls
+    // the others.
+    round(&mut g, 0.25, &[(THIRD, PLAYER, Band::Noticed)]);
     round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Detected)]);
     assert_eq!(g.awareness.state(FIRST), State::Combat);
-    assert!(g.in_players_fight(SECOND) && g.in_players_fight(THIRD), "called: at once in the fight, before they settle");
-    // The second finds the player too; the third only searches.
+    assert!(g.in_players_fight(THIRD));
+    // The second finds the player too; the third still searches.
     round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Detected), (SECOND, PLAYER, Band::Detected)]);
     assert_eq!((g.awareness.state(SECOND), g.awareness.state(THIRD)), (State::Combat, State::Alert));
     assert_eq!(hunters(&g), 3);
@@ -398,24 +400,99 @@ fn a_kill_after_the_others_joined_leaves_them_fighting() {
     }
 }
 
-/// One that waits when the first still fights but has lost the player by then is called: it
-/// searches. One without a clear line is called in the round the fight begins, as before.
+/// One that waits when the first still fights but has lost the player by then joins too.
 #[test]
 fn the_call_reaches_those_that_do_not_detect_the_player() {
     let f = fixture();
     let mut g = game(&f);
     three(&mut g, [Detected; 3]);
-    for _ in 0..7 {
+    for _ in 0..6 {
         assert_eq!(states(&g), [State::Normal; 2]);
         three(&mut g, [Detected, Hidden, Hidden]);
     }
-    assert_eq!(states(&g), [State::Alert; 2]);
+    assert_eq!(states(&g), [State::Combat; 2]);
+}
+
+/// A round of the first raider detecting the player and the others behind a wall.
+fn wall(g: &mut Game, first: Band, sneaking: bool) {
+    g.time += 0.25;
+    g.detection.measures_player = true;
+    let raiders = [(FIRST, 450.0), (SECOND, 1000.0), (THIRD, 1000.0)];
+    for (r, _) in raiders {
+        if !g.is_dead(r) {
+            let band = if r == FIRST { first } else { Hidden };
+            let det = Detection { target_sneaking: sneaking, clear: r == FIRST, ..seen(band) };
+            g.detection.record(r, PLAYER, det, g.time);
+            g.observe_threat(r, PLAYER, &det, [100.0, 0.0, 0.0]);
+        }
+    }
+    let near: BTreeMap<FormId, [f32; 3]> = raiders.into_iter().filter(|(r, _)| !g.is_dead(*r)).map(|(r, x)| (r, [x, 0.0, 0.0])).collect();
+    g.lose_unmeasured(&near.keys().copied().collect());
+    g.settle_awareness();
+    g.raise_alarms(&near);
+}
+
+/// #9882: comrades behind a wall never search. They join the fight about 2 s after it began,
+/// with the player as their target, and fight on without detecting it while the first does.
+#[test]
+fn comrades_without_a_view_join_the_fight_itself() {
+    let f = fixture();
+    for sneaking in [true, false] {
+        // The first one notices the player for a moment before it detects it, or not.
+        for noticed in [0, 2] {
+            let mut g = game(&f);
+            for _ in 0..noticed {
+                wall(&mut g, Noticed, sneaking);
+                assert_eq!(states(&g), [State::Normal; 2]);
+            }
+            wall(&mut g, Detected, sneaking);
+            let began = g.time;
+            while g.time - began < 1.9 {
+                assert_eq!(states(&g), [State::Normal; 2], "{} s", g.time - began);
+                wall(&mut g, Detected, sneaking);
+            }
+            assert_eq!(states(&g), [State::Combat; 2]);
+            for r in [SECOND, THIRD] {
+                assert_eq!(g.combat_target_of(r), Some(PLAYER));
+            }
+            assert!(g.awareness.take_changes().iter().all(|c| c.to == State::Combat || c.actor == FIRST), "nobody searches");
+            for _ in 0..80 {
+                wall(&mut g, Detected, sneaking);
+                assert_eq!(states(&g), [State::Combat; 2]);
+            }
+            assert_eq!(g.player_sneak_state(), (SneakState::Danger, Some(FIRST)));
+        }
+    }
+}
+
+/// #9882: the first one dead before they joined, they stay out and the word is `[HIDDEN]`.
+#[test]
+fn comrades_without_a_view_stay_out_once_the_first_is_dead() {
+    let f = fixture();
+    for sneaking in [true, false] {
+        for rounds in [3, 6] {
+            let mut g = game(&f);
+            for _ in 0..=rounds {
+                wall(&mut g, Detected, sneaking);
+            }
+            g.kill(FIRST, Some(PLAYER));
+            for _ in 0..160 {
+                wall(&mut g, Hidden, sneaking);
+                assert_eq!(states(&g), [State::Normal; 2]);
+                assert_eq!(g.player_sneak_state().0, SneakState::Hidden);
+            }
+        }
+    }
+}
+
+/// #9882: a player standing in the open is fought by all at once, one that only half-notices
+/// it joining after the delay.
+#[test]
+fn a_standing_player_in_the_open_is_fought_by_all_at_once() {
+    let f = fixture();
     let mut g = game(&f);
-    let behind_a_wall = Detection { clear: false, ..sneaker(Hidden) };
-    g.detection.record(SECOND, PLAYER, behind_a_wall, 0.25);
-    round(&mut g, 0.25, &[(FIRST, PLAYER, Detected)]);
-    round(&mut g, 0.25, &[(FIRST, PLAYER, Detected)]);
-    assert_eq!(g.awareness.state(SECOND), State::Alert);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Detected), (SECOND, PLAYER, Detected), (THIRD, PLAYER, Noticed)]);
+    assert_eq!(states(&g), [State::Combat, State::Normal]);
 }
 
 /// The wait ends at once when the player gives itself away: it stands up, or hurts one.
