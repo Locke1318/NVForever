@@ -1185,6 +1185,14 @@ impl Coop {
         self.link.as_ref().is_some_and(|l| !l.is_host())
     }
 
+    /// The places beside the host at `feet` in `place` for this guest, in the order to try
+    /// them ([`scene::beside_host`]).
+    fn beside_host(&self, place: Place, feet: [f32; 3], yaw: f32) -> nvf_play::player::beside::Beside {
+        let slot = self.link.as_ref().and_then(|l| l.id()).unwrap_or(1);
+        let others: Vec<[f32; 3]> = self.peers.values().filter(|p| !p.lost).filter_map(|p| p.samples.back()).filter(|(_, s)| s.place == place).map(|(_, s)| s.feet).collect();
+        scene::beside_host(feet, yaw, slot, &others)
+    }
+
     /// A guest's: where the host's player is, as last heard (the quest pilot's follower,
     /// `pilot.rs`). None while not joined, or the host is lost.
     pub(crate) fn host_spot(&self) -> Option<(Place, [f32; 3])> {
@@ -3441,6 +3449,7 @@ fn leash(
     main_menu: Option<Res<nvf_play::main_menu::MainMenu>>,
     mut travel: MessageWriter<TravelRequest>,
     solo: Option<Res<nvf_play::save::SoloBase>>,
+    beside_trip: Option<ResMut<nvf_play::player::beside::BesideHost>>,
 ) {
     // A downed guest stays down where it fell (it respawns by the host, `downed`). Not
     // moved before its own game is kept (module notes).
@@ -3461,14 +3470,13 @@ fn leash(
     // [observed: buckallobill, in game, FNV 1.4.0.525].
     // Each guest its own place (every guest landed on one spot at Zion).
     let slot = coop.link.as_ref().and_then(|l| l.id()).unwrap_or(1);
-    let feet = scene::beside_slot(feet, yaw, slot);
     coop.last_leash = Some(now);
     // Already in the host's place: put there at once, with no loading screen (the Dead Money summon within the bunker showed a loading screen for a step).
     let there = if interior != 0 { Place::Interior(interior) } else { Place::Exterior(w) };
+    let beside = coop.beside_host(there, feet, yaw);
+    let feet = beside.spots[0];
     if loc.as_deref().map(place_of) == Some(there) {
-        if let (Some(player), Some(phys)) = (player.as_deref_mut(), phys.as_deref_mut().filter(|p| p.player.is_some() && p.ready_at(feet))) {
-            phys.place_player(feet, 60.0, 200.0);
-            let at = phys.player.as_ref().map_or(feet, |c| c.feet);
+        if let Some((player, at)) = player.as_deref_mut().zip(phys.as_deref_mut().and_then(|p| scene::step_beside(p, &beside))) {
             player.feet = at;
             player.placed = Some(at);
             player.heading = yaw;
@@ -3478,7 +3486,11 @@ fn leash(
     }
     let (world, interior) = if interior != 0 { (None, Some(interior)) } else { (Some(w), None) };
     info!("co-op: summoned: to the host at {:?} {:?} {feet:?} (guest place {slot})", world, interior);
-    travel.write(TravelRequest(Travel { world, interior, feet, heading_deg: yaw.to_degrees(), pitch_deg: None }));
+    let to = Travel { world, interior, feet, heading_deg: yaw.to_degrees(), pitch_deg: None };
+    if let Some(mut trip) = beside_trip {
+        trip.ask(to, beside);
+    }
+    travel.write(TravelRequest(to));
 }
 
 /// Draw each other player where the link last put it, in this game's space only.
