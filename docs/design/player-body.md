@@ -267,6 +267,17 @@ itself turns exactly as the mouse says.
   50 ms apart held still (aimed, Pip-Boy up; with and without DLSS, at Goodsprings'
   x = -71680 and indoors near the origin) moved at most 0.02 px: the drawing itself does
   not shake.
+- The arms are placed near the eye (#8388). f32 steps by 0.004 units at Primm's coordinates,
+  and the arms are some 15 units from the eye. The lens nodes the rig hangs from
+  (`player_body::lens_nodes`) take the rig's place from the eye in the rig's own space and
+  the rotations alone; made by inverting the eye's world matrix, that place jumped by up to
+  0.02 units in a frame as the player moved. The glance's screen is measured in the lens's
+  frame too (`pipboy_arm::face_eye`), not from world places, whose rounding it fed back into
+  the arm's turn. What is left is the rounding of the bones' global transforms, which are
+  still world places: none while the pose holds, and with a pose that breathes about 0.005
+  units (root mean square; 0.013 at most) at the end of a made-up chain of 14 bones, about
+  0.3 px at 1080 lines [design: a stand-alone f32 copy of the chain against f64, no game
+  run]. Only drawing the arms relative to the camera would take that away.
 - Bob: a dip at each footfall and one sideways swing a stride, at the phase of the
   movement clips (the footstep keys), growing with the ground speed to a run's
   (300 units/s): 0.9 units down, 0.6 across, 1.2° of tilt. Sneaking 60 %, down the sights
@@ -349,6 +360,17 @@ itself turns exactly as the mouse says.
   (`nvf_play::aim_zoom`) move over exactly those times on the same curve, so going down
   the sights and back is one motion each, fast at first and slow to its end; the aim
   adds no lag of its own any more. The clips are not changed.
+- The left hand while the aim clips cross over (#8389, first person, `gun_hold.rs`): the
+  hold and the sights clip hold the arms far apart (`2hraim.kf` and `2hraimis.kf`: the right
+  upper arm 62°, the left forearm 37°) [observed: `kf_pose_compare` on 2hraim.kf and 2hraimis.kf, #8389], and
+  the blend turns each bone by itself, so half way the left hand was not where the right arm
+  had the gun: it left the Varmint Rifle's barrel and closed on it again [observed: a
+  player's clip]. Its place and turn in the `Weapon` node's frame now run straight from one
+  clip's to the other's by their shares, the left arm solved to them; the poses at both ends
+  are the clips' own [design]. Only for a hand that holds the gun in both clips: their two
+  places on it within 6 units of each other, fading out by 12 [design: a hand hanging at the
+  side goes some 25 units in the gun's frame as the gun comes up]. What the original's hand
+  does: observer check 8389-left-hand-raising-the-sights.
 - Weapon switching: drawing and putting away (6 units, smoothed by a spring settling in
   0.25 s) push a spring (8/s): the gun trails and settles (shown at most 1.5 units); with
   Weapon Handling the draw and holster clips take 1.5 (light) to 2.4 (heavy) times the

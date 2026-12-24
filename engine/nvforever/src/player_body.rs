@@ -1436,7 +1436,8 @@ fn follow_script_nodes(state: Res<PlayerBody>, parents: Query<&ChildOf>, mut tra
     if now.abs_diff_eq(used, 1e-4) {
         return;
     }
-    let moved = Vec3::from((root_m * now * plain).translation - (root_m * used * plain).translation);
+    // The difference taken in the rig, near the eye: taken between two world places it carried their rounding (#8388).
+    let moved = root_m.transform_vector3(Vec3::from((now * plain).translation - (used * plain).translation));
     let root = root_m.to_scale_rotation_translation().1;
     let turn = |o: Affine3A| root * o.to_scale_rotation_translation().1 * root.inverse();
     let turned = turn(now) * turn(used).inverse();
@@ -1445,14 +1446,12 @@ fn follow_script_nodes(state: Res<PlayerBody>, parents: Query<&ChildOf>, mut tra
         t.rotation = nvf_play::space::view_rotation(turned) * t.rotation;
     }
     // The lens stands at the eye ([`place_lens`]); the rig's root under it keeps its pose.
-    let (Some([outer, _]), Some(posed)) = (f.lens, f.posed_root) else { return };
-    let Ok(at) = transforms.get(outer).copied() else { return };
-    let at = Transform { translation: at.translation + moved, ..at };
-    if let Ok(mut t) = transforms.get_mut(outer) {
-        *t = at;
-    }
+    let Some([outer, _]) = f.lens else { return };
+    let Ok(mut at) = transforms.get_mut(outer) else { return };
+    at.translation += moved;
+    let back = at.rotation.inverse() * moved;
     if let Ok(mut t) = transforms.get_mut(f.root) {
-        *t = Transform::from_matrix(at.to_matrix().inverse() * posed.to_matrix());
+        t.translation -= back;
     }
 }
 
@@ -1513,6 +1512,16 @@ impl Rig {
         let model = self.weapon_node_at(root, &[])?;
         let dir = model.transform_vector3(Vec3::X).normalize_or_zero();
         (dir.length_squared() > 0.5).then_some((muzzle.to_array(), dir.to_array()))
+    }
+
+    /// First person: the eye in the last pose, in the rig's model space: the camera node, with the nodes a script
+    /// put above it. The world place [`pose_rig`] returns is this one rounded to the world's f32 steps.
+    fn eye_in_rig(&self) -> Option<Vec3> {
+        let eye = match self.script_used {
+            Some((offset, _, camera)) => offset * camera,
+            None => self.animator.model_space(self.camera?),
+        };
+        Some(eye.translation.into())
     }
 
     /// Where a node of the weapon model is in the last pose with the rig at `root`
@@ -2477,6 +2486,17 @@ impl PlayerBody {
     pub fn posed_root(&self, first_person: bool) -> Option<Transform> {
         let body = self.body.as_ref()?;
         if first_person { body.first.as_ref()?.posed_root } else { body.third.posed_root }
+    }
+
+    /// The node at the eye that the first-person arms hang from ([`place_lens`]): their own frame, x right, y
+    /// ahead and z up in the view, without the world's coordinates.
+    pub(crate) fn arms_lens(&self) -> Option<Entity> {
+        self.body.as_ref()?.first.as_ref()?.lens.map(|[outer, _]| outer)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_arms_lens_for_test(&mut self, lens: [Entity; 2]) {
+        self.body.as_mut().unwrap().first.as_mut().unwrap().lens = Some(lens);
     }
 
     /// Each built player rig separately, including a hidden rig, for script model
@@ -5250,7 +5270,14 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
             (l.weight, l.ease) = (1.0, w);
         }
     }
+    // First person, one aim clip crossing over to another (the hold to the sights and back): the left hand is kept
+    // on the gun on its way (`gun_hold`, #8389).
+    let gun = rig.weapon_parent.zip(rig.weapon_node).filter(|_| rig.view == View::First && f.hands.in_hand);
+    let hold = gun.and_then(|g| Some((crate::gun_hold::crossing(a, g, |l| is_aim(l.tag))?, g)));
     a.pose();
+    if let Some((h, g)) = hold {
+        h.apply(a, g);
+    }
     // [design: owner playtest 12-15] Close only the left digits with the unarmed hold
     // [observed: Fallout - Meshes.bsa, meshes\characters\_1stperson\h2haim.kf].
     // Leave the wrist and screen on pipboy.kf / pipboyfemale.kf.
@@ -5607,7 +5634,8 @@ mod script_moves_body_tests {
 fn place_lens(rig: &Rig, eye: Vec3, forward: Vec3, scale: Vec3, shift: Vec2, ahead: f32, turn: Quat, transforms: &mut Query<&mut Transform>) {
     let Some([outer, inner]) = rig.lens else { return };
     let Ok(root) = transforms.get(rig.root).copied() else { return };
-    let [at, lens, local] = lens_nodes(eye, forward, root, scale, shift, ahead, turn);
+    let from_eye = rig.eye_in_rig().map_or(root.translation - eye, |e| -(root.rotation * (root.scale * e)));
+    let [at, lens, local] = lens_nodes(eye, forward, Transform { translation: from_eye, ..root }, scale, shift, ahead, turn);
     for (e, t) in [(outer, at), (inner, lens), (rig.root, local)] {
         if let Ok(mut m) = transforms.get_mut(e) {
             *m = t;
@@ -5618,9 +5646,16 @@ fn place_lens(rig: &Rig, eye: Vec3, forward: Vec3, scale: Vec3, shift: Vec2, ahe
 /// The lens nodes' transforms ([`place_lens`]): the outer node at the eye in the camera's own frame
 /// ([`look_frame`]), the inner one's scale, shift and turn made in that frame, and the rig's root under them
 /// keeping its world place.
+///
+/// `root` is the rig's root with its place measured from the eye, along the world's axes. Its local transform is
+/// made from that and the rotations alone, so the world's coordinates never enter it. Made by inverting the lens
+/// node's world matrix, it carried their f32 rounding: a step of f32 is 0.004 units at Primm (-58000, -38000), and
+/// the arms, some 15 units from the eye, jumped by up to 0.02 units with each frame's rounding as the player
+/// moved (#8388).
 fn lens_nodes(eye: Vec3, forward: Vec3, root: Transform, scale: Vec3, shift: Vec2, ahead: f32, turn: Quat) -> [Transform; 3] {
     let at = Transform { translation: eye, rotation: look_frame(forward), scale: Vec3::ONE };
-    let local = Transform::from_matrix(at.to_matrix().inverse() * root.to_matrix());
+    let back = at.rotation.inverse();
+    let local = Transform { translation: back * root.translation, rotation: (back * root.rotation).normalize(), scale: root.scale };
     [at, Transform { translation: Vec3::new(shift.x, ahead, shift.y), rotation: turn, scale }, local]
 }
 
@@ -8418,7 +8453,7 @@ mod tests {
             // The camera's rotation (`nvf_play::space::look_rotation`'s, in game space).
             let camera = Quat::from_rotation_z(-h) * Quat::from_rotation_x(p);
             let root = Transform { translation: eye + camera * Vec3::new(-6.0, 25.0, -12.0), rotation: camera, scale: Vec3::ONE };
-            let [at, lens, local] = lens_nodes(eye, forward, root, Vec3::new(0.8, 1.0, 0.8), shift, ahead, turn);
+            let [at, lens, local] = lens_nodes(eye, forward, Transform { translation: root.translation - eye, ..root }, Vec3::new(0.8, 1.0, 0.8), shift, ahead, turn);
             let world = at.to_matrix() * lens.to_matrix() * local.to_matrix() * Vec4::new(0.0, 0.0, 0.0, 1.0);
             (at.rotation, camera, camera.inverse() * (world.truncate() - eye), forward)
         };
@@ -8437,6 +8472,41 @@ mod tests {
         }
     }
 
+    /// Far from the world's origin the arms keep their place in the view while the eye drifts (#8388): f32 steps by
+    /// 0.004 units at Primm, and a rig placed through its world matrix jumped by several of them each frame. Posed as
+    /// the game does it: the rig's root and the eye both rounded to the world's f32 steps, the arms propagated down
+    /// the lens nodes and read against the camera at the eye.
+    #[test]
+    fn the_arms_hold_still_in_the_view_far_from_the_worlds_origin() {
+        // The eye and a point of the gun in the rig, and the rig's frame against the view's.
+        let (eye_in_rig, point) = (Vec3::new(1.3, 2.7, 118.4), Vec3::new(4.0, 18.0, 113.0));
+        let (shift, ahead, turn) = (Vec2::new(-9.0, -7.0), 3.0, Quat::from_rotation_z(0.6) * Quat::from_rotation_x(0.2));
+        for (scale, shift, ahead, turn) in [(Vec3::new(1.25, 1.0, 1.25), Vec2::ZERO, 0.0, Quat::IDENTITY), (Vec3::splat(0.6), shift, ahead, turn)] {
+            for heading in (0..=360).step_by(5) {
+                for pitch in [-40.0f32, 0.0, 25.0] {
+                    let (h, p) = ((heading as f32).to_radians(), pitch.to_radians());
+                    let forward = Vec3::from_array(nvf_play::space::look_dir(h, p));
+                    let held = Quat::from_rotation_z(-h);
+                    let mut first: Option<Vec3> = None;
+                    for frame in 0..60 {
+                        let feet = Vec3::new(-58000.0, -38000.0, 5900.0 - eye_in_rig.z) + Vec3::new(0.007, 0.007, 0.001) * frame as f32;
+                        let root = Transform { translation: feet, rotation: held, scale: Vec3::ONE };
+                        let eye = affine(root).transform_point3(eye_in_rig);
+                        let near = Transform { translation: -(held * eye_in_rig), ..root };
+                        let [at, lens, local] = lens_nodes(eye, forward, near, scale, shift, ahead, turn);
+                        let drawn = GlobalTransform::from(at).mul_transform(lens).mul_transform(local).transform_point(point);
+                        let seen = look_frame(forward).inverse() * (drawn - eye);
+                        let off = seen.distance(*first.get_or_insert(seen));
+                        assert!(off < 0.001, "heading {heading}, pitch {pitch}, frame {frame}: the point moved {off} units in the view");
+                        // The place itself is the lens's: scaled, turned and shifted about the eye.
+                        let want = turn * (scale * (look_frame(forward).inverse() * (held * (point - eye_in_rig)))) + Vec3::new(shift.x, ahead, shift.y);
+                        assert!(seen.distance(want) < 0.01, "heading {heading}, pitch {pitch}: {seen}, not {want}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn viewmodel_offset_is_camera_local_and_does_not_move_the_eye() {
         let eye = Vec3::new(125.0, 17.0, 42.0);
@@ -8444,7 +8514,7 @@ mod tests {
         let root = Transform::from_translation(eye + camera * Vec3::Y * 16.0);
         let offset = Vec3::new(-1.0, 2.0, 3.0);
         let turn = Quat::from_rotation_y(0.45);
-        let [at, lens, local] = lens_nodes(eye, camera * Vec3::Y, root, Vec3::new(1.25, 1.0, 1.25), Vec2::new(offset.x, offset.z), offset.y, turn);
+        let [at, lens, local] = lens_nodes(eye, camera * Vec3::Y, Transform { translation: root.translation - eye, ..root }, Vec3::new(1.25, 1.0, 1.25), Vec2::new(offset.x, offset.z), offset.y, turn);
         let placed = at.to_matrix() * lens.to_matrix() * local.to_matrix();
         assert_eq!(at.translation, eye);
         let anchor = camera.inverse() * (placed.transform_point3(Vec3::ZERO) - eye);

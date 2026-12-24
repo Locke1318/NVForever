@@ -314,6 +314,7 @@ mod script_look;
 mod script_sequences;
 mod ripples;
 mod settings;
+mod gun_hold;
 mod iron_sights;
 mod head_bob;
 mod view_sway;
