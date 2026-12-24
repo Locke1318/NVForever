@@ -329,9 +329,9 @@ the bullet and note the ruling in the spec it links to.
     and its tweak waits. (`engine/nvf-play/src/key_repeat.rs`, `shake.rs`)
 66. **A grenade indicator on the HUD (#1891).** NVForever had none; it now draws the
     menu files' own explosive indicator for every live grenade whose blast would reach
-    you, on the grenade or on the view's edge pointing at it, for everyone. Where the
-    original puts it is a guess (observer check 190). The Tweaks tab's Hide Grenade
-    Indicator turns it off. (`engine/nvf-play/src/grenade_indicator.rs`)
+    you, for everyone. It stays round the crosshair and turns to point at the grenade
+    (your word, 2026-12-22, #9664); how near a grenade must be is a guess (observer check
+    190). The Tweaks tab's Hide Grenade Indicator turns it off. (`engine/nvf-play/src/grenade_indicator.rs`)
 67. **An idle vanity camera (#1891).** After 120 s with no input (the master's
     `fVanityModeAutoDelay`), the camera goes to third person and slowly circles you (a
     turn in about 42 s, our number); any input ends it and the view stays third person,
@@ -1093,6 +1093,17 @@ the bullet and note the ruling in the spec it links to.
   ray-traced rows' `rt-ignore-known-crash`, so on a Radeon 780M it admits both.
   [graphics-enhanced](design/graphics-enhanced.md) §3.14 "The known-crash rule".
 
+- **Quick Loot on a scripted body: its OnActivate block runs at the first take, once per
+  showing of the list (#9700).** [design, #9700] A body or container whose OnActivate block
+  always reaches a bare `Activate` (Primm's residents) now gets its list. Chosen: looking
+  runs nothing; the first take of each showing runs the block as E would, without the menu;
+  later takes from the same list do not run it again. *Rule otherwise on:* (1) every take
+  runs it (as the extender's events do, #9036): a block that shows a message or counts would
+  do so per item; (2) showing the list runs it (the nearest to "E was pressed"): a quest
+  could then move on by looking at a body. (3) The rule is narrow: `Activate` on a condition
+  only still keeps its prompt, since that block may refuse the search; widening it would
+  show lists a script meant to keep shut ([quick-loot.md](design/quick-loot.md) §2).
+
 ## Not a gameplay decision: what the extender work needs from you (2026-10-25)
 
 
@@ -1241,6 +1252,24 @@ Not a gameplay decision, and not needed before phase M5. The script host (an aut
 route with no compiler) runs either Lua or GECK/xNVSE-style script compiled by
 NVForever's own compiler. Hooks for ESP scripts are a third option.
 [code-mods](design/code-mods.md) §12.1, §17 item 8.
+
+## Code mods: what moving NVForever's own content needs from you (2026-12-23)
+
+Asked under #6538 Part 2 (your ruling of 2026-12-22, #9668). Nothing below is built.
+
+- **How the first-party mod ships and starts (#6540, step 3).** Proposed: its files are
+  built into the game and written to the home's `codemods` folder at start, it is on
+  with its permissions accepted without the prompt, and the launcher and the Code Mods
+  page list it and turn it off like any mod. Rule otherwise (a folder in the release
+  archive, or the prompt shown once) and the step changes shape, not size.
+- **New API areas the other rows need** (AGENTS.md: a new capability domain needs your
+  word). A prompt with a second action beside the original one (campfire, #9732); the
+  cursor's position and models from the game's files as light visuals and hand props
+  (darts, pool, fillet, #9733); created references under a key that is the same on
+  every co-op machine, the player knocked out, an NPC seated on a given chair (arm
+  wrestling, drinking contest, #7405); where grass grows, the grass burn map and an
+  explosion event (grass fires, #9734); premade characters handed over as data
+  (#9735). Say which of these you want built and each gets its design first.
 
 ## Launcher: the mod list on the game's command line (2026-12-10)
 

@@ -9,6 +9,7 @@
 //! `[[test]]`; `every_test_file_is_built` fails until it is in one of them.
 
 mod common;
+mod coop_companion_downed_leader;
 #[path = "common/model_has_block.rs"]
 mod model_queries;
 mod coop_guest_hostile;
@@ -215,6 +216,7 @@ mod unconscious;
 mod unlisted;
 mod use_weapon_arms;
 mod use_weapon_rounds;
+mod vendor_added_stock;
 mod vendor_services;
 mod voice_gate;
 mod w6d_jip_lutana_parity;
