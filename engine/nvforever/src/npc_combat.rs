@@ -3834,10 +3834,11 @@ pub(crate) fn fight(
                     fighter.no_blow_for = if waits { 0.0 } else { stall_before + dt };
                     if stall_due(stall_before, fighter.no_blow_for) {
                         let up = (feet[2] - tfeet[2]).abs();
+                        let cloaked = g.detection_pair(me, target).target_invisible;
                         let why = stall_reasons(&[
                             (!near, format!("out of its strike distance ({away:.0} units away, strikes within {strike_at:.0})")),
                             (up >= 128.0, format!("{up:.0} units above or below it")),
-                            (!sees, format!("the target {}", unseen_reason(g.detection.get(me, target), g.detection_pair(me, target).target_invisible))),
+                            (!sees, format!("the target {}", unseen_reason(g.detection.get(me, target), cloaked))),
                             (sees && fighter.seen_for < REACTION_SECONDS, "the target only just seen".into()),
                             (!facing, format!("not facing it ({:.0}° off)", off.to_degrees())),
                             (hold.is_some_and(|h| h.anim.stage != Stage::Drawn), "its weapon not drawn".into()),
