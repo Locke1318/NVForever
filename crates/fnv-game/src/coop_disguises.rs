@@ -191,7 +191,8 @@ pub fn known(data: &GameData) -> Vec<Disguise> {
         .collect();
     let suits: Vec<FormId> = WHITE_GLOVE_SUITS.iter().filter_map(|e| data.by_edid(e)).collect();
     if let (Some(mask), false) = (data.by_edid(WHITE_GLOVE_MASK), suits.is_empty()) {
-        // SetAlly's flags in its script were not noted [hypothesis: 1 1, as the others'].
+        // Its script sets the others' flags, 1 1 on and 1 1 off [observed: the script read by
+        // `by_scripts`, `tests/coop_disguises_data.rs` run on the game data, 2026-12-24].
         out.push(Disguise { armor: WHITE_GLOVE_FACTION, enemy: None, gear: vec![Gear::Together(vec![vec![mask], suits])], on: FRIENDS, off: NEUTRAL });
     }
     out

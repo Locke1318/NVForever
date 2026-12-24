@@ -215,7 +215,9 @@ whole faction when a sniffer near the player starts fighting.
   The White Glove Society's (VMS18WhiteGloveSocietyFactionOutfitWarningScript
   0x00163116) tests two pieces together (VMS18WhiteGloveMask with OutfitFormalWear or
   ArmorWhiteGloveSociety), has an armour faction (ArmorVWhiteGloveSocietyFaction
-  0x00163115) and no `…Enemy` faction.
+  0x00163115) and no `…Enemy` faction. Its SetAlly and SetEnemy have the others' flags,
+  1 1 on and 1 1 off [observed: the script read by `tests/coop_disguises_data.rs` run on
+  the game data, 2026-12-24, #9809].
 - **Co-op, shared faction standing** [design, owner 2026-12-11]: the outfit scripts run
   for the player only (`OnEquip Player`), so in the host's world only the host's player
   is disguised. With the host's lobby row "Shared faction standing" on, another player's
@@ -229,9 +231,9 @@ whole faction when a sniffer near the player starts fighting.
   faction allies or friends (SetAlly), `OnUnequip Player` undoes it (SetEnemy). The flags
   give the two reactions, AddToFaction and RemoveFromFaction the `…Enemy` faction, and the
   `player.GetEquipped` tests on the way to those calls what must be worn. The six above are
-  named in the code as well and counted whatever the rule finds: whether it reads each of
-  them the same is checked over the masters by `tests/coop_disguises_data.rs`
-  [hypothesis until that has run with game data].
+  named in the code as well and counted whatever the rule finds. Over the base game and its
+  four story add-ons it reads each of the six the same and finds no others [observed:
+  `tests/coop_disguises_data.rs` run on the game data, 2026-12-24, #9809].
 
 ## Wave 6D-8 Live Observation (2026-11-25)
 

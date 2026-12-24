@@ -11,6 +11,7 @@ use fnv_game::GameData;
 use fnv_script::FunctionTable;
 use fnv_sim::{FormId, RefTable};
 use serde_json::Value as Json;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 const MASTERS: [&str; 5] = ["FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm"];
@@ -30,17 +31,29 @@ fn load(dir: &Path) -> GameData {
     GameData::build(&lo, &schema, FunctionTable::load(&fp).unwrap(), &j, &refs)
 }
 
+/// The add-on companions' perks that only the rule names [observed: this test's run on the
+/// game data, 2026-12-24 (#9809); the scripts are cited at [`COMPANION_PERKS`]].
+const BY_SCRIPTS_ALONE: [&str; 6] = [
+    "NVDLC01SignalInterference",
+    "NVDLC01UncleanLiving",
+    "NVDLC01InMyFootsteps",
+    "NVDLC02WayOfTheCanaanite",
+    "NVDLC02WellStackedCairns",
+    "NVDLC02QuietAsTheWaters",
+];
+
 #[test]
 fn the_masters_scripts_name_the_companions_perks_and_no_others() {
     let Some(dir) = data_dir() else { return };
     let data = load(&dir);
-    let named: Vec<FormId> = COMPANION_PERKS.iter().map(|e| data.by_edid(e).unwrap_or_else(|| panic!("no perk {e}"))).collect();
+    let perk = |e: &&str| data.by_edid(e).unwrap_or_else(|| panic!("no perk {e}"));
+    let named: Vec<FormId> = COMPANION_PERKS.iter().map(perk).collect();
+    let alone: BTreeSet<FormId> = BY_SCRIPTS_ALONE.iter().map(perk).collect();
     let found = lent_by_scripts(&data);
     let edid = |p: &FormId| data.edid_of.get(p).cloned().unwrap_or_else(|| p.to_string());
-    let extra: Vec<String> = found.iter().filter(|p| !named.contains(p)).map(edid).collect();
-    let missed: Vec<String> = named.iter().filter(|p| !found.contains(p)).map(edid).collect();
-    eprintln!("lent perks: the scripts name {} of {}; only the list names {missed:?}", found.len() - extra.len(), named.len());
+    let extra: Vec<String> = found.iter().filter(|p| !named.contains(p) && !alone.contains(p)).map(edid).collect();
     assert!(extra.is_empty(), "the rule takes these for lent perks as well: {extra:?}");
-    assert!(!found.is_empty(), "the rule reads the masters' hire and dismissal scripts");
-    assert_eq!(lent_perks(&data), named);
+    let missed: Vec<String> = named.iter().chain(&alone).filter(|p| !found.contains(p)).map(edid).collect();
+    assert_eq!(missed, ["NVDLC04EDENoMines"], "the perks the rule misses, which only the list names");
+    assert_eq!(lent_perks(&data), named.iter().chain(&alone).copied().collect::<Vec<_>>());
 }

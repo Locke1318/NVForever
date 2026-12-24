@@ -213,14 +213,20 @@ pub fn from_others(others: impl IntoIterator<Item = (u8, bool)>, loyalty_dr: f64
 /// Spotting, Arcade BetterHealing, Cass WhiskeyRose, Lily StealthGirl, Veronica
 /// ScribeAssistant, Raul RegularMaintenance and FullMaintenance, Rex SearchAndMark,
 /// ED-E EnhancedSensors; LonesomeRoad.esm NVDLC04EDEHireTriggerSCRIPT (0x0100CD49)
-/// gives NVDLC04EnhancedSensors and NVDLC04EDENoMines with its ED-E. Dead Money's,
-/// Honest Hearts' and Old World Blues' companions give the player none].
+/// gives NVDLC04EnhancedSensors and NVDLC04EDENoMines with its ED-E].
 ///
 /// [`lent_perks`] finds a companion's perks in the load order's scripts, a mod's too, and
-/// these are counted besides, whatever it finds: the two add-on perks above were read only
-/// where they are given, and FullMaintenance takes RegularMaintenance's place while Raul
-/// follows, so its hire may name only the other [hypothesis: which of the eleven the rule
-/// finds alone is for the test on game data to say, `tests/coop_lent_perks_data.rs`].
+/// these are counted besides, whatever it finds. In the base game and its four story
+/// add-ons it finds ten of these eleven, all but NVDLC04EDENoMines, and six more
+/// [observed: `tests/coop_lent_perks_data.rs` run on the game data, 2026-12-24 (#9809);
+/// the scripts read with `fnvtool script decompile`]:
+/// - Dead Money: NVDLC01SignalInterference, NVDLC01UncleanLiving and NVDLC01InMyFootsteps,
+///   given by the hire script SCPT 0x01005D0F and taken back by the dismissal script
+///   0x01005D11;
+/// - Honest Hearts: NVDLC02WayOfTheCanaanite, NVDLC02WellStackedCairns and
+///   NVDLC02QuietAsTheWaters, given by 0x01009F71 and taken back by 0x01009FE4.
+///
+/// It finds none in Old World Blues, whose scripts were not read beyond that.
 pub const COMPANION_PERKS: [&str; 11] = [
     "Spotting",
     "BetterHealing",
