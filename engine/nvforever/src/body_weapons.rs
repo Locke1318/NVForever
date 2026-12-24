@@ -26,7 +26,7 @@
 //!   for its target's distance; the new arm's equip clip plays and it attacks once that
 //!   is drawn. A creature with a flame and an attack of its own (a fire gecko) closes in
 //!   as it breathes fire and strikes once its target is in that attack's reach
-//!   (`npc_combat::flame_close_in`, #9836). With ITR's SetPreventWeaponSwitch (`Game::prevent_weapon_switch`) the
+//!   (`npc_combat::fire_closing_in`, #9836). With ITR's SetPreventWeaponSwitch (`Game::prevent_weapon_switch`) the
 //!   drawn arm stays and a spent gun reloads; the first arm is still chosen. A gun whose projectile explodes suits no target within its blast (the
 //!   rule's `Arm::blast`, `npc_combat` holding fire there), unless the creature's combat
 //!   style has Ignore Damaging Self: a sentry bot keeps its minigun inside its missile
@@ -200,7 +200,11 @@ fn find_named(root: Entity, name: &str, children: &Query<&Children>, names: &Que
 /// On a creature's root when one of its arms is a melee one (`npc_combat`: it does not
 /// step back from a target too near; module notes).
 #[derive(Component, Clone, Copy, Debug)]
-pub struct BodyMelee;
+pub struct BodyMelee {
+    /// One of them is the creature's own attack: under a Melee Only combat style it fires
+    /// its body gun on the way to that attack (`npc_combat`, #9851).
+    pub own: bool,
+}
 
 /// On a creature's root while it has put its body weapons away: it uses its own attack, or
 /// every arm's limb is crippled. `npc_combat` then gives it no embedded gun to fire
@@ -404,7 +408,7 @@ fn attach(
         take_up(&mut commands, e, rig, player.into_inner(), &mut body, Some(first), false);
         commands.entity(e).insert(body);
         if melee {
-            commands.entity(e).insert(BodyMelee);
+            commands.entity(e).insert(BodyMelee { own: has_own });
         }
     }
 }
@@ -494,7 +498,7 @@ fn switch(
             body_weapon::restrict_ranged(&mut rules);
         }
         fighters.set_takes_turns(id, body_weapon::takes_turns(&rules));
-        // A flame's bearer that can also strike closes in (`npc_combat::flame_close_in`).
+        // A flame's bearer that can also strike closes in (`npc_combat::fire_closing_in`).
         fighters.set_own_attack(id, body.arms.iter().zip(&rules).any(|(a, r)| a.weapon.is_none() && r.usable));
         let turn = if spent { body_weapon::next_turn(&rules, d, body.current) } else { None };
         let to = turn.or_else(|| body_weapon::choose(&rules, d, body.current));

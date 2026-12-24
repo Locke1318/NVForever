@@ -830,7 +830,7 @@ pub struct Fighters {
     turns: HashSet<u32>,
     spent: HashSet<u32>,
     /// Creatures that can use their own attack beside their body guns (`body_weapons`):
-    /// one closes in on its target while it breathes fire ([`flame_close_in`], #9836).
+    /// one closes in on its target while it breathes fire ([`fire_closing_in`], #9836).
     own_attack: HashSet<u32>,
     /// Within what distance each creature with such an attack strikes with it
     /// ([`creature_spacing`]'s), centre to centre, for `body_weapons`' choice.
@@ -1661,14 +1661,16 @@ pub fn engage(arm_reach: Option<f32>, gun: Option<GunReach>) -> (f32, f32) {
 
 /// A flame's (stop, close in again beyond) distances for a creature that has an attack of
 /// its own as well: that attack's (`own`, [`creature_spacing`]), so it closes in breathing
-/// fire and strikes once there, instead of standing at the flame's own distance. Any
-/// other gun, or no such attack: `None`, the gun's own [`engage`] [observed: campaign
+/// fire and strikes once there, instead of standing at the flame's own distance. So does
+/// one with any body gun whose combat style is Melee Only (`melee_first`) [observed: the
+/// original's lakelurk and centaur never stood off on open ground, combat-ai.md §19,
+/// #9851]. Any other gun, or no such attack: `None`, the gun's own [`engage`] [observed: campaign
 /// `creature_blows`, 2026-12-24, combat-rules.md §10.2: a fire gecko used its own attack
 /// only, most hits 200 to 240 units from a standing player, #9836; hypothesis: that it
 /// breathes fire on its way there, and that other creatures with a flame and an attack of
 /// their own do the same].
-pub fn flame_close_in(gun: Option<GunReach>, own: Option<(f32, f32)>) -> Option<(f32, f32)> {
-    own.filter(|_| gun.is_some_and(|g| g.flame))
+pub fn fire_closing_in(gun: Option<GunReach>, own: Option<(f32, f32)>, melee_first: bool) -> Option<(f32, f32)> {
+    own.filter(|_| gun.is_some_and(|g| g.flame || melee_first))
 }
 
 /// How an NPC moves as it fires, for its shot's spread: [`Stance::moving`] and
@@ -1740,7 +1742,7 @@ pub(crate) fn is_gun(c: &Combat, w: &WeaponStats, id: FormId) -> bool {
 type Drawn<'w, 's> = (
     Query<'w, 's, &'static HeldWeapon>,
     Query<'w, 's, &'static BodyWeapon>,
-    Query<'w, 's, &'static ActorRig, With<BodyMelee>>,
+    Query<'w, 's, (&'static ActorRig, &'static BodyMelee)>,
     Query<'w, 's, &'static ActorRig, With<BodyWeaponsAway>>,
 );
 
@@ -1954,7 +1956,10 @@ pub(crate) fn fight(
     let weapons: HashMap<u32, FormId> = held.iter().map(|h| (h.reference, h.weapon)).chain(body.iter().map(|b| (b.reference, b.weapon))).collect();
     // Creatures with a melee body arm: they strike a target too near rather than step
     // back from it (`body_weapons.rs`).
-    let strikes_near: std::collections::HashSet<u32> = body_melee.iter().map(|r| r.reference).collect();
+    let strikes_near: std::collections::HashSet<u32> = body_melee.iter().map(|(r, _)| r.reference).collect();
+    // Of those, the ones that can use a body gun and their own attack in turn.
+    let own_beside_gun: std::collections::HashSet<u32> =
+        body.iter().map(|b| b.reference).filter(|id| body_melee.iter().any(|(r, m)| m.own && r.reference == *id)).collect();
     // Creatures that have put their body weapons away: their own attack, no embedded gun.
     let guns_away: std::collections::HashSet<u32> = body_away.iter().map(|r| r.reference).collect();
     let muzzle_at: HashMap<u32, V3> = muzzles.iter().map(|(m, g)| (m.reference, bevy_to_game(g.translation()).to_array())).collect();
@@ -2161,13 +2166,18 @@ pub(crate) fn fight(
                 continue;
             }
             let melee_only = style.is_some_and(|s| s.weapon_restrictions == 1);
+            // Melee Only is "melee/hand-to-hand as their primary weapon" [documented: GECK
+            // wiki Combat Style], not their only one: a creature with a body gun and an
+            // attack of its own fires the gun from afar, closing in all the time, and then
+            // strikes [observed: lakelurk and centaur, combat-ai.md §19, #9851].
+            let fires_closing_in = melee_only && own_beside_gun.contains(&id);
             // Ranged Only: "will always use ranged weapons as their primary weapon"
             // [documented: GECK wiki Combat Style] (a creature's body arms: `body_weapons`).
             let ranged_only = style.is_some_and(|s| s.weapon_restrictions == 2);
             // A creature with nothing in its hands fights with an embedded gun whose node its
             // skeleton has (WEAP NNAM; module notes), unless it chose to put it away.
             let held = weapons.get(&id).copied().or_else(|| rigs.get(&id).filter(|_| !guns_away.contains(&id)).and_then(|rig| embedded_gun(c, g, me, &rig.skel.names)));
-            let arm = arm_of(c, g, held, me, scale, melee_only, rigs.get(&id).map(|r| r.skeleton.as_str()));
+            let arm = arm_of(c, g, held, me, scale, melee_only && !fires_closing_in, rigs.get(&id).map(|r| r.skeleton.as_str()));
             // Its strength, and its target's, for the threat ratios.
             let (health, full) = g.health_now_and_full(me);
             // How spent it is, for its dodges and power attacks (§17.1, §17.3).
@@ -2499,7 +2509,7 @@ pub(crate) fn fight(
                     let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
                     (chase_stop(stop, bodies, target_away(fighter.target_velocity, to)), strike)
                 }
-                _ => flame_close_in(gun, own_spacing.filter(|_| f.own_attack.contains(&id)))
+                _ => fire_closing_in(gun, own_spacing.filter(|_| f.own_attack.contains(&id)), fires_closing_in)
                     .unwrap_or_else(|| engage((!matches!(arm, Arm::Gun(_))).then_some(reach), gun)),
             };
             match own_spacing.or_else(|| matches!(arm, Arm::Creature(..)).then_some(want)) {
@@ -3989,8 +3999,9 @@ fn melee_prefix(c: &Combat, arm: &Arm) -> &'static str {
 /// What an actor fights with: the weapon drawn on it (a gun, unless its style keeps it to
 /// melee), else a creature's own attack, else its fists.
 fn arm_of(c: &Combat, g: &fnv_game::game::Game, weapon: Option<FormId>, me: FormId, scale: f32, melee_only: bool, skeleton: Option<&str>) -> Arm {
+    // Held to melee, a gun is as nothing drawn: a creature has its own attack, people fists.
+    let weapon = weapon.filter(|w| !(melee_only && c.forms.weapons.get(w).is_some_and(|ws| is_gun(c, ws, *w))));
     match weapon {
-        Some(w) if melee_only && c.forms.weapons.get(&w).is_some_and(|ws| is_gun(c, ws, w)) => Arm::Melee(None),
         Some(w) if c.forms.weapons.get(&w).is_some_and(|ws| is_gun(c, ws, w)) => Arm::Gun(w),
         Some(w) => Arm::Melee(Some(w)),
         None => match g.creature_attack(me) {
@@ -4853,7 +4864,7 @@ mod tests {
         // Its own distance for the flame is outside its own attack's reach ...
         assert!(flame.engage().0 > fnv_combat::body_weapon::CLOSE);
         // ... so it goes on to where it strikes, and there it takes up its own attack.
-        let (stop, strike) = flame_close_in(Some(flame), Some(own)).expect("it closes in");
+        let (stop, strike) = fire_closing_in(Some(flame), Some(own), false).expect("it closes in");
         assert_eq!((stop, strike), own);
         assert!(stop < strike);
         let melee = Rule { melee: true, min_range: 0.0, max_range: 0.0, strike, blast: 0.0, dps: 0.0, usable: true };
@@ -4861,8 +4872,11 @@ mod tests {
         assert_eq!(choose(&[melee, breath], stop, Some(1)), Some(0));
         assert_eq!(choose(&[melee, breath], flame.engage().0, Some(1)), Some(1));
         // A creature with no attack of its own, and one with another gun, keep the gun's distance.
-        assert_eq!(flame_close_in(Some(flame), None), None);
-        assert_eq!(flame_close_in(Some(gun_reach(600.0, 1.0, 10_000.0, 0.0)), Some(own)), None);
+        assert_eq!(fire_closing_in(Some(flame), None, true), None);
+        let spit = gun_reach(600.0, 1.0, 10_000.0, 0.0);
+        assert_eq!(fire_closing_in(Some(spit), Some(own), false), None);
+        // ... unless its combat style puts melee first (Melee Only, #9851).
+        assert_eq!(fire_closing_in(Some(spit), Some(own), true), Some(own));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! #9836: a creature's own attack beside its flame, through the systems that share it:
 //! `switch` chooses the arm, `npc_combat::fight` attacks with it. Made-up records, no
-//! assets; the draw clips are taken as played.
+//! assets; the draw clips are taken as played. The same for a Melee Only creature whose
+//! body gun is no flame (#9851).
 
 use super::*;
 use crate::attack_anims::{AttackTimes, Move, PlayAttack};
@@ -21,6 +22,7 @@ const FLAME: FormId = FormId(0x803);
 const BREATH: FormId = FormId(0x808);
 const LIST: u32 = 0x804;
 const CELL: u32 = 0x805;
+const STYLE: u32 = 0x806;
 const NODE: &str = "ProjectileNode_Breath";
 const FRAME: f32 = 0.1;
 
@@ -49,7 +51,7 @@ fn stance() -> Arc<Stance> {
 }
 
 /// The beast at the origin with its flame drawn, fighting the player.
-fn fixture() -> World {
+fn fixture(melee_only: bool, projectile: &str) -> World {
     // CREA DATA: type, three skills, health, two unused bytes, damage, attributes.
     let data = [vec![0, 50, 50, 50], le16(500), le16(0), le16(20), vec![5; 7]].concat();
     let beast = record(b"CREA", 0, BASE, &[
@@ -59,13 +61,20 @@ fn fixture() -> World {
         sub(b"AIDT", [vec![2, 4], vec![0; 18]].concat()),
         sub(b"DATA", data),
         sub(b"RNAM", vec![200]),
+        sub(b"ZNAM", u32s(&[STYLE])),
     ]);
+    // CSTY CSSD: ten words before the restrictions (the two range multipliers 1), five after.
+    let one = 1.0f32.to_bits();
+    let mut simple = [0u32; 16];
+    (simple[8], simple[10], simple[11], simple[14], simple[15]) = (one, u32::from(melee_only), one, one, one);
+    let style = record(b"CSTY", 0, STYLE, &[sub(b"EDID", z("TestStyle")), sub(b"CSSD", u32s(&simple))]);
     let placed = record(b"ACRE", 0, BEAST.0, &[sub(b"NAME", u32s(&[BASE])), sub(b"DATA", vec![0; 24])]);
     let cell = [record(b"CELL", 0, CELL, &[]), group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &placed))].concat();
     let raw = [
         tes4(),
         top(b"WEAP", &record(b"WEAP", 0, FLAME.0, &[sub(b"EDID", z("TestFlame"))])),
         top(b"CREA", &beast),
+        top(b"CSTY", &style),
         top(b"FLST", &record(b"FLST", 0, LIST, &[sub(b"EDID", z("TestBreaths")), sub(b"LNAM", u32s(&[FLAME.0]))])),
         top(b"CELL", &group([0; 4], 2, &group([0; 4], 3, &cell))),
     ]
@@ -85,12 +94,14 @@ fn fixture() -> World {
         lo, schema, index: Box::leak(Box::default()), world: 0, interior: Some(CELL), eye: [0.0; 3],
         heading_deg: 0.0, pitch_deg: 0.0, auto_walk: 0.0, start_at_cell_spot: false, packages: false,
     };
+    let style = world_style(&script);
+    assert_eq!(style, u32::from(melee_only), "the authored combat style is read");
     let mut combat = Combat::over_plugins(play);
     combat.forms.weapons.insert(FLAME, WeaponStats {
         edid: Some("TestFlame".into()), embedded: true, embedded_node: Some(NODE.into()), projectile: Some(BREATH),
         automatic: true, fire_rate: 5.0, clip_size: 20, attack_mult: 1.0, anim_mult: 1.0, max_range: 900.0, ..Default::default()
     });
-    combat.forms.projectiles.insert(BREATH, ProjectileStats { kind: Some("Flame".into()), ..Default::default() });
+    combat.forms.projectiles.insert(BREATH, ProjectileStats { kind: Some(projectile.into()), ..Default::default() });
     let mut world = World::new();
     world.insert_resource(Time::<()>::default());
     world.insert_resource(script);
@@ -124,9 +135,13 @@ fn fixture() -> World {
     let mut player = BlendPlayer::new(Vec::new(), Arc::new(Vec::new()));
     let e = world.spawn_empty().id();
     take_up(&mut world.commands(), e, &rig, &mut player, &mut body, Some(0), true);
-    world.entity_mut(e).insert((rig, body, player, BodyMelee, GlobalTransform::from(crate::world::game_to_bevy()), InheritedVisibility::VISIBLE));
+    world.entity_mut(e).insert((rig, body, player, BodyMelee { own: true }, GlobalTransform::from(crate::world::game_to_bevy()), InheritedVisibility::VISIBLE));
     world.flush();
     world
+}
+
+fn world_style(script: &ScriptState) -> u32 {
+    script.rt.as_ref().unwrap().game.combat_style(BEAST).map_or(0, |s| s.weapon_restrictions)
 }
 
 /// `seconds` of the fight with the player `d` units away: (shots, own blows begun).
@@ -153,7 +168,7 @@ fn current(world: &mut World) -> Option<usize> {
 
 #[test]
 fn a_creature_that_takes_up_its_own_attack_strikes_and_fires_no_more() {
-    let mut world = fixture();
+    let mut world = fixture(false, "Flame");
     let (shots, blows) = fought(&mut world, 700.0, 4.0);
     assert!(shots > 0, "its flame at a distance");
     assert_eq!((blows, current(&mut world)), (0, Some(0)));
@@ -177,4 +192,25 @@ fn a_creature_that_takes_up_its_own_attack_strikes_and_fires_no_more() {
     let (shots, blows) = fought(&mut world, 700.0, 4.0);
     assert_eq!((current(&mut world), blows), (Some(0), 0));
     assert!(shots > 0);
+}
+
+/// #9851: a Melee Only creature took its gun up at a distance and then had only fists.
+#[test]
+fn a_melee_only_creature_fires_from_afar_as_it_closes_in_then_strikes() {
+    let mut world = fixture(true, "Missile");
+    let (shots, blows) = fought(&mut world, 700.0, 4.0);
+    assert!(shots > 0, "it fires from afar");
+    assert_eq!((blows, current(&mut world)), (0, Some(0)));
+    let strike = world.resource::<Fighters>().own_strike(BEAST.0).unwrap();
+    let stop = |world: &World| world.resource::<ScriptState>().rt.as_ref().unwrap().game.awareness.engage[&BEAST].0;
+    assert!(stop(&world) < strike, "it closes in all the time, to {}", stop(&world));
+    fought(&mut world, strike - 10.0, 2.0);
+    let (shots, blows) = fought(&mut world, strike - 10.0, 10.0);
+    assert_eq!((shots, current(&mut world)), (0, Some(1)));
+    assert!(blows >= 2, "its own attack, not fists: {blows}");
+
+    // The same creature with no restriction stands off with a gun that is no flame.
+    let mut world = fixture(false, "Missile");
+    fought(&mut world, 700.0, 1.0);
+    assert!(stop(&world) > strike, "{}", stop(&world));
 }

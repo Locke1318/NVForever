@@ -394,7 +394,8 @@ among the tab's fields, AI Data Tab has none; Template Data, "Use Traits: Use th
 of the ActorBase"; #2138], else `DefaultCombatstyle` (0x3D) [hypothesis]. Used now (nvforever `npc_combat`):
 
 - **Weapon Restrictions** Melee Only: a gun held is not fired; the actor fights with
-  its fists. Ranged Only ("will always use ranged weapons as their primary weapon"
+  its fists, a creature with its own attack. A creature with a body gun and an attack of
+  its own does fire that gun from afar (§19, #9851). Ranged Only ("will always use ranged weapons as their primary weapon"
   [documented: GECK wiki Combat Style]): people take up a ranged weapon by it (§22); a
   creature takes up none of its melee body arms while one of its guns can be used, and
   so steps back from a target too near instead of striking (§19, #2351).
@@ -2167,7 +2168,7 @@ bloatfly and protectron folders also keep stance clips there.
   gun in use once its target is within the distance it strikes from
   (`body_weapon::Arm::strike`, `npc_combat::creature_spacing`), and a creature with a flame
   and an attack of its own closes in to that distance as it breathes fire
-  (`npc_combat::flame_close_in`), instead of standing at half the flame's reach
+  (`npc_combat::fire_closing_in`), instead of standing at half the flame's reach
   [observed: the original's fire gecko used its own attack only on a standing player,
   combat-rules.md §10.2; hypothesis: that it breathes fire on its way in, and that
   others with a flame do the same: observer check
@@ -2181,6 +2182,11 @@ bloatfly and protectron folders also keep stance clips there.
   which gives one to any other creature with nothing drawn and the gun's node in its
   skeleton. Before, the choice of its own attack was made and then undone there each
   frame, so such a creature went on firing.
+- **Melee Only** (#9851): "melee/hand-to-hand as their primary weapon" [documented: GECK
+  wiki Combat Style], not the only one. A creature with a body gun and an attack of its own
+  fires the gun from afar and closes in all the time, whatever the gun, then strikes
+  [observed: the original's lakelurk and centaur, styles 0x0014F451 and 0x0003A37D, one run
+  each, issue #9851]. Before, the gun taken up at a distance became fists: 0 shots.
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the
