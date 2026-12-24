@@ -21,10 +21,14 @@ fn it_hides_nothing_behind_it() {
 
 #[test]
 fn a_talking_activator_with_collision_is_targeted_as_before() {
-    // By its collision, and by its drawn box where that is met first.
+    // By its collision.
     let mut app = scene(&[(HOLOGRAM_REF, 100.0)]);
     app.update();
     assert_eq!(target(&app), Some((HOLOGRAM_REF, Source::Collision)));
+    // By its drawn box alone, its collision being out of reach.
+    let mut app = scene(&[(HOLOGRAM_REF, 5000.0)]);
+    app.update();
+    assert_eq!(target(&app), None);
     visual(&mut app, HOLOGRAM_REF, [60.0, 0.0, 100.0]);
     app.update();
     assert_eq!(target(&app), Some((HOLOGRAM_REF, Source::Bounds)));
