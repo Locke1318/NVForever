@@ -775,7 +775,7 @@ pub enum Msg {
     /// A door, container or terminal (`terminal`) was unlocked.
     Unlock { reference: u32, terminal: bool },
     /// A terminal's hacking game was lost: it is locked out for good (#9277). Its own
-    /// required lane ([`features::LOCKOUT`]), so a build without it never joins one with it.
+    /// optional lane ([`features::LOCKOUT`]): a build without it is not told.
     Lockout { reference: u32 },
     /// The host's game clock.
     Clock(ClockView),
@@ -4752,15 +4752,25 @@ mod tests {
         assert!(!seen[1].iter().any(|e| matches!(e, Event::LockedOut { reference: 0x0001_7A13, .. })), "{:?}", seen[1]);
     }
 
-    /// The lockout lane is required (#9277): a build without it and one with it refuse each
-    /// other, so a lobby never mixes games that keep lockouts with games that do not.
+    /// The lockout lane is optional (#9277): a guest without it joins all the same and hears
+    /// of no lockout, and the others still do.
     #[test]
-    fn the_lockout_lane_is_required() {
-        let current = Offer::default();
-        let mut older = current.clone();
-        older.without(features::LOCKOUT);
-        assert_eq!(current.select(&older), Err(Mismatch::Required(features::LOCKOUT)));
-        assert_eq!(older.select(&current), Err(Mismatch::Required(features::LOCKOUT)));
+    fn the_lockout_lane_is_optional() {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut new = Session::join_on(Box::new(hub.endpoint(addr(2))), Box::new(secret()), &[addr(1)], 0, "New", 1);
+        let mut old = Session::join_on(Box::new(hub.endpoint(addr(3))), Box::new(secret()), &[addr(1)], 0, "Old", 2);
+        old.offer.without_feature(features::LOCKOUT);
+        let mut clock = Instant::now();
+        let step = Duration::from_millis(10);
+        run(&mut [&mut host, &mut new, &mut old], &mut clock, step, |seen| welcomed(&seen[1]) && welcomed(&seen[2]));
+        host.send_lockout(0x0001_7A14);
+        old.send_lockout(0x0001_7A15);
+        let seen = settle(&mut [&mut host, &mut new, &mut old], &mut clock, step);
+        assert_eq!(seen[1].iter().filter(|e| **e == Event::LockedOut { id: 0, reference: 0x0001_7A14 }).count(), 1, "{:?}", seen[1]);
+        for s in [&seen[0], &seen[2]] {
+            assert!(!s.iter().any(|e| matches!(e, Event::LockedOut { .. })), "{s:?}");
+        }
         // Its body is exactly a reference: a longer or shorter one does not parse.
         let mut long = encode(&Msg::Lockout { reference: 7 });
         long[5 + 1 + 4] = 5;

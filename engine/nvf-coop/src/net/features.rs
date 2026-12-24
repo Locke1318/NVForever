@@ -20,8 +20,8 @@ pub(super) const ACTS: u32 = 6398;
 /// guest only. A guest without it draws them from its own game, as before.
 pub(super) const STEALTH: u32 = 9147;
 /// A terminal's lockout (#9277): [`super::Msg::Lockout`], a terminal reference on the lane.
-/// Required: a lobby where one build keeps lockouts and another does not would give a
-/// locked-out terminal a second try.
+/// Optional: a build without it is told of no lockout and tells none, so its own terminals
+/// stay as they are, as before [design].
 pub(super) const LOCKOUT: u32 = 9277;
 /// The host's out-cold and compass-hidden actors (#9276, [`crate::out_cold`]): host to
 /// guest only. A guest without it draws them from its own game, as before.
