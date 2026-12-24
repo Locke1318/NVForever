@@ -2169,11 +2169,13 @@ bloatfly and protectron folders also keep stance clips there.
   and an attack of its own closes in to that distance as it breathes fire
   (`npc_combat::flame_close_in`), instead of standing at half the flame's reach
   [observed: the original's fire gecko used its own attack only on a standing player,
-  combat-rules.md §10.2; hypothesis: that it breathes fire on its way in, and that fire
-  ants and others with a flame do the same: observer check
+  combat-rules.md §10.2; hypothesis: that it breathes fire on its way in, and that
+  others with a flame do the same: observer check
   9836-fire-gecko-attack-by-distance]. Before, it stood outside the 192 units and only
   breathed fire, and a flame in use was kept wherever it suited. Guns that are no flame
-  keep their distance. A Ranged Only style or SetPreventWeaponSwitch leaves it as it was.
+  keep their distance. A Ranged Only style (`CSFireAntSoldier` 0x0014F436:
+  the fire ant soldier stays at its flame's distance) or SetPreventWeaponSwitch leaves it
+  as it was.
   A creature that has put its body weapons away (`body_weapons::BodyWeaponsAway`: its own
   attack in use, or every arm's limb crippled) gets no embedded gun from `npc_combat`,
   which gives one to any other creature with nothing drawn and the gun's node in its

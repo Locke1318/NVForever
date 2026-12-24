@@ -18,7 +18,8 @@ little beyond that distance it takes up the flame again [hypothesis].
 1. Begin the fight at 300, 600, 1,000 and 2,000 units on open ground.
 2. The same with the player where it cannot get to (a roof or a rock), at 300 and 600.
 3. The same with the player backing away at a walk and at a run.
-4. A fire ant with a flame, begun at 600.
+4. A fire ant soldier (`VCrTier3FireAntSoldierMed`), begun at 600. Its combat style is
+   Ranged Only, so NVForever's never uses its own attack.
 
 **Report.** Each attack: the weapon in use, the distance it began from, whether a flame
 was drawn; whether the creature ever stands still at a distance to breathe fire.
