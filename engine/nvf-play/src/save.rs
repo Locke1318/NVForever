@@ -45,7 +45,8 @@
 //!
 //! - **A co-op guest's own game**: a guest joining another player's world
 //!   keeps its own game as it was then ([`KeepSolo`] asks, [`keep_solo`] takes it into
-//!   [`SoloBase`] before the guest is moved). Each save made while it is kept writes that
+//!   [`SoloBase`] before the guest is moved). The items the host's story gave are left out
+//!   of it, and the player is told which ([`story_back`]). Each save made while it is kept writes that
 //!   game with the character as it is now (`GameSnapshot::with_character_of`): the place,
 //!   the world, quests and time are the guest's own, the inventory, values, level, XP and
 //!   perks are what it has now. So a guest loads back into its own game where it left it,
@@ -512,7 +513,8 @@ impl Plugin for SavePlugin {
             .add_message::<SaveDone>()
             .add_message::<LoadRequest>()
             .add_message::<LoadRefused>()
-            .add_systems(Update, (requests, autosaves).in_set(PlaySet::Ui))
+            .insert_resource(story_back::Carried::from_env())
+            .add_systems(Update, (requests, autosaves, story_back::tell_carried).in_set(PlaySet::Ui))
             .add_systems(Update, (death_recovery::update, write_saves.in_set(SaveSnapshotSystems), take_shot, finish_writes, apply_engine, keep_solo).chain().after(PlaySet::Sync))
             .add_systems(Last, flush_on_exit);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
@@ -818,7 +820,7 @@ pub fn plugin_list(d: &crate::PlayData) -> Vec<PluginEntry> {
 /// A followed save taken now, at quit or load, for [`flush_on_exit`] to write
 /// (`coop_progress`).
 pub(crate) fn save_now_for_exit(world: &mut World, r: &SaveRequest) -> Result<(), String> {
-    save_now(world, r)
+    save_as(world, r, true)
 }
 
 /// The extender's events for a save file the player deleted or renamed (#9155), after the
@@ -867,6 +869,13 @@ fn save_file_names(path: &std::path::Path, dir: Option<&std::path::Path>) -> (St
 }
 
 fn save_now(world: &mut World, r: &SaveRequest) -> Result<(), String> {
+    let ends = world.contains_resource::<LeaveSave>();
+    save_as(world, r, ends)
+}
+
+/// [`save_now`]; `ends`: this run ends after the save, so what the player is told of it
+/// waits for the next run (`story_back`).
+fn save_as(world: &mut World, r: &SaveRequest, ends: bool) -> Result<(), String> {
     let t0 = std::time::Instant::now();
     let cfg = world.resource::<SaveConfig>().clone();
     let name = match r.kind {
@@ -914,6 +923,7 @@ fn save_now(world: &mut World, r: &SaveRequest) -> Result<(), String> {
     if std::env::var("NVF_PLAY_TEST_SAVE_NIGHTLY").is_ok_and(|n| n == name) {
         header.build = Some(format!("{}+nightly.20261210.1", nvf_build::VERSION));
     }
+    let mut taken = Vec::new();
     // A co-op guest's save: its own game, with the character as it is now.
     let (game, engine) = match world.get_resource::<SoloBase>().and_then(|s| s.0.as_deref()) {
         Some(solo) => {
@@ -926,9 +936,10 @@ fn save_now(world: &mut World, r: &SaveRequest) -> Result<(), String> {
             // (docs/design/coop-save.md §5).
             let mut now = game;
             let undone = story.undo_on(&mut now);
-            if !undone.is_empty() {
-                info!("save: the host's story taken off the guest's save: {}", undone.join(", "));
+            if !undone.log.is_empty() {
+                info!("save: the host's story taken off the guest's save: {}", undone.log.join(", "));
             }
+            taken = undone.items;
             // The markers this game found by walking near them since it was kept (#7744).
             let found_here = world.get_resource::<crate::pipboy::data::DataState>().map(|d| d.found_since_kept().clone()).unwrap_or_default();
             let e = guest_engine(&solo.engine, &engine, &mut now.player, &found_here);
@@ -967,6 +978,8 @@ fn save_now(world: &mut World, r: &SaveRequest) -> Result<(), String> {
         t0,
         snapshot_ms,
     });
+    // The player is told which items its own save leaves out, and why (#9521).
+    story_back::tell(world, &taken, ends);
     Ok(())
 }
 
@@ -1926,6 +1939,13 @@ fn replay_claims(world: &mut World) {
     // The map markers found in another player's world are not replayed here: the guest's
     // save already put them in its own found set (`guest_engine`).
 }
+
+#[path = "save/story_back.rs"]
+mod story_back;
+
+#[cfg(test)]
+#[path = "save/coop_guest_items_tests.rs"]
+mod coop_guest_items_tests;
 
 #[cfg(test)]
 #[path = "save/coop_replay_tests.rs"]
