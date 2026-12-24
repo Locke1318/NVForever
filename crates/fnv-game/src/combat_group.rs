@@ -19,7 +19,8 @@
 //! - **Alarms** [documented: Confidence, Alarms]: an actor that starts fighting sends an
 //!   alarm to summon help unless its foe is a minimal threat: group threat ratio at or
 //!   above (confidence threshold + 0.5) × the alarm confidence multiplier (the wiki's
-//!   example, 3; no game setting of FalloutNV.esm names it [observed]).
+//!   example, 3; no game setting of FalloutNV.esm names it [observed]). Both sides count
+//!   as they are when the fight begins ([`Game::strength_now`], #9893).
 //! - **Searches** [documented: Combat Search]: the group searches together, splitting the
 //!   area; after iCombatTargetLostRemoveSearchCount complete searches (FalloutNV.esm: 2
 //!   [observed]) it drops what it searched for.
@@ -511,6 +512,19 @@ impl Game<'_> {
         (group_threat_ratio(&mine, &theirs), me.and_then(|me| personal_threat_ratio(me, &mine, &theirs)))
     }
 
+    /// The group threat ratio that decides whether `actor`, who begins to fight, calls for
+    /// help: both sides rated as they are now ([`Game::strength_now`]). [`Tactics::strengths`]
+    /// has only those already in a fight, and the player as in the last one (#9893). A living
+    /// foe that comes out at nothing (no damage known for its attack) is one we cannot rate,
+    /// not a minimal threat: left out, and `None` with no other [design].
+    fn alarm_ratio(&mut self, actor: FormId) -> Option<f64> {
+        let group = self.combat_group(actor);
+        let foes: BTreeSet<FormId> = group.iter().flat_map(|m| self.foes_of(*m)).filter(|f| !self.is_dead(*f)).collect();
+        let mine: Vec<Strength> = group.into_iter().map(|m| self.strength_now(m)).collect();
+        let theirs: Vec<Strength> = foes.into_iter().map(|f| self.strength_now(f)).filter(|s| s.health * s.dps > 0.0).collect();
+        group_threat_ratio(&mine, &theirs)
+    }
+
     /// A flee check of `actor` with this fight's confidence `modifier` (module notes;
     /// `crate::combat_style::flees` applies the modifier). Frenzied actors (Aggression 3,
     /// docs/spec-notes/factions.md §4) never flee on the threat ratios [documented:
@@ -798,7 +812,7 @@ impl Game<'_> {
             }
             // Fighting: an alarm only when the foe is more than a minimal threat.
             if combat {
-                let (ratio, _) = self.threat_ratios(c.actor);
+                let ratio = self.alarm_ratio(c.actor);
                 let threshold = self.confidence_threshold(c.actor);
                 let ac = alarm_confidence(threshold, s.alarm_confidence_mult);
                 if let Some(r) = ratio.filter(|r| *r >= ac) {

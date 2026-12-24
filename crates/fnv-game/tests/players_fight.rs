@@ -28,6 +28,11 @@ const THIRD: FormId = FormId(0x303);
 /// Neutral to everyone.
 const BYSTANDER: FormId = FormId(0x304);
 const COMPANION: FormId = FormId(0x305);
+/// Another co-op player's actor.
+const GUEST: FormId = FormId(0x306);
+/// A weapon of 60 damage a blow, and bare hands' own, of none.
+const HAMMER: FormId = FormId(0x920);
+const FISTS: FormId = FormId(0x921);
 const PLAYER: FormId = FormId::PLAYER_REF;
 
 fn acbs() -> fnv_esm::raw::Subrecord {
@@ -65,12 +70,14 @@ fn plugin_bytes() -> Vec<u8> {
     let npcs = [npc(0x7, "Player", Some(PLAYER_FACTION)), npc(RAIDER, "Raider", Some(RAIDERS)), npc(TOWNSMAN, "Townsman", None)].concat();
     let player = record(b"ACHR", 0x400, PLAYER.0, &[sub(b"NAME", 0x7u32.to_le_bytes().to_vec()), data(100.0)]);
     let pcell = [record(b"CELL", 0, PCELL, &[sub(b"DATA", vec![0])]), group(PCELL.to_le_bytes(), 6, &group(PCELL.to_le_bytes(), 8, &player))].concat();
-    let refs = [placed(FIRST, RAIDER, 300.0), placed(SECOND, RAIDER, 600.0), placed(THIRD, RAIDER, 900.0), placed(BYSTANDER, TOWNSMAN, 1200.0), placed(COMPANION, TOWNSMAN, 200.0)].concat();
+    let refs = [placed(FIRST, RAIDER, 300.0), placed(SECOND, RAIDER, 600.0), placed(THIRD, RAIDER, 900.0), placed(BYSTANDER, TOWNSMAN, 1200.0), placed(COMPANION, TOWNSMAN, 200.0), placed(GUEST, 0x7, 150.0)].concat();
+    let weapon = |id: FormId, edid: &str, damage: i16| record(b"WEAP", 0, id.0, &[sub(b"EDID", z(edid)), sub(b"DATA", [vec![0; 12], damage.to_le_bytes().to_vec(), vec![0]].concat())]);
+    let weapons = [weapon(HAMMER, "TestHammer", 60), weapon(FISTS, "Fists", 0)].concat();
     let home = record(b"CELL", 0, HOME, &[sub(b"DATA", vec![0]), sub(b"XCLC", vec![0; 8])]);
     let cells = [home, group(HOME.to_le_bytes(), 6, &group(HOME.to_le_bytes(), 9, &refs))].concat();
     let blocks = group(0i32.to_le_bytes(), 4, &group(0i32.to_le_bytes(), 5, &cells));
     let wrld = [record(b"WRLD", 0, WRLD, &[sub(b"EDID", z("TestWorld"))]), group(WRLD.to_le_bytes(), 1, &[pcell, blocks].concat())].concat();
-    [tes4(), top(b"FACT", &factions), top(b"NPC_", &npcs), top(b"WRLD", &wrld)].concat()
+    [tes4(), top(b"FACT", &factions), top(b"WEAP", &weapons), top(b"NPC_", &npcs), top(b"WRLD", &wrld)].concat()
 }
 
 struct Fixture {
@@ -430,6 +437,69 @@ fn wall(g: &mut Game, first: Band, sneaking: bool) {
     g.lose_unmeasured(&near.keys().copied().collect());
     g.settle_awareness();
     g.raise_alarms(&near);
+}
+
+/// The first raider begins to fight `foe`: whether it calls the others.
+fn calls(g: &mut Game, foe: FormId) -> bool {
+    use fnv_game::combat_group::GroupNote;
+    g.awareness.tactics.notes.clear();
+    round(g, 0.25, &[(FIRST, foe, Detected)]);
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+    let refused = g.awareness.tactics.notes.iter().any(|n| matches!(n, GroupNote::NoAlarm { sender: FIRST, .. }));
+    let called = g.awareness.tactics.notes.iter().any(|n| matches!(n, GroupNote::Alarm { sender: FIRST, receiver: SECOND, .. }));
+    assert_ne!(called, refused);
+    called
+}
+
+/// #9893: whether the first to fight calls the others goes by both sides as they are then,
+/// not as the player was in an earlier fight; bare hands count for what they do.
+#[test]
+fn the_alarm_is_judged_by_the_strengths_of_now() {
+    use fnv_game::combat_group::Strength;
+    let f = fixture();
+    // An earlier fight left the player's strength as nothing (fists rated at no damage), or
+    // as that of a giant: neither counts, and even fists against fists call.
+    for earlier in [None, Some(Strength { health: 100.0, dps: 0.0 }), Some(Strength { health: 1e6, dps: 1e6 })] {
+        let mut g = game(&f);
+        assert!(g.bare_hands_dps(PLAYER) > 0.0);
+        if let Some(s) = earlier {
+            g.awareness.tactics.strengths.insert(PLAYER, s);
+        }
+        assert!(calls(&mut g, PLAYER), "{earlier:?}");
+        // The raider armed: the bare-handed player is no threat, whatever it was before.
+        let mut g = game(&f);
+        if let Some(s) = earlier {
+            g.awareness.tactics.strengths.insert(PLAYER, s);
+        }
+        arm(&mut g, FIRST);
+        assert!(!calls(&mut g, PLAYER), "{earlier:?}");
+        // The player armed since that fight: a threat again.
+        let mut g = game(&f);
+        if let Some(s) = earlier {
+            g.awareness.tactics.strengths.insert(PLAYER, s);
+        }
+        arm(&mut g, FIRST);
+        arm(&mut g, PLAYER);
+        assert!(calls(&mut g, PLAYER), "{earlier:?}");
+    }
+}
+
+/// #9893: another co-op player counts by the weapon its game told.
+#[test]
+fn the_alarm_counts_what_a_co_op_player_holds() {
+    let f = fixture();
+    for (weapon, called) in [(None, false), (Some(FISTS), false), (Some(HAMMER), true)] {
+        let mut g = game(&f);
+        g.coop_actors.insert(GUEST, "Guest".into());
+        g.coop_weapons.extend(weapon.map(|w| (GUEST, w)));
+        arm(&mut g, FIRST);
+        assert_eq!(calls(&mut g, GUEST), called, "{weapon:?}");
+    }
+}
+
+fn arm(g: &mut Game, who: FormId) {
+    g.world.add_item(who, HAMMER, 1).unwrap();
+    g.world.equip(who, HAMMER).unwrap();
 }
 
 /// #9882: comrades behind a wall never search. They join the fight about 2 s after it began,
