@@ -2665,8 +2665,9 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
         }
         if material.extension.env.x > 0.0 && material.extension.env_how.z > 0.5 {
             let over = if matches!(material.base.alpha_mode, AlphaMode::Premultiplied) { "over the blend" } else { "added" };
-            // Glass (blended) is unscaled by default, #2462's line; a window shape drawn
-            // opaque is scaled by the scene light (env_map.rs `EnvAids::light_for`, #6255).
+            // Every window shape is scaled by the scene light by default, glass (#8583) and
+            // opaque ones (#6255); `NVF_PLAY_DEBUG_ENV_LIGHT_WINDOW=off` leaves glass
+            // unscaled, #2462's line (env_map.rs `EnvAids::light_for`).
             let light = match material.extension.env_how.y {
                 y if y > 1.5 => ", by scene light",
                 y if y > 0.5 => ", by received light",

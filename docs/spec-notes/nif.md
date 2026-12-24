@@ -1754,8 +1754,11 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
     sense if it shows; an observer frame of the window from both sides would settle it:
     observer-checks.md 249].
     The reflection does not depend on the lights, so the pane shows from its dark side
-    too. Since #6255 this holds for blended window shapes only; an opaque one is scaled
-    by the scene light ("Environment maps on other shapes", Light).
+    too. Since #6255 this held for blended window shapes only (an opaque one is scaled by
+    the scene light), and since #8583 a blended one is scaled by the scene light too
+    ("Environment maps on other shapes", Light). The scene light is the cell's, not the
+    side's, so the pane still shows from its dark side, as bright as the room's light
+    allows.
   - Cube axes (window shapes; the others since #4392: next entry): the game is Z-up; a cube map's faces are laid out for a Y-up lookup (+Y
     the third face). The lookup direction is the game-space reflection (x, y, z) taken as
     (x, z, y) [hypothesis: unverified against the original; on a blurry 32-texel cube it
@@ -1979,8 +1982,21 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
     and directional colours × the directional fade. Point lights are not in L (no evidence
     either way). L follows the sun light's fade near the horizon, so for a few degrees of
     sun height around sunrise and sunset the reflection dips towards the ambient part
-    alone, as the lit surfaces do. Blended window shapes (glass) keep #2462's unscaled
-    term by default (`NVF_PLAY_DEBUG_ENV_LIGHT_WINDOW=scene` scales them too). A shape
+    alone, as the lit surfaces do. Blended window shapes (glass, the beer bottle) take L
+    too since #8583 (`NVF_PLAY_DEBUG_ENV_LIGHT_WINDOW` decides them; `off` is #2462's
+    unscaled term) [hypothesis, #8583: unscaled, the blended `clutter\food\beerbottle01.nif`
+    (one shape, shader flags 0x82200181 with bits 7 and 21, NiAlphaProperty 4333 (blend),
+    slot 4 `textures\effects\Bronze_e.dds`, `environment_map_scale` 0.8, black emissive
+    colour; the most used model with the window flag, 314 references) drew a flat bright
+    bronze in a dim interior (cell 0x00106185, reference 0x00108746, report R-MSLDNBHZ),
+    and the Camp McCarran escalator glass (`nv_mccarran_terminalint02_esc1.nif`, `esc2.nif`,
+    shape `Escelator0x:12`, flags 0x82200089, NiAlphaProperty 4333, `ShinyBright_e.dds` at
+    1.0, in `CampMCTermInt02`) a bright flat sheet over the whole panel [observed: player
+    reports and `fnvtool nif decode`, issue #8583]. L is the cell's light whichever side a
+    pane is seen from, so #2462's pane still shows from its dark side. The received-light
+    and Fresnel weight of the shapes without the flag (`nif_material.wesl`, [design]) stay
+    off for window shapes. The original indoors is not captured: observer check
+    `docs/handoff/observer-checks/8583-blended-window-envmap-light.md`]. A shape
     with the window flag that is drawn opaque or alpha-tested takes L like the shapes
     without the flag (`EnvAids::light_for`; `NVF_PLAY_DEBUG_ENV_LIGHT` decides it)
     [hypothesis, #6255: #2462's reason for the unscaled term, a bright reflection on a
