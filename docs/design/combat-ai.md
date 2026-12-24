@@ -2186,7 +2186,9 @@ bloatfly and protectron folders also keep stance clips there.
   wiki Combat Style], not the only one. A creature with a body gun and an attack of its own
   fires the gun from afar and closes in all the time, whatever the gun, then strikes
   [observed: the original's lakelurk and centaur, styles 0x0014F451 and 0x0003A37D, one run
-  each, issue #9851]. Before, the gun taken up at a distance became fists: 0 shots.
+  each, issue #9851]. On its way in it takes no cover, whatever its style's Take Cover
+  Chance [design: the original's centaur kept coming on open ground; cover to be had was
+  not tried]. The distance at which it changes over is the rule above, unchanged. Before, the gun taken up at a distance became fists: 0 shots.
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the

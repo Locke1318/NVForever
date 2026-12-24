@@ -1009,6 +1009,12 @@ impl Fighters {
         self.own_strike.get(&actor).copied()
     }
 
+    /// Whether `actor` means to use cover, by its last roll.
+    #[cfg(test)]
+    pub(crate) fn uses_cover(&self, actor: u32) -> bool {
+        self.fighters.get(&actor).is_some_and(|x| x.tactic.use_cover)
+    }
+
     /// Whether `actor`'s body gun has spent its magazine since last asked (#2739).
     pub fn take_spent(&mut self, actor: u32) -> bool {
         self.spent.remove(&actor)
@@ -2697,7 +2703,8 @@ pub(crate) fn fight(
                 t.cover_roll_in -= dt;
                 if t.cover_roll_in <= 0.0 {
                     t.cover_roll_in = tactics::COVER_EVERY;
-                    let chance = style.map_or(0.0, |s| s.take_cover_chance);
+                    // Not on the way in to its own attack: the original's kept coming (#9851).
+                    let chance = style.filter(|_| !fires_closing_in).map_or(0.0, |s| s.take_cover_chance);
                     t.use_cover = chance > 0.0 && next_unit(&mut f.rng) * 100.0 < chance;
                     // Failing that, a person's cover temperament gives it a second chance
                     // (§14.2), from the stance rolls' own sequence.

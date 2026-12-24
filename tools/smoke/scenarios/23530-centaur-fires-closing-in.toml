@@ -13,4 +13,4 @@ order = [[
   { re = 'body weapons: FF000000 switches from CentaurSpitMissile to its own attack', label = "near, it takes up its own attack" },
   { re = 'npc combat: (\S+ )?0xFF000000 swings at the player from', label = "and strikes" },
 ]]
-forbid = [{ re = 'npc combat: .*fights the player with its fists', label = "a creature with an attack of its own has no fists" }]
+forbid = [{ re = 'npc combat: .*fights the player with its fists', label = "a creature with an attack of its own has no fists" }, { re = "npc combat: .*0xFF000000 will use cover", label = "it keeps coming instead of taking cover" }]

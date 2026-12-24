@@ -63,9 +63,10 @@ fn fixture(melee_only: bool, projectile: &str) -> World {
         sub(b"RNAM", vec![200]),
         sub(b"ZNAM", u32s(&[STYLE])),
     ]);
-    // CSTY CSSD: ten words before the restrictions (the two range multipliers 1), five after.
+    // CSTY CSSD: ten words before the restrictions, five after; it always takes cover.
     let one = 1.0f32.to_bits();
     let mut simple = [0u32; 16];
+    simple[1] = 100.0f32.to_bits();
     (simple[8], simple[10], simple[11], simple[14], simple[15]) = (one, u32::from(melee_only), one, one, one);
     let style = record(b"CSTY", 0, STYLE, &[sub(b"EDID", z("TestStyle")), sub(b"CSSD", u32s(&simple))]);
     let placed = record(b"ACRE", 0, BEAST.0, &[sub(b"NAME", u32s(&[BASE])), sub(b"DATA", vec![0; 24])]);
@@ -200,6 +201,7 @@ fn a_melee_only_creature_fires_from_afar_as_it_closes_in_then_strikes() {
     let mut world = fixture(true, "Missile");
     let (shots, blows) = fought(&mut world, 700.0, 4.0);
     assert!(shots > 0, "it fires from afar");
+    assert!(!world.resource::<Fighters>().uses_cover(BEAST.0), "it keeps coming, whatever its Take Cover Chance");
     assert_eq!((blows, current(&mut world)), (0, Some(0)));
     let strike = world.resource::<Fighters>().own_strike(BEAST.0).unwrap();
     let stop = |world: &World| world.resource::<ScriptState>().rt.as_ref().unwrap().game.awareness.engage[&BEAST].0;
@@ -213,4 +215,5 @@ fn a_melee_only_creature_fires_from_afar_as_it_closes_in_then_strikes() {
     let mut world = fixture(false, "Missile");
     fought(&mut world, 700.0, 1.0);
     assert!(stop(&world) > strike, "{}", stop(&world));
+    assert!(world.resource::<Fighters>().uses_cover(BEAST.0));
 }
