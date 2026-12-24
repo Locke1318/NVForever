@@ -246,15 +246,6 @@ pub const REACH_HEIGHT: f32 = 128.0;
 /// reach (docs/design/combat-ai.md §24) [design: #5260, "a path that fails once is not
 /// enough; it must fail again on a retry"].
 pub const REACH_TRIES: u8 = 2;
-/// A chase that has got no farther than [`STALL_SHARE`] of what its speed makes in this
-/// long, seconds, [`REACH_TRIES`] times in a row, gets nowhere (docs/design/combat-ai.md §24)
-/// [design; the original's lakelurk, held by the box car the player stood on, took its
-/// ranged attack up again about 4 s after its own: one run, 2026-12-24, #9851].
-pub const STALL_SECONDS: f64 = 2.0;
-/// How far, as the crow flies, a chase must get in [`STALL_SECONDS`], as a share of what its
-/// speed makes: the detours of one held by something (`fnv_nav::follow::Unstuck`) stay
-/// below it, one walking round something does not [design].
-pub const STALL_SHARE: f32 = 0.25;
 
 /// Why a chase found its target out of reach ([`AiEvent::OutOfReach`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -264,9 +255,6 @@ pub enum ReachWhy {
     NoWay,
     /// A way, but it ends beyond the distance the fighter attacks from (a roof, a rock).
     WayEndsShort,
-    /// It got nowhere on its way, which would end beyond that distance too: held by
-    /// something, its target perhaps hidden from it there ([`Stall`]).
-    Stalled,
 }
 
 impl ReachWhy {
@@ -274,7 +262,6 @@ impl ReachWhy {
         match self {
             ReachWhy::NoWay => "no way to it",
             ReachWhy::WayEndsShort => "its way ends beyond its reach",
-            ReachWhy::Stalled => "it gets no nearer, and no way ends within its reach",
         }
     }
 }
@@ -329,33 +316,6 @@ pub enum PostFailure {
 /// ([`CLOSE_REPLAN_SHARE`]).
 pub fn replan_slack(away: f32, stop: f32) -> f32 {
     ((away - stop) * CLOSE_REPLAN_SHARE).clamp(CLOSE_REPLAN_NEAR, CLOSE_REPLAN_DISTANCE)
-}
-
-/// How a chase gets on, measured every [`STALL_SECONDS`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Stall {
-    target: FormId,
-    /// Where it was as the measurement began, and when (`Game::time`).
-    from: [f32; 3],
-    since: f64,
-    /// Measurements in a row in which it got nowhere.
-    times: u8,
-}
-
-/// The next [`Stall`] of a chase of `target` at `feet`, moving at `speed`, and whether it
-/// has got nowhere [`REACH_TRIES`] times in a row.
-pub(crate) fn stall(was: Option<Stall>, target: FormId, feet: [f32; 3], speed: f32, now: f64) -> (Stall, bool) {
-    let fresh = Stall { target, from: feet, since: now, times: 0 };
-    // Not looked at meanwhile (it was at a post, or fled): measured afresh.
-    let Some(s) = was.filter(|s| s.target == target && now - s.since < 2.0 * STALL_SECONDS) else { return (fresh, false) };
-    if now - s.since < STALL_SECONDS {
-        return (s, false);
-    }
-    if flat(s.from, feet) >= speed * (now - s.since) as f32 * STALL_SHARE {
-        return (fresh, false);
-    }
-    let times = s.times + 1;
-    if times >= REACH_TRIES { (fresh, true) } else { (Stall { times, ..fresh }, false) }
 }
 
 /// Whether an actor closing in keeps its way: planned at `since` for a target then at
@@ -727,30 +687,8 @@ impl Ai {
             });
             let close_in = (!sees && engage.is_some())
                 || engage.is_some_and(|(stop, resume)| away > if holding { resume } else if keeps_pace { stop * STOP_SHORT } else { stop });
-            // One that has a gun for a target out of its reach goes on as if it saw it, so
-            // its tries count (§24): what stops it below the target often hides the target
-            // from it as well, and it is to fire while it still knows of it [design, #9851].
-            let counts = sees || game.awareness.tactics.gun_if_unreached.contains(&actor);
-            let stop = if counts { engage.map_or(0.0, |e| e.0) } else { away * BLIND_CLOSE_SHARE };
+            let stop = if sees { engage.map_or(0.0, |e| e.0) } else { away * BLIND_CLOSE_SHARE };
             let going = a.activity == Activity::Travelling;
-            // Getting nowhere, its target still beyond its strike and no way to it that
-            // would end within reach: out of reach as well, seen or not (§24). One held by
-            // what it chases round to a target on its own ground is not: it gets past.
-            let beyond = close_in && engage.is_some_and(|(_, strike)| away > strike);
-            if beyond && self.gets_nowhere(actor, target, now, dt) && !self.reaches_again(game, nav, actor, target, at) {
-                let a = self.agents.get_mut(&actor).expect("listed");
-                (a.stall, a.reach_fails) = (None, None);
-                a.walker.follower = None;
-                a.activity = Activity::There;
-                a.search = Some(Search::Holding { target });
-                game.awareness.tactics.out_of_reach.insert(actor, OutOfReach { target, since: now, probe_at: now + REACH_PROBE_SECONDS });
-                self.log(game, actor, AiEvent::OutOfReach { target, why: ReachWhy::Stalled, away, end: None, at });
-                return true;
-            }
-            if !beyond {
-                self.agents.get_mut(&actor).expect("listed").stall = None;
-            }
-            let a = &self.agents[&actor];
             match (close_in, a.search) {
                 // On its way, and the way still leads to the target.
                 (true, Some(Search::Closing { target: t, to, since, .. })) if t == target && going && keeps_way(to, since, at, away, stop, now) => {}
@@ -1100,26 +1038,6 @@ impl Ai {
         }
     }
 
-    /// Whether `actor`'s chase of `target` has got nowhere for a while ([`stall`]). A door it
-    /// waits at begins the measurement afresh; while it stands on its way (turning, an
-    /// animation or a fall holding it, no speed) the time does not count.
-    fn gets_nowhere(&mut self, actor: FormId, target: FormId, now: f64, dt: f32) -> bool {
-        let a = self.agents.get_mut(&actor).expect("listed");
-        if a.waiting_at.is_some() {
-            a.stall = None;
-            return false;
-        }
-        let speed = a.walker.moving_speed();
-        if speed <= 0.0 || (a.activity == Activity::Travelling && !a.walker.moving) {
-            if let Some(s) = &mut a.stall {
-                s.since += f64::from(dt);
-            }
-        }
-        let (next, nowhere) = stall(a.stall, target, a.walker.feet, speed, now);
-        a.stall = Some(next);
-        nowhere
-    }
-
     /// Whether a fighter whose target (at `at`) was out of its reach has a way to it again
     /// that ends within the distance it attacks from (docs/design/combat-ai.md §24): the
     /// way its chase would take ([`chase_goal`], [`way_reaches`]), searched without
@@ -1377,43 +1295,5 @@ mod search_centre_tests {
         assert_eq!(search_centre(&alarm(Cause::Event(EventType::Bullet), 5.0), feet), [100.0, 0.0, 0.0]);
         assert_eq!(search_centre(&alarm(Cause::Noticed, -5.0), feet), [50.0, 0.0, 0.0]);
         assert_eq!(search_centre(&alarm(Cause::Hurt, 0.0), feet), [100.0, 0.0, 0.0]);
-    }
-}
-
-#[cfg(test)]
-mod stall_tests {
-    use super::*;
-
-    /// Whether a chase at 200 units/s, its feet at `at(t)`, ever counts as getting nowhere
-    /// in 12 s, and when.
-    fn nowhere(at: impl Fn(f64) -> [f32; 3]) -> Option<f64> {
-        let mut s = None;
-        (0..240).map(|i| f64::from(i) * 0.05).find(|&t| {
-            let (next, nowhere) = stall(s, FormId(1), at(t), 200.0, t);
-            s = Some(next);
-            nowhere
-        })
-    }
-
-    #[test]
-    fn only_a_chase_that_is_held_gets_nowhere() {
-        let t = nowhere(|_| [0.0; 3]).expect("held");
-        assert!((3.9..4.3).contains(&t), "{t}");
-        // Detours to either side and back, as `Unstuck` makes them.
-        assert!(nowhere(|t| [0.0, 60.0 * (t as f32 * 4.0).sin(), 0.0]).is_some());
-        // Round something, turning back once: farther from the target for a while.
-        assert_eq!(nowhere(|t| { let t = t as f32; [0.0, if t < 5.0 { 200.0 * t } else { 1000.0 - 200.0 * (t - 5.0) }, 0.0] }), None);
-        // Round and round a rock of 300 units.
-        assert_eq!(nowhere(|t| { let a = t as f32 * 200.0 / 300.0; [300.0 * a.cos(), 300.0 * a.sin(), 0.0] }), None);
-        // Held for three seconds by a comrade, then on.
-        assert_eq!(nowhere(|t| [if t < 3.0 { 0.0 } else { 200.0 * (t as f32 - 3.0) }, 0.0, 0.0]), None);
-    }
-
-    #[test]
-    fn a_new_target_or_a_gap_begins_afresh() {
-        let once = Some(Stall { target: FormId(1), from: [0.0; 3], since: 0.0, times: REACH_TRIES - 1 });
-        assert!(stall(once, FormId(1), [0.0; 3], 200.0, STALL_SECONDS).1);
-        assert!(!stall(once, FormId(2), [0.0; 3], 200.0, STALL_SECONDS).1);
-        assert!(!stall(once, FormId(1), [0.0; 3], 200.0, 20.0).1, "it was at a post meanwhile");
     }
 }

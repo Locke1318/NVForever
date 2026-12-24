@@ -850,8 +850,6 @@ pub struct Agent {
     /// (`Ai::close_in`; `fnv_game::combat_group::OutOfReach` at
     /// [`crate::alert::REACH_TRIES`]). Cleared when returning to `State::Normal` [design].
     pub(crate) reach_fails: Option<(FormId, u8)>,
-    /// How its chase gets on (`crate::alert`).
-    pub(crate) stall: Option<crate::alert::Stall>,
     /// Whether the actor was in a combat awareness state (`Alert`, `Combat`, `Lost`) at its
     /// last update, so returning to `State::Normal` clears combat reach-retry state once on
     /// the transition even under early returns, without wiping a continuing scripted melee
@@ -1876,7 +1874,7 @@ impl Ai {
         }
         walker.pace = self.paces.get(&actor).copied().unwrap_or(1.0);
         let was_in_combat = game.awareness.state(actor).in_combat();
-        self.agents.insert(actor, Agent { first_low: false, walker, activity: Activity::None, package: None, goal: None, route_at: 0, route_back: false, trip_started: 0.0, trip_from: 0.0, waiting_at: None, using: None, held_seat: None, sandbox: None, wait_until: None, talk: None, pushed_at: None, chat: None, search: None, no_way_to: None, follow_no_way: None, reach_fails: None, stall: None, was_in_combat, face_to: None, following: None, rooted: false, fixed: false, asked_door: None, weapon_order: None, errand: None, backing: None, walk_up: None, walk_pace: None, restarts: 0, calm_at: None, held: false, seat: None, linger: None, follow_doors: FollowDoors::default() });
+        self.agents.insert(actor, Agent { first_low: false, walker, activity: Activity::None, package: None, goal: None, route_at: 0, route_back: false, trip_started: 0.0, trip_from: 0.0, waiting_at: None, using: None, held_seat: None, sandbox: None, wait_until: None, talk: None, pushed_at: None, chat: None, search: None, no_way_to: None, follow_no_way: None, reach_fails: None, was_in_combat, face_to: None, following: None, rooted: false, fixed: false, asked_door: None, weapon_order: None, errand: None, backing: None, walk_up: None, walk_pace: None, restarts: 0, calm_at: None, held: false, seat: None, linger: None, follow_doors: FollowDoors::default() });
         Ok(())
     }
 
@@ -1954,7 +1952,6 @@ impl Ai {
         a.no_way_to = None;
         a.follow_no_way = None;
         a.reach_fails = None;
-        a.stall = None;
         a.was_in_combat = game.awareness.state(actor).in_combat();
         a.following = None;
         a.errand = None;
@@ -5443,7 +5440,6 @@ mod tests {
                 no_way_to: Some((ENEMY, 12.0, crate::alert::NO_WAY_RETRY_SECONDS)),
                 follow_no_way: Some(FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0, short: false }),
                 reach_fails: Some((ENEMY, 1)),
-                stall: None,
                 was_in_combat: true,
                 face_to: None,
                 following: None,
@@ -5511,7 +5507,6 @@ mod tests {
                 no_way_to: Some((ENEMY, 25.0, crate::alert::NO_WAY_RETRY_SECONDS)),
                 follow_no_way: None,
                 reach_fails: Some((ENEMY, 1)),
-                stall: None,
                 was_in_combat: false,
                 face_to: None,
                 following: None,
@@ -5570,7 +5565,6 @@ mod tests {
                 no_way_to: Some((ENEMY, 12.0, crate::alert::NO_WAY_RETRY_SECONDS)),
                 follow_no_way: Some(follow),
                 reach_fails: Some((ENEMY, 1)),
-                stall: None,
                 was_in_combat: true,
                 face_to: None,
                 following: None,

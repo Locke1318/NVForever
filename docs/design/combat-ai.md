@@ -2698,17 +2698,6 @@ fighter or a creature had no answer at all.
   MoveTo'd beside a player still falling into a fight (smoke `ncr-fiends` and the combat
   scenarios on its save) kept theirs about 190 units above the rock they stood on, and
   a fiend counted them out of its reach on open ground (#7316).
-- **Getting nowhere** (#9851, `alert::stall`): the tries above count only while the fighter
-  sees its target. One held below a target on something the navmesh does not know (a box
-  car) loses sight of it behind that very thing. So a chase whose target is still beyond its
-  strike, seen or not, is measured every 2 s (`STALL_SECONDS`): got less than a quarter of
-  its speed's distance as the crow flies (`STALL_SHARE`) twice in a row, and with no way
-  that would end within its reach (`reaches_again`), it is out of reach too: `cannot reach
-  …: it gets no nearer, and no way ends within its reach`. The original's lakelurk took its
-  ranged attack up again about 4 s after its own [observed: one run]; the measure is
-  [design]. Never so on the way to a target on ground it can get to: held up by comrades or
-  clutter there it waits or is moved on as before. A door it waits at, and time it stands
-  turning or knocked down, do not count.
 - **While out of reach** the AI closes in no more: it goes to the post the combat AI gives
   it, or stands facing its target. Every `REACH_PROBE_SECONDS` (2) it looks for a way that
   reaches (the chase's own aim, `chase_goal`, searched with `NavGraph::can_reach`, not
@@ -2741,20 +2730,6 @@ fighter or a creature had no answer at all.
   every place out of its way searched every frame before, #8764). The latest 8 places given
   up are not taken again. Log `… leaves its hiding place from …: hurt there` / `its target has a line of
   fire on it there` / `no way there`.
-- **A creature that takes its body gun up for such a target** (§19, `melee_first`) does not
-  hide while that gun reaches [observed: the original's lakelurk and centaur stayed in the
-  open and fired from 510 to 690 units, #9851]. How ours gets there is [design]:
-  - Its tries count while it does not see the target too (`Tactics::gun_if_unreached`), so
-    it is marked before it forgets a target that what holds it hides.
-  - Its line of fire is looked at itself (chest, else head), not taken from what it sees: a
-    target behind its back is no reason to move.
-  - With none for `GUN_BLIND_HIDE` (1 s) it goes back to the latest place on its way in
-    that has one (`combat_tactics::ShotTrail`, a spot every 64 units), else to the nearest
-    of 128 to 512 units straight back that has (`line_point`), all the way there, and
-    fires from there. No line there after all: the next one farther back. Log `… has no
-    line of fire on …, out of its reach: it moves away`.
-  - With no such place it stands, as the original's did under the box car with no line of
-    sight (§19). Log `… nor a place near with one: it stands`.
 - **Nowhere to hide** (`combat_tactics::withdraw_point`): it moves `WITHDRAW_STEP` (1,024)
   straight away from its target, turning up to 90° either way where the navmesh does not
   go on (as a flight's last try, §12.2), to a place farther from the target and not one

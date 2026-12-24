@@ -679,61 +679,6 @@ pub fn withdraw_point(nav: &NavGraph, space: Space, feet: [f32; 3], from: [f32; 
     })
 }
 
-/// Spots a [`ShotTrail`] keeps are this far apart, units, and this many at most [design].
-pub const TRAIL_STEP: f32 = 64.0;
-pub const TRAIL_SPOTS: usize = 16;
-/// How far back a creature without a trail looks for a line of fire, in turn, units [design].
-pub const LINE_STEPS: [f32; 4] = [128.0, 256.0, 384.0, 512.0];
-
-/// Where a creature that shoots at a target out of its reach had a line of fire on its way
-/// in (docs/design/combat-ai.md §24): what stopped it below the target may hide it there,
-/// and the nearest place to shoot from is the way it came.
-#[derive(Debug, Clone, Default)]
-pub struct ShotTrail {
-    /// Oldest first.
-    spots: Vec<[f32; 3]>,
-    look_in: f32,
-    /// Whether it had a line of fire at its last look, whichever way it faced.
-    pub clear: bool,
-    /// Seconds without one since.
-    pub blind_for: f32,
-}
-
-impl ShotTrail {
-    /// One frame at `feet`: looks (`line`) every [`HIDE_LOOK_EVERY`], each frame if `now`.
-    pub fn look(&mut self, feet: [f32; 3], dt: f32, now: bool, line: impl FnOnce() -> bool) {
-        self.look_in -= dt;
-        if now || self.look_in <= 0.0 {
-            self.look_in = HIDE_LOOK_EVERY;
-            self.clear = line();
-            if self.clear && self.spots.last().is_none_or(|p| flat(*p, feet) >= TRAIL_STEP) {
-                if self.spots.len() == TRAIL_SPOTS {
-                    self.spots.remove(0);
-                }
-                self.spots.push(feet);
-            }
-        }
-        self.blind_for = if self.clear { 0.0 } else { self.blind_for + dt };
-    }
-
-    /// The latest spot, not where it stands, that still has a line of fire (`line`). It and
-    /// those after it are forgotten: should it be no good after all, the next is farther back.
-    pub fn back(&mut self, feet: [f32; 3], mut line: impl FnMut([f32; 3]) -> bool) -> Option<[f32; 3]> {
-        while let Some(p) = self.spots.pop() {
-            if flat(p, feet) >= AT_POST && line(p) {
-                return Some(p);
-            }
-        }
-        None
-    }
-}
-
-/// Without a trail: the nearest place back from a target at `from` with a line of fire on it
-/// (`line`), of [`LINE_STEPS`] ([`withdraw_point`]).
-pub fn line_point(nav: &NavGraph, space: Space, feet: [f32; 3], from: [f32; 3], mut line: impl FnMut([f32; 3]) -> bool) -> Option<[f32; 3]> {
-    LINE_STEPS.into_iter().filter_map(|s| withdraw_point(nav, space, feet, from, s, &[])).find(|p| line(*p))
-}
-
 /// A bound for a melee fighter at `feet` closing on a gunman whose eyes are at `eyes`
 /// (docs/design/combat-ai.md §14.4): the back point of a cover edge that gains ground
 /// within the lane (`combat_stance::bound_gain`), hidden from the gunman's eyes at
@@ -976,7 +921,7 @@ fn report(mut exit: MessageReader<AppExit>, battle: Res<Battle>) {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
 
     /// #9221: who stands and fires at a target it would step back from. The reported
@@ -1001,7 +946,7 @@ pub(crate) mod tests {
     }
 
     /// A collision world with a static box (a wall) of half extents `half` centred at `at`.
-    pub(crate) fn wall(at: [f32; 3], half: [f32; 3]) -> PhysState {
+    fn wall(at: [f32; 3], half: [f32; 3]) -> PhysState {
         use fnv_collide::{CollisionObject, Iso, Motion, Shape};
         let mut phys = PhysState::default();
         let o = CollisionObject {
@@ -1021,28 +966,6 @@ pub(crate) mod tests {
         };
         phys.world.add_ref(&fnv_phys::RefPose { form_id: 0x10, position: at, rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 }, &[o]);
         phys
-    }
-
-    #[test]
-    fn a_shot_trail_leads_back_to_the_nearest_line_of_fire() {
-        let mut t = ShotTrail::default();
-        // Along x to 500, the line lost from 300 on; a look every quarter of a second.
-        for i in 0..=50 {
-            let x = i as f32 * 10.0;
-            t.look([x, 0.0, 0.0], 0.1, false, || x < 300.0);
-        }
-        assert!(!t.clear && (1.5..2.5).contains(&t.blind_for), "{t:?}");
-        let feet = [500.0, 0.0, 0.0];
-        let p = t.clone().back(feet, |_| true).unwrap();
-        assert!((200.0..300.0).contains(&p[0]), "{p:?}");
-        // One whose line has gone (the target moved) is passed over; each is given once.
-        let q = t.back(feet, |s| s[0] < 150.0).unwrap();
-        assert!(q[0] < 150.0, "{q:?}");
-        assert!(t.back(feet, |_| true).is_none_or(|r| r[0] < q[0]));
-        while t.back(feet, |_| true).is_some() {}
-        // Not where it stands.
-        t.look(feet, 0.1, true, || true);
-        assert_eq!((t.blind_for, t.back(feet, |_| true)), (0.0, None));
     }
 
     fn cover_at(behind: [f32; 3]) -> Cover {
