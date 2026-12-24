@@ -1300,7 +1300,9 @@ struct Resident {
     rooted: Option<bool>,
     /// Whether it has no movement animations ([`cannot_walk`]), once looked up: kept
     /// so a change of its Immobile flag re-roots it without looking again (#7419).
-    walkless: bool,
+    /// `None`: which body it has is not known yet, so it is free to walk and looked up
+    /// again once its body is drawn ([`Core::check_rooted`], #9863).
+    walkless: Option<bool>,
     /// It cannot walk and it is flagged Flies: a perched bird, in nobody's way
     /// (`Game::flies`).
     perched: bool,
@@ -1468,18 +1470,26 @@ fn never_turns(immobile: bool, turning_speed: Option<f32>) -> bool {
 /// VSpawnSpecialTier1GeckoSmallRoachHunter (0x00168D0B) takes its model and animations
 /// from its template 0x00159783 and was rooted by its placeholder (#1917) [observed:
 /// fnvtool, the issue]. Without the actors' data, or when the creature does not resolve,
-/// its own model is used.
-fn cannot_walk(world: &WorldData, data: &nvf_assets::GameData, actors: Option<&ActorWorld>, base: u32, reference: u32) -> bool {
-    use fnv_actor::locomotion::{Body, LocomotionSet, Move};
+/// its own model is used, but never the placeholder: that says nothing about its body, so
+/// the answer is `None`, not known (#9863) [design].
+fn cannot_walk(world: &WorldData, data: &nvf_assets::GameData, actors: Option<&ActorWorld>, base: u32, reference: u32) -> Option<bool> {
     let drawn = actors.and_then(|w| w.resolve_creature(base, reference).ok()).map(|c| c.skeleton);
-    let Some(skeleton) = drawn.or_else(|| fnv_world::placed::base_object(world.lo, world.schema, base).and_then(|b| b.model_path())) else { return false };
+    let own = || fnv_world::placed::base_object(world.lo, world.schema, base).and_then(|b| b.model_path());
+    lacks_walk(drawn.or_else(own).as_deref(), |p| data.vfs.exists(p))
+}
+
+/// [`cannot_walk`] of a body on `skeleton`; `None` without one, or for the editor's
+/// placeholder.
+fn lacks_walk(skeleton: Option<&str>, exists: impl Fn(&str) -> bool) -> Option<bool> {
+    use fnv_actor::locomotion::{Body, LocomotionSet, Move};
+    let skeleton = skeleton.filter(|s| !fnv_actor::resolve::is_editor_marker(s))?;
     if !skeleton.to_ascii_lowercase().ends_with(".nif") {
-        return false;
+        return Some(false);
     }
-    let s = fnv_vfs::normalize(&skeleton);
+    let s = fnv_vfs::normalize(skeleton);
     let folder = s.rfind('\\').map_or("", |i| &s[..i]);
-    let set = LocomotionSet::find(folder, Body::Male, crate::locomotion::STANCE, |p| data.vfs.exists(p));
-    !set.clips.contains_key(&Move::Forward) && !set.clips.contains_key(&Move::FastForward)
+    let set = LocomotionSet::find(folder, Body::Male, crate::locomotion::STANCE, exists);
+    Some(!set.clips.contains_key(&Move::Forward) && !set.clips.contains_key(&Move::FastForward))
 }
 
 /// A resident standing with nothing else to do ([`Residents::standing`]).
@@ -2571,7 +2581,7 @@ impl BroughtAlong {
 /// (`Game::is_immobile`, `Game::flies`), not its base record's (#7069).
 fn set_rooted(r: &mut Resident, game: &Game) {
     let immobile = game.is_immobile(r.actor);
-    let rooted = r.walkless || immobile;
+    let rooted = r.walkless == Some(true) || immobile;
     r.rooted = Some(rooted);
     r.perched = rooted && game.flies(r.actor);
     r.immobile = immobile;
@@ -2616,8 +2626,26 @@ impl Core {
             let reference = r.actor.0;
             // A leveled template's pick is the first resident's of that base
             // [hypothesis: the picks of one base share a skeleton family].
-            r.walkless = *by_base.entry(r.base).or_insert_with(|| cannot_walk(world, data, actors, r.base, reference));
+            r.walkless = by_base.get(&r.base).copied().or_else(|| cannot_walk(world, data, actors, r.base, reference));
+            if let Some(walkless) = r.walkless {
+                by_base.insert(r.base, walkless);
+            }
             set_rooted(r, game);
+        }
+        self.look_again(game, |r| cannot_walk(world, data, actors, r.base, r.actor.0));
+    }
+
+    /// The creatures whose body was not known when they were looked up (their leveled list
+    /// gave none at the time, #9863), looked up once more now that they are drawn: one
+    /// that cannot walk is rooted then. Still not known: it walks [design].
+    fn look_again(&mut self, game: &Game, cannot_walk: impl Fn(&Resident) -> Option<bool>) {
+        for r in self.list.iter_mut().filter(|r| r.walkless.is_none() && r.rooted.is_some() && r.spawned) {
+            let was = r.rooted;
+            r.walkless = Some(cannot_walk(r).unwrap_or(false));
+            set_rooted(r, game);
+            if r.rooted == Some(true) && was != r.rooted && r.joined && !r.failed {
+                root_in_ai(&mut self.ai, game, r);
+            }
         }
     }
 
@@ -2746,7 +2774,7 @@ impl Core {
             restart: false,
             // Only creatures: people walk with the race's clips.
             rooted: (!creature).then_some(false),
-            walkless: false,
+            walkless: (!creature).then_some(false),
             perched: false,
             immobile: false,
             moved: false,
@@ -4252,7 +4280,9 @@ impl Core {
                 (None, None) => "no package".into(),
             };
             let process = if self.ai.is_high(r.actor) { "" } else { ", not in the high process" };
-            info!("ai [{}] {}, this hour's outcome: {outcome} ({}{process})", self.clock_text, r.label, game.package_choice_state(r.actor));
+            // A rooted actor has a package and never carries it out ([`cannot_walk`]).
+            let rooted = if self.ai.agents.get(&r.actor).is_some_and(|a| a.rooted) { ", rooted: it cannot move" } else { "" };
+            info!("ai [{}] {}, this hour's outcome: {outcome} ({}{process}{rooted})", self.clock_text, r.label, game.package_choice_state(r.actor));
         }
     }
 
@@ -5596,7 +5626,7 @@ pub fn report(
             Activity::There => "there",
             Activity::Staying => "staying",
         };
-        Some(format!("{}: {package}, {state} in {}, walked {:.0} units, {} doors opened", r.label, nav::space_name(&world, a.walker.space), a.walker.travelled, r.doors_opened))
+        Some(format!("{}: {package}, {state} in {}, walked {:.0} units, {} doors opened{}", r.label, nav::space_name(&world, a.walker.space), a.walker.travelled, r.doors_opened, if a.rooted { ", rooted: it cannot move" } else { "" }))
     };
     // Named sandboxers' choices in a meal window with no free seat, so no meal (#2011;
     // the smoke test sandbox-no-seat-meals reads them).
@@ -5978,7 +6008,7 @@ pub(crate) mod tests {
         let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: Some(12.0), days_passed: Some(1.0), rate: 0.0 }, 100.0, true).unwrap();
         residents.core.add_resident(gecko, GECKO.0, true, 1.0, [0.0; 3], "gecko".into(), false);
         // Looked up as one that walks (it has its movement animations), and handed over.
-        residents.core.list[0].walkless = false;
+        residents.core.list[0].walkless = Some(false);
         super::set_rooted(&mut residents.core.list[0], &g);
         residents.core.notice_flag_changes(&g);
         residents.core.join(&g, None);
@@ -6000,6 +6030,33 @@ pub(crate) mod tests {
         residents.core.notice_flag_changes(&g);
         assert_eq!(rooted(&residents), (Some(false), false), "cleared: it walks again");
         assert!(!residents.core.ai.agents[&gecko].fixed);
+
+        // #9863: its body not known when it was looked up, it is free to walk; once drawn
+        // it is looked up again, one time, and rooted only when that body cannot walk.
+        for (found, stays) in [(Some(false), false), (None, false), (Some(true), true)] {
+            residents.core.list[0].walkless = None;
+            residents.core.list[0].spawned = false;
+            super::set_rooted(&mut residents.core.list[0], &g);
+            residents.core.look_again(&g, |_| panic!("looked up before it is drawn"));
+            assert_eq!(rooted(&residents), (Some(false), false), "not known: it walks");
+            residents.core.list[0].spawned = true;
+            residents.core.look_again(&g, |_| found);
+            assert_eq!(rooted(&residents), (Some(stays), stays), "{found:?}");
+            residents.core.look_again(&g, |_| panic!("looked up a third time"));
+        }
+    }
+
+    /// #9863: the editor's placeholder says nothing about a creature's body, so a creature
+    /// known by it alone is not taken for one that cannot walk; a real skeleton is judged
+    /// by its folder's clips.
+    #[test]
+    fn a_placeholder_model_does_not_say_that_a_creature_cannot_walk() {
+        use super::lacks_walk;
+        let walks = |p: &str| p == r"meshes\creatures\brute\locomotion\mtforward.kf";
+        assert_eq!(lacks_walk(Some(r"meshes\marker_creature.nif"), walks), None);
+        assert_eq!(lacks_walk(None, walks), None);
+        assert_eq!(lacks_walk(Some(r"meshes\creatures\brute\skeleton.nif"), walks), Some(false));
+        assert_eq!(lacks_walk(Some(r"meshes\creatures\bird\skeleton.nif"), walks), Some(true));
     }
 
     /// ResetAI on a seated actor whose package gives it the same chair again: it gets up
