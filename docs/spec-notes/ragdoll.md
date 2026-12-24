@@ -378,20 +378,33 @@ view [engineering choice].
 or the head on the other side of a thin board from the body it is jointed to: the pose it
 died in is partly in the furniture, or the fall drives it there. The joint draws the two
 together, the board pushes them apart, and the corpse shakes for as long as it moves.
-Reproduced on a made-up person and shelf (`a_corpse_against_a_shelf_comes_to_rest`, 48
-deaths against or partly in it): with the game's calm rule 41 were calm within 8 s, and in
-those that were not joints stood parted by up to 25 units and the head turned by up to a few
-tenths of a radian from frame to frame [synthetic measurement; that this is what the
-player's report shows is a hypothesis: no raider at a shelf has been run]. So, each calm
-window, a joint parted by more than 4 units (`PARTED`) at two windows' ends in a row frees
-its body farther from the trunk: it passes from then on through the fixed references that
-touch either body (`PhysWorld::free_parted_limbs`) [design]. The trunk (the ragdoll's first
-body) never passes through anything, so a corpse cannot fall through a floor; terrain and
-loose objects still stop a freed limb. With it 47 of the 48 were calm. The log line is
+Reproduced on a made-up person and shelf, both on a floor that is a reference as the shelf
+is (`a_corpse_against_a_shelf_comes_to_rest`, 200 deaths against or partly in it): with the
+game's calm rule 176 were calm within 8 s. In some of the others joints stood parted by up
+to 25 units and the head turned by up to a few tenths of a radian from frame to frame
+[synthetic measurement; that this is what the player's report shows is a hypothesis: no
+raider at a shelf has been run].
+
+So, each calm window, a joint parted by more than 4 units (`PARTED`) at two windows' ends in
+a row frees bodies of the fixed references that touch either of its two
+(`PhysWorld::free_parted_limbs`) [design]: the one farther from the trunk, and the one
+touched, pass through that reference from then on. A reference that only holds a body up
+(it pushes within 60 degrees of straight up, `SQUARELY`) stays solid, so a limb does not
+sink into the floor it lies on, unless it pushes the body away from the other one or lies
+between the joint's two pivots (a shelf's board). The trunk (the ragdoll's first body) never
+passes through anything, so a corpse cannot fall through a floor; terrain and loose objects
+stop a freed limb as before. With it 193 of the 200 were calm, none was freed of the floor,
+and 2 ended under its 2 units thick box, as 2 did with no limb freed (the fall drives them
+through). An arm behind a wall, on the floor like the rest of the body, comes back through
+the wall and stays on the floor
+(`an_arm_behind_a_wall_is_freed_of_the_wall_and_not_the_floor`). The log line is
 `ragdoll: actor <id>: N bodies held off their joints by fixed references pass through them
-now`. Not covered: a trunk that itself starts inside a thin board (a living actor's capsule keeps it
-out of furniture), which shakes to its time limit as
-before.
+now`; N counts each body once per reference.
+
+Not covered: a trunk that itself starts inside a thin board (a living actor's capsule keeps
+it out of furniture), or a corpse that starts half through a floor, which shake to their
+time limit as before; and one reference that is wall and floor in one: a limb freed of its
+wall is freed of its floor too.
 
 **Corpses in a crowd (#2083).** A lone figure dropped in a test comes to rest by
 about 1.2 s, but in the 50-a-side battle (upstream main 1790ab94a, 180 s) 65 of 101 rests

@@ -1777,65 +1777,97 @@ fn slab(w: &mut PhysWorld, id: u32, at: [f32; 3], half: [f32; 3]) {
 }
 
 /// A shelf against a wall at y 100: a back, four boards 12 deep, two sides.
-fn shelf(w: &mut PhysWorld) {
-    slab(w, 0x500, [100.0, 104.0, 64.0], [40.0, 1.0, 64.0]);
+fn shelf(w: &mut PhysWorld, z0: f32) {
+    slab(w, 0x500, [100.0, 104.0, z0 + 64.0], [40.0, 1.0, 64.0]);
     for (i, z) in [4.0f32, 40.0, 76.0, 112.0].into_iter().enumerate() {
-        slab(w, 0x501 + i as u32, [100.0, 92.0, z], [40.0, 12.0, 1.0]);
+        slab(w, 0x501 + i as u32, [100.0, 92.0, z0 + z], [40.0, 12.0, 1.0]);
     }
-    slab(w, 0x510, [59.0, 92.0, 64.0], [1.0, 12.0, 64.0]);
-    slab(w, 0x511, [141.0, 92.0, 64.0], [1.0, 12.0, 64.0]);
+    slab(w, 0x510, [59.0, 92.0, z0 + 64.0], [1.0, 12.0, 64.0]);
+    slab(w, 0x511, [141.0, 92.0, z0 + 64.0], [1.0, 12.0, 64.0]);
 }
 
-/// A person killed standing against or partly in a shelf, 48 ways: by [`Rule`], how many
-/// were calm within 8 s.
-fn killed_at_a_shelf(rule: Rule) -> usize {
+/// The lowest point of a person's bodies.
+fn lowest(w: &PhysWorld, rag: &Ragdoll) -> f32 {
+    let low = |n: &Iso, of: &RagdollBody| match &*of.object.shape {
+        Shape::Capsule { a, b, radius } => n.apply(*a)[2].min(n.apply(*b)[2]) - radius,
+        Shape::Sphere { radius } => n.translation[2] - radius,
+        s => panic!("{s:?}"),
+    };
+    nodes(w, 0x10).iter().zip(&rag.bodies).map(|(n, b)| low(n, b)).fold(f32::MAX, f32::min)
+}
+
+/// A room's floor that is a placed reference, not terrain, its top at `z`.
+const FLOOR: u32 = 0x600;
+fn floor(w: &mut PhysWorld, z: f32) {
+    slab(w, FLOOR, [100.0, 100.0, z - 1.0], [2000.0, 2000.0, 1.0]);
+}
+
+/// A person killed standing against or partly in a shelf that stands on a reference's
+/// floor, 200 ways: by [`Rule`], how many were calm within 8 s, how many lie with a part
+/// more than 1.5 units under the floor, and how many had a body freed of the floor.
+fn killed_at_a_shelf(rule: Rule) -> (usize, usize, usize) {
     let rag = person();
-    let mut calm = 0;
-    for (y, push) in [(60.0f32, 60.0f32), (72.0, 60.0), (80.0, 0.0)] {
-        for k in 0..16 {
+    let (mut calm, mut under, mut freed) = (0, 0, 0);
+    for (y, push) in [(50.0f32, 60.0f32), (60.0, 60.0), (66.0, 60.0), (72.0, 60.0), (80.0, 0.0)] {
+        for k in 0..40 {
             let mut w = ground();
-            shelf(&mut w);
-            let poses = placed(&rag, k as f32 * 0.7, 0.12 * (k % 5) as f32, [80.0 + 3.0 * k as f32, y, 2.0]);
+            floor(&mut w, 200.0);
+            shelf(&mut w, 200.0);
+            let poses = placed(&rag, k as f32 * 1.4, 0.12 * (k % 5) as f32, [75.0 + 1.4 * k as f32, y, 202.0]);
             w.add_ragdoll(&RagdollStart { velocity: [0.0, push, 0.0], ..start(0x10, &rag, &poses) });
             calm += usize::from(calm_by(rule, &mut w, 0x10, 60.0, 8.0).is_some());
+            under += usize::from(lowest(&w, &rag) < 200.0 - 1.5);
+            freed += usize::from(w.ragdoll_passes(0x10).iter().any(|p| p.1 == FLOOR));
         }
     }
-    calm
+    (calm, under, freed)
 }
 
 /// #8921: a corpse against a shelf comes to rest. Its arms and head start across the thin
 /// boards from the trunk; held apart by the board and drawn together by the joint they
-/// shook, up to a tenth of a radian and more a frame, for as long as the corpse moved.
+/// shook, up to a tenth of a radian and more a frame, for as long as the corpse moved. The
+/// floor, a reference as the shelf is, stays solid to it: no more corpses end under it
+/// than with no limb freed (the fall itself drives the odd one through its thin box).
 #[test]
 fn a_corpse_against_a_shelf_comes_to_rest() {
     let (before, now) = (killed_at_a_shelf(Rule::Limbs), killed_at_a_shelf(Rule::Game));
-    println!("calm within 8 s of 48: {before} with the limbs held, {now} with them freed");
-    assert!(before < 46, "some shake on while a board holds their limbs off: {before}");
-    assert!(now >= 47, "{now}");
+    println!("of 200 (calm within 8 s, under the floor, freed of it): {before:?} with the limbs held, {now:?} with them freed");
+    assert!(before.0 < 185, "some shake on while a board holds their limbs off: {before:?}");
+    assert!(now.0 >= 192, "{now:?}");
+    assert!(now.1 <= before.1 && now.2 == 0, "{before:?} {now:?}");
 }
 
-/// Only what a fixed reference holds off its joint passes through it, never the trunk, and
-/// only after two calls: a person dropped on a floor that is a reference lies on it.
+/// A person lying on a reference's floor with an arm on the other side of a wall, on the
+/// floor too: the arm comes back through the wall and stays on the floor. Freed of all
+/// that touched either body, the arm and the chest sank into the floor by up to 10 units.
 #[test]
-fn freed_limbs_leave_the_corpse_on_the_floor() {
+fn an_arm_behind_a_wall_is_freed_of_the_wall_and_not_the_floor() {
     let rag = person();
-    // Its trunk over a thin floor, its legs under it.
-    let mut w = ground();
-    slab(&mut w, 0x600, [100.0, 100.0, 60.0], [200.0, 200.0, 1.0]);
-    let poses = placed(&rag, 0.3, 0.0, [100.0, 100.0, 5.0]);
-    w.add_ragdoll(&start(0x10, &rag, &poses));
-    let mut freed = 0;
-    for i in 1..=480 {
-        w.step();
-        if i % 15 == 0 {
-            freed += w.free_parted_limbs(0x10);
+    for half in [4.0f32, 5.0, 6.0, 7.0] {
+        for back in [1.0f32, -1.0] {
+            let mut w = ground();
+            floor(&mut w, 200.0);
+            slab(&mut w, 0x601, [100.0 - 9.5 - half, 100.0, 240.0], [half, 200.0, 40.0]);
+            let mut poses = placed(&rag, 0.0, std::f32::consts::FRAC_PI_2, [100.0, 200.0, 209.0]);
+            // The left arm along the wall's other side, toward the head or the feet.
+            let rotation = [0.0, back, 0.0, -back, 0.0, 0.0, 0.0, 0.0, 1.0];
+            poses[8] = Iso { translation: [100.0 - 9.5 - 2.0 * half - 4.0, poses[8].translation[1], 204.0], rotation };
+            poses[9] = Iso { translation: poses[8].apply([-26.0, 0.0, 0.0]), rotation };
+            w.add_ragdoll(&start(0x10, &rag, &poses));
+            let calm = calm_after(&mut w, 0x10, 60.0, 8.0);
+            let (low, passes) = (lowest(&w, &rag) - 200.0, w.ragdoll_passes(0x10).to_vec());
+            assert!(calm.is_some() && low > -0.5, "wall {half}, {back}: calm {calm:?}, {low} over the floor, {passes:?}");
+            assert!(!passes.is_empty() && passes.iter().all(|&(i, r)| i != 0 && r == 0x601), "wall {half}, {back}: {passes:?}");
         }
     }
-    let trunk = nodes(&w, 0x10)[0].translation;
-    assert!(freed > 0 && trunk[2] > 60.0, "{freed} freed, trunk at {trunk:?}");
-    // One dropped whole onto it: nothing to free, and it lies on it.
+}
+
+/// A person dropped on a reference's floor has nothing to free, and lies on it.
+#[test]
+fn a_corpse_on_a_floor_is_freed_of_nothing() {
+    let rag = person();
     let mut w = ground();
-    slab(&mut w, 0x600, [100.0, 100.0, 60.0], [200.0, 200.0, 1.0]);
+    floor(&mut w, 60.0);
     w.add_ragdoll(&start(0x10, &rag, &placed(&rag, 0.3, 0.2, [100.0, 100.0, 70.0])));
     for i in 1..=480 {
         w.step();
@@ -1843,5 +1875,5 @@ fn freed_limbs_leave_the_corpse_on_the_floor() {
             assert_eq!(w.free_parted_limbs(0x10), 0);
         }
     }
-    assert!(nodes(&w, 0x10).iter().all(|n| n.translation[2] > 60.0));
+    assert!(lowest(&w, &rag) > 59.0);
 }
