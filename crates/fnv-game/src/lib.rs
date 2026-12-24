@@ -236,6 +236,7 @@ pub mod ui_text_input;
 pub mod ui_ysi;
 pub mod ui_input;
 pub mod unconscious;
+pub mod under_fire;
 pub mod use_weapon;
 pub mod weapon_poison;
 pub mod vats;
