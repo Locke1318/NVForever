@@ -783,7 +783,8 @@ normal package behavior"]:
   the radius is 0 [our choice]) for what the target names: a reference, references of a
   base form or of the bases of a form list, actors of a faction, or references of an
   object type. Nearest first, it goes to each and acts on it, until it has found the
-  target's count (at least 1) [hypothesis for every part of this paragraph]:
+  target's count (at least 1) [hypothesis for every part of this paragraph]. One with no
+  way to it is passed over, and the log says why (`AiEvent::FindNoWay`) [design, #9338]:
   - an item (ALCH, AMMO, ARMO, BOOK, INGR, KEYM, MISC, WEAP, NOTE, CHIP, IMOD, CCRD,
     CMNY): it picks it up (the default activation); flora: it harvests it; furniture: it
     sits (or lies) on it; an activator: it activates it (the default activation, its

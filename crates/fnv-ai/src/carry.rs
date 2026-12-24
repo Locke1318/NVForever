@@ -114,7 +114,7 @@ const RADIATION_SEARCH: f32 = 20000.0;
 /// or worldspace [design, #2756: Jean-Baptiste's "(0, 0, 0)", logged while he was in
 /// Freeside, read as a goal looked for in his own worldspace; it is his marker's place in
 /// FreesideSilverRush, the data's own].
-fn why_unreachable(game: &Game, nav: &NavGraph, from: Place, to: Place, params: &PathParams, e: &PathError, kept_out: &[u32]) -> (String, Vec<u32>) {
+pub(crate) fn why_unreachable(game: &Game, nav: &NavGraph, from: Place, to: Place, params: &PathParams, e: &PathError, kept_out: &[u32]) -> (String, Vec<u32>) {
     let mut why = e.to_string();
     if let PathError::NoTriangle { which, .. } = e {
         let space = if *which == "start" { from.space } else { to.space };
@@ -563,6 +563,9 @@ pub enum AiEvent {
     /// A Find package with Allow Buying: it bought one `item` from `vendor` for `price`
     /// caps (`crate::errand`).
     Bought { package: FormId, vendor: FormId, item: FormId, price: u32 },
+    /// A Find package: no way to `object`, which it looks for, and so passes over; `why` as
+    /// for [`AiEvent::Unreachable`] (#9338: only "finds nothing more" was said).
+    FindNoWay { package: FormId, object: FormId, why: String },
     /// A Find package: nothing (more) to find; `found` so far.
     NothingFound { package: FormId, found: u32 },
     /// A Use Item At package: it uses `thing` (furniture, or stands at it), or stays at
