@@ -647,20 +647,24 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
 - **The world.** Projectiles fly against the physics world (`PhysView`):
   - rays skip the player's capsule and the layers the character passes;
   - actor hit volumes (§7) report the actor;
-  - small-transparent colliders are the layers TRANSPARENT_SMALL and
-    TRANSPARENT_SMALL_ANIM.
+  - shots pass TRANSPARENT_SMALL (26) whatever the projectile: the wire of a barbed wire
+    wall, for the 9mm, 10mm and laser pistols [observed: capture `p50g_ncrcf_shots_9781`,
+    #9781]; other meshes of the layer (yuccas, chain-link fence ends) and thrown or slow
+    projectiles the same [hypothesis]. TRANSPARENT_SMALL_ANIM (28, gate leaves) stops a
+    projectile without the flag below [hypothesis].
   - **The plain Transparent layer (3) lets every shot through** (issue #2340): the
     original's Transparent is a layer where "nothing can pass through except
     projectiles", and Transparent Small is the same except that only projectiles with
     the Pass Through Small Transparent flag pass it [documented: GECK wiki "Collision
     layer", TRANSPARENT and TRANSPARENT SMALL]. So `layers::shot_ignores` holds
-    TRANSPARENT (characters still stop on it), and the small-transparent layers stay
-    under the projectile flag above. The same filter serves the aim ray, VATS mode's line
-    of fire and aim assist, so those pass layer 3 too. A melee swing's rays do not: the
+    TRANSPARENT (characters still stop on it), and TRANSPARENT_SMALL since #9781, where the
+    wiki's line does not hold; only the animated layer is left to the projectile flag. The
+    same filter serves the aim ray, VATS mode's line
+    of fire and aim assist, so those pass layers 3 and 26 too. A melee swing's rays do not: the
     exception is for projectiles, so the player's blows (the fan, the reach across the
     ground, VATS mode's straight blow and the look ahead for an impact) take
     `layers::melee_ignores`, the character's layers and invisible walls as before, and
-    stop on layer 3 (`PhysView::for_melee`). NPC blows land by reach and facing, with no
+    stop on layers 3 and 26 (`PhysView::for_melee`). NPC blows land by reach and facing, with no
     ray through the world, so they are unchanged. Blast cover lines already passed layer 3,
     and so does sight (`detection.rs` `see_through`; the same wiki line: actors see
     through it). Whether the original lets a 9mm through a layer-3 chain link is observer
@@ -2308,8 +2312,12 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
     more on this card), in DAM and in DPS.
     DPS rises by a little less for the pistol (55 to 67, 1.22), as it would with the
     critical's share left as it is [hypothesis]. The card follows the
-    perk at once, with the Pip-Boy open. NVForever's card leaves perks out
-    (`pipboy::items::card_damage`), while its shots count them.
+    perk at once, with the Pip-Boy open. NVForever's card counts them by the shots' own rule
+    (`combat::card_perks`, which is `hit_perks` with no target; `pipboy::items::card_damage`):
+    in DAM, and in DPS but for the critical's share. An entry with a condition on the
+    target does not count, as a card has none to answer it [hypothesis]. The barter and
+    container cards show the same figures. The repair list's have a rule of their own, with
+    neither skill nor perks (repair.md), and so do the mod menu's and the weapon wheel's.
   - An NPC's weapons and armour start at the condition its leveled lists give them:
     the COED after an LVLO (the CondNV… lists, e.g. CondNVServiceRiflelLoot: a Service
     Rifle at 30 to 60 %) [documented: GECK wiki Container, "Health %"; observed: the
