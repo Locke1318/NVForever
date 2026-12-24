@@ -3,9 +3,10 @@
 //! reads them from a thread of its own when no frame has been drawn for a while. Tested there:
 //! this crate's own tests are not run.
 //!
-//! A [`Stage`] is one store, a set of [`Sets`] one atomic or, a [`Spot`] two atomic additions; nothing is read, timed or
+//! A [`Stage`] is one store, a set of [`Sets`] two atomic ors, a [`Spot`] two atomic additions; nothing is read, timed or
 //! kept while frames come. The names are fixed texts, so nothing of the player's is in them.
 
+use alloc::{vec, vec::Vec};
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU8, Ordering::Relaxed};
 
 /// A call that can take long, and how many threads are in it now.
@@ -83,46 +84,56 @@ pub mod main_stage {
     pub const EVENTS: u8 = 10;
 }
 
-/// How far the render thread is with its frame: which sets of its schedule are finished. The
-/// sets are ordered only where two systems touch the same data (`chain_weak`), so there is no
-/// one set being run, and a mark between two would order them. A mark after a set, which
-/// nothing waits for, leaves the schedule as it is; the first set not finished is named.
+/// Which sets of the render thread's schedule are open: begun, and not seen to end. The sets
+/// are ordered only where two systems touch the same data (`chain_weak`), so several are open
+/// at once, and which of them holds the frame up is not known from this: a system of a later
+/// set can run while an earlier set waits for it (an exclusive system waits for every running
+/// one). An end is seen by a system after the set, which nothing waits for and which can come
+/// late for the same reason.
 pub struct Sets {
     names: &'static [&'static str],
-    done: AtomicU16,
+    begun: AtomicU16,
+    ended: AtomicU16,
 }
 
-/// The bit that says no frame is being rendered.
+/// The bit of `ended` that says no frame is being rendered.
 const IDLE: u16 = 1 << 15;
 
 impl Sets {
     /// At most 15 names, in the schedule's order.
     pub const fn new(names: &'static [&'static str]) -> Self {
-        Self { names, done: AtomicU16::new(IDLE) }
+        Self { names, begun: AtomicU16::new(0), ended: AtomicU16::new(IDLE) }
     }
 
-    pub fn begin(&self) {
-        self.done.store(0, Relaxed);
+    pub fn begin_frame(&self) {
+        self.begun.store(0, Relaxed);
+        self.ended.store(0, Relaxed);
     }
 
-    pub fn finish(&self, set: u8) {
-        self.done.fetch_or(1 << set, Relaxed);
+    pub fn end_frame(&self) {
+        self.ended.store(IDLE, Relaxed);
     }
 
-    pub fn end(&self) {
-        self.done.store(IDLE, Relaxed);
+    pub fn begin(&self, set: u8) {
+        self.begun.fetch_or(1 << set, Relaxed);
+    }
+
+    pub fn end(&self, set: u8) {
+        self.ended.fetch_or(1 << set, Relaxed);
     }
 
     pub fn names(&self) -> &'static [&'static str] {
         self.names
     }
 
-    pub fn name(&self) -> &'static str {
-        let done = self.done.load(Relaxed);
-        if done & IDLE != 0 {
-            return "waiting for the main thread";
+    /// The sets open now, or why there is none.
+    pub fn open(&self) -> Vec<&'static str> {
+        let (begun, ended) = (self.begun.load(Relaxed), self.ended.load(Relaxed));
+        if ended & IDLE != 0 {
+            return vec!["none, waiting for the main thread"];
         }
-        self.names.iter().enumerate().find(|(i, _)| done & (1 << i) == 0).map_or("its frame's end", |(_, name)| *name)
+        let open: Vec<_> = self.names.iter().enumerate().filter(|(i, _)| begun & !ended & (1 << i) != 0).map(|(_, name)| *name).collect();
+        if open.is_empty() { vec!["none"] } else { open }
     }
 }
 
@@ -144,6 +155,8 @@ pub static MAIN: Stage = Stage::new(&[
 /// marks): the names say what they do.
 pub static RENDER: Sets = Sets::new(&["ExtractCommands", "PrepareAssets", "CreateViews", "Specialize", "PrepareViews", "Queue", "PhaseSort", "Prepare", "Render", "Cleanup"]);
 
+/// The render graph recorded and submitted (`render_system`, which runs alone).
+pub static DRAWING: Spot = Spot::new("recording the frame");
 /// The render thread waits for a pipeline (`PipelineCache::block_on_render_pipeline`).
 pub static PIPELINE_WAIT: Spot = Spot::new("a frame held for a pipeline");
 /// Pipelines asked for and not ready, those being compiled among them.
@@ -156,4 +169,4 @@ pub static SUBMIT: Spot = Spot::new("submitting to the GPU");
 pub static SCREENSHOT: Spot = Spot::new("screenshot readback");
 
 /// The spots of this crate.
-pub static SPOTS: [&Spot; 7] = [&PIPELINE_WAIT, &PIPELINES_ASKED, &PIPELINES_COMPILING, &ACQUIRE, &PRESENT, &SUBMIT, &SCREENSHOT];
+pub static SPOTS: [&Spot; 8] = [&DRAWING, &PIPELINE_WAIT, &PIPELINES_ASKED, &PIPELINES_COMPILING, &ACQUIRE, &PRESENT, &SUBMIT, &SCREENSHOT];

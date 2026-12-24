@@ -288,7 +288,8 @@ tells them apart is the process's exit code, which only another process can read
     `stall: frames again after N s`.
   - A second line beside each of the two says what the game was in (#9254) [design]: while no
     frame has come for a second, the thread looks every half second at the part of the frame
-    the main and the render thread are in and at the calls under way that can hold a frame up
+    the main thread is in, at the sets of the render schedule that are open (begun and not
+    seen to end; more than one can be, and the frame is held by one of them) and at the calls under way that can hold a frame up
     (a pipeline waited for or compiling, the window's image, a submission, a present, a
     screenshot's readback, a save, settings or pipeline cache file, the driver's pipeline
     cache, the ray-traced window's build, the report form's parts), and counts the looks that

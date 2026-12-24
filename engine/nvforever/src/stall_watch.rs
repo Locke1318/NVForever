@@ -39,12 +39,15 @@
 //! the one that says its end, tells how many of the looks found each:
 //!
 //! `stall: in 18 looks over 9.0 s: main thread: waiting for the render thread 18; render
-//! thread: PrepareViews 18; under way: pipelines not ready 18 (up to 5), …; processor s: main
+//! thread, sets open: PrepareViews 18; under way: pipelines not ready 18 (up to 5), …; processor s: main
 //! 0.0, render 0.0, pipelines 16.2; files read 0 (0 MB), 0 under way; process private …`
 //!
 //! How to read it: a thread that used no processor time was waiting, one that used about the
-//! whole time was working. The render thread is named by the first set of its schedule that
-//! is not finished. The names are fixed texts: no path, no name and nothing typed is in it.
+//! whole time was working. A set of the render schedule is open from its
+//! first system's start until a system after it has seen its end. Several can be open at once,
+//! as the sets are ordered only where they share data, and one may be open because it waits
+//! for a system of another: the frame is held by one of those named, not surely by the first.
+//! The names are fixed texts: no path, no name and nothing typed is in it.
 //! While frames come it costs a dozen atomic stores a frame; the processor times and the
 //! memory are read only in a stall, by this thread.
 //!
@@ -136,7 +139,7 @@ impl Watch {
 /// One look at the threads.
 struct Look {
     main: &'static str,
-    render: &'static str,
+    render: Vec<&'static str>,
     /// The spots somebody is in, with how many are.
     under_way: Vec<(&'static str, u32)>,
 }
@@ -144,7 +147,7 @@ struct Look {
 impl Look {
     fn now() -> Look {
         let spots = nvf_waits::SPOTS.iter().chain(&nvf_play::waits::SPOTS);
-        Look { main: MAIN.name(), render: RENDER.name(), under_way: under_way(spots) }
+        Look { main: MAIN.name(), render: RENDER.open(), under_way: under_way(spots) }
     }
 }
 
@@ -203,7 +206,9 @@ impl Looks {
     fn add(&mut self, look: Look) {
         self.looks += 1;
         self.main.add(look.main, 1);
-        self.render.add(look.render, 1);
+        for set in look.render {
+            self.render.add(set, 1);
+        }
         for (name, inside) in look.under_way {
             self.under_way.add(name, inside);
         }
@@ -213,7 +218,7 @@ impl Looks {
         let cpu = self.threads.as_ref().zip(threads_cpu()).map_or_else(|| "unknown".to_string(), |(before, after)| threads_secs(before, &after));
         let files = fnv_vfs::read_stats().since(&self.files);
         format!(
-            "stall: in {} looks over {:.1} s: main thread: {}; render thread: {}; under way: {}; processor s: {cpu}; files read {} ({} MB), {} under way; {}",
+            "stall: in {} looks over {:.1} s: main thread: {}; render thread, sets open: {}; under way: {}; processor s: {cpu}; files read {} ({} MB), {} under way; {}",
             self.looks,
             now.duration_since(self.since).as_secs_f32(),
             self.main,
@@ -277,8 +282,9 @@ const RENDER_SETS: [RenderSystems; 10] = {
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 struct Entered(u8);
 
-/// The marks the watch reads: a schedule of one store before each main schedule, and after
-/// each set of the render schedule a system nothing waits for (`nvf_waits::Sets`).
+/// The marks the watch reads: a schedule of one store before each main schedule, and for each
+/// set of the render schedule a condition as it begins and after it a system nothing waits
+/// for (`nvf_waits::Sets`).
 pub fn plugin(app: &mut App) {
     fn before(app: &mut App, schedule: impl ScheduleLabel, stage: u8) {
         let mut mark = Schedule::new(Entered(stage));
@@ -296,7 +302,17 @@ pub fn plugin(app: &mut App) {
     before(app, Last, main_stage::LAST);
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
     for (i, set) in RENDER_SETS.into_iter().enumerate() {
-        render.add_systems(Render, (move || RENDER.finish(i as u8)).after_ignore_deferred(set));
+        let i = i as u8;
+        // A set's conditions are asked once a frame, as its first system is about to run, and
+        // one that reads nothing orders nothing.
+        render.configure_sets(
+            Render,
+            set.clone().run_if(move || {
+                RENDER.begin(i);
+                true
+            }),
+        );
+        render.add_systems(Render, (move || RENDER.end(i)).after_ignore_deferred(set));
     }
     if let Some((after, length, true)) = test_stall() {
         let mut first: Option<Instant> = None;
@@ -410,10 +426,10 @@ mod tests {
         assert_eq!(under_way([&COMPILING, &NOBODY].iter()), []);
         for (i, main) in ["Update", "waiting", "waiting"].into_iter().enumerate() {
             let _inside: Vec<_> = (0..i).map(|_| COMPILING.enter()).collect();
-            l.add(Look { main, render: "Prepare", under_way: under_way([&COMPILING, &NOBODY].iter()) });
+            l.add(Look { main, render: vec!["PrepareAssets", "Prepare"], under_way: under_way([&COMPILING, &NOBODY].iter()) });
         }
         let line = l.line(start + Duration::from_secs(9));
-        let head = "stall: in 3 looks over 9.0 s: main thread: Update 1, waiting 2; render thread: Prepare 3; under way: compiling 2 (up to 2); processor s: ";
+        let head = "stall: in 3 looks over 9.0 s: main thread: Update 1, waiting 2; render thread, sets open: PrepareAssets 3, Prepare 3; under way: compiling 2 (up to 2); processor s: ";
         assert!(line.starts_with(head), "{line}");
         assert!(line.contains("; files read ") && line.contains("process private"), "{line}");
         assert_eq!(Tally::default().to_string(), "nothing");
@@ -482,19 +498,56 @@ mod tests {
     }
 
     #[test]
-    fn the_first_set_not_finished_is_named_whatever_order_they_end_in() {
+    fn every_set_begun_and_not_ended_is_open() {
         static SETS: nvf_waits::Sets = nvf_waits::Sets::new(&["a", "b", "c"]);
-        assert_eq!(SETS.name(), "waiting for the main thread");
-        SETS.begin();
-        assert_eq!(SETS.name(), "a");
-        SETS.finish(1);
-        assert_eq!(SETS.name(), "a", "b ended first");
-        SETS.finish(0);
-        assert_eq!(SETS.name(), "c");
-        SETS.finish(2);
-        assert_eq!(SETS.name(), "its frame's end");
-        SETS.end();
-        assert_eq!(SETS.name(), "waiting for the main thread");
+        assert_eq!(SETS.open(), ["none, waiting for the main thread"]);
+        SETS.begin_frame();
+        assert_eq!(SETS.open(), ["none"]);
+        SETS.begin(2);
+        SETS.begin(0);
+        assert_eq!(SETS.open(), ["a", "c"], "b has not begun");
+        SETS.end(0);
+        assert_eq!(SETS.open(), ["c"]);
+        SETS.end_frame();
+        assert_eq!(SETS.open(), ["none, waiting for the main thread"]);
+    }
+
+    /// A system of Prepare that touches no data starts with the frame, and an exclusive system
+    /// of PrepareAssets waits for it: the first set not ended is not the one that holds the
+    /// frame up. Both are open, and a set that has not begun is not.
+    #[test]
+    fn a_render_system_that_holds_the_frame_has_its_set_named() {
+        use bevy::ecs::schedule::MultiThreadedExecutor;
+        use std::sync::mpsc;
+        bevy::tasks::ComputeTaskPool::get_or_init(|| bevy::tasks::TaskPoolBuilder::new().num_threads(4).build());
+        let mut app = App::new();
+        let mut render = SubApp::new();
+        let mut schedule = Render::base_schedule();
+        schedule.set_executor(MultiThreadedExecutor::new());
+        render.add_schedule(schedule);
+        let (seen, open) = mpsc::channel();
+        let seen = std::sync::Mutex::new(seen);
+        render.add_systems(
+            Render,
+            (
+                (move || {
+                    std::thread::sleep(Duration::from_millis(200));
+                    seen.lock().unwrap().send(RENDER.open()).unwrap();
+                })
+                .in_set(RenderSystems::Prepare),
+                (|_: &mut World| {}).in_set(RenderSystems::PrepareAssets),
+                (|_: &mut World| {}).in_set(RenderSystems::Render),
+            ),
+        );
+        app.insert_sub_app(RenderApp, render);
+        plugin(&mut app);
+        RENDER.begin_frame();
+        app.sub_app_mut(RenderApp).world_mut().run_schedule(Render);
+        let open = open.recv().unwrap();
+        assert!(open.contains(&"Prepare"), "{open:?}");
+        assert!(!open.contains(&"Render"), "it has not begun: {open:?}");
+        assert_eq!(RENDER.open(), ["none"], "every set that began has ended");
+        RENDER.end_frame();
     }
 
     #[test]

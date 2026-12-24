@@ -91,6 +91,7 @@ pub fn render_system(
     #[cfg(feature = "trace")]
     let _span = info_span!("main_render_schedule").entered();
 
+    let _drawing = crate::nvf_waits::DRAWING.enter();
     world.run_schedule(RenderGraph);
 
     {
