@@ -271,6 +271,9 @@ const GOAL_REPLANS: usize = 4;
 const GOAL_SIDE_CAP: usize = 16_384;
 /// A load door by its triangle and place in that triangle's list (`NavGraph::doors`).
 type LoadDoor = (u32, usize);
+/// The legs one search has walked, by the door each starts from (`None`: the start) and
+/// the one it goes to ([`NONE`]: the goal): its triangles, or `None` when not found.
+type WalkedLegs = HashMap<(Option<LoadDoor>, LoadDoor), Option<Vec<(u32, Via)>>>;
 
 /// How many times the straight-line distance counts in the second search of a leg that ran
 /// into its budget (`NavGraph::search_leg`) [design, #9493]: enough that water an actor is
@@ -822,7 +825,7 @@ impl NavGraph {
             // - a leg to a door: that door, and with no route left so, the doors those legs
             //   came in by instead.
             // A leg searched once keeps its result.
-            let mut walked: HashMap<(Option<LoadDoor>, LoadDoor), Option<Vec<(u32, Via)>>> = HashMap::new();
+            let mut walked = WalkedLegs::new();
             let mut excluded: Vec<LoadDoor> = Vec::new();
             let mut entries: Vec<LoadDoor> = Vec::new();
             let (mut tries, mut last_tries, mut by_entry) = (0, 0, false);
