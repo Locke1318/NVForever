@@ -6,7 +6,7 @@
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::awareness::{Cause, State, Timers};
-use fnv_game::detection::{Band, Detection, SneakState};
+use fnv_game::detection::{Band, Detection, Pair, Settings, Situation, SneakState};
 use fnv_game::experience::hunters;
 use fnv_game::game::{Game, GameConfig};
 use fnv_game::GameData;
@@ -205,4 +205,77 @@ fn a_fight_with_the_companion_counts_for_the_players_enemies_only() {
     // The raider's foe is no companion any more: not the player's fight.
     g.extra.entry(COMPANION).or_default().teammate = false;
     assert!(!g.in_players_fight(FIRST));
+}
+
+/// How a raider of Perception 5 measures the player in plain daylight `distance` units off.
+fn measured(cloaked: bool, sit: Situation) -> Detection {
+    let sit = Situation { exterior: true, line_of_sight: true, in_view: true, light: 100.0, ..sit };
+    Settings::default().evaluate(&Pair { target_invisible: cloaked, target_sneak: 60.0, ..Pair::default() }, &sit)
+}
+
+/// The raider measures the player for `secs` seconds, a round every quarter of a second.
+fn watches(g: &mut Game, det: &Detection, secs: f64) {
+    let until = g.time + secs;
+    while g.time < until {
+        g.time += 0.25;
+        g.detection.record(FIRST, PLAYER, *det, g.time);
+        g.observe_threat(FIRST, PLAYER, det, [100.0, 0.0, 0.0]);
+        g.settle_awareness();
+        g.raise_alarms(&BTreeMap::from([(FIRST, [300.0, 0.0, 0.0]), (SECOND, [600.0, 0.0, 0.0])]));
+        g.awareness.take_changes();
+    }
+}
+
+/// #9149, the trials in the original with one hostile: without a Stealth Boy a fight at
+/// once; with one on, standing still or sneaking is hidden from it, and running is detected
+/// without a fight.
+#[test]
+fn a_hostile_takes_no_notice_of_a_cloaked_player() {
+    let f = fixture();
+    let sneaking = |distance| Situation { distance, sneaking: true, ..Default::default() };
+    let still = |distance| Situation { distance, ..Default::default() };
+    let running = |distance| Situation { distance, moving: true, running: true, ..Default::default() };
+    for sit in [still(300.0), still(600.0), still(1200.0), sneaking(600.0)] {
+        let mut g = game(&f);
+        watches(&mut g, &measured(false, sit), 0.25);
+        assert_eq!(g.awareness.state(FIRST), State::Combat, "no Stealth Boy, {sit:?}");
+    }
+    for sit in [still(1200.0), still(600.0), still(170.0), sneaking(600.0), sneaking(100.0)] {
+        let mut g = game(&f);
+        let det = measured(true, sit);
+        assert_ne!(det.band, Band::Detected, "{sit:?}: {det:?}");
+        watches(&mut g, &det, 7.0);
+        assert_eq!(g.awareness.state(FIRST), State::Normal, "{sit:?}");
+        assert_eq!(g.awareness.state(SECOND), State::Normal, "{sit:?}: nobody called");
+        assert_eq!(g.player_sneak_state().0, SneakState::Hidden, "{sit:?}");
+    }
+    let mut g = game(&f);
+    let det = measured(true, running(600.0));
+    assert_eq!(det.band, Band::Detected, "{det:?}");
+    watches(&mut g, &det, 4.0);
+    assert_eq!(g.awareness.state(FIRST), State::Normal);
+    assert_eq!(g.player_sneak_state(), (SneakState::Detected, Some(FIRST)));
+}
+
+/// #9149: the cloak hides nothing from one that has a reason to look: its shot is heard, it
+/// hurt the raider, or the raider is fighting already.
+#[test]
+fn a_cloaked_player_that_gave_itself_away_is_searched_for_and_fought() {
+    let f = fixture();
+    let running = Situation { distance: 300.0, moving: true, running: true, ..Default::default() };
+    // A shot, measured with the pair.
+    let mut g = game(&f);
+    watches(&mut g, &measured(true, Situation { action_sound: 100.0, ..running }), 0.25);
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+    // Hurt: Alert, and in Combat once its steps are heard.
+    let mut g = game(&f);
+    assert!(g.hurt_by(FIRST, PLAYER, [100.0, 0.0, 0.0]));
+    watches(&mut g, &measured(true, running), 0.25);
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+    // Searching already when the cloak goes on: it still half-notices the player near by.
+    let mut g = game(&f);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Noticed)]);
+    assert_eq!(g.awareness.state(FIRST), State::Alert);
+    watches(&mut g, &measured(true, Situation { distance: 170.0, ..Default::default() }), 1.0);
+    assert_eq!(g.player_sneak_state(), (SneakState::Caution, Some(FIRST)));
 }
