@@ -323,7 +323,7 @@ fn register_picture_rows(app: &mut App) {
                 key: "sun-shadows",
                 group: GROUP_PICTURE,
                 label: "Sun shadows",
-                note: "The sun's shadows: Off, Performance (cheaper outdoors; moving shadows update at half the frame rate) or Quality. The original casts none from the world.",
+                note: "The sun's shadows: Off, Performance (cheaper outdoors; far moving shadows update less often) or Quality. The original casts none from the world.",
                 // `--shadow-distance` as the note named it ("out to"), not a part of it: kept so a
                 // test run's switches keep the row as before [design].
                 switches: "--shadow-distance, --sun-shadows, --no-sun-shadows",
