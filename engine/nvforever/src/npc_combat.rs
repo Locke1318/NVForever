@@ -1684,8 +1684,8 @@ pub fn engage(arm_reach: Option<f32>, gun: Option<GunReach>) -> (f32, f32) {
     }
 }
 
-/// A flame that never gets a shot off on the way to a target its bearer can reach: it
-/// reaches no further than such a creature starts shots from
+/// A flame that never gets a shot off on the way to a target its bearer can reach: it (the
+/// shorter of its Max Range and its projectile's range) reaches no further than such a creature starts shots from
 /// (`fnv_combat::body_weapon::MELEE_FIRST_WITHIN`, #9836).
 pub fn short_flame(gun: GunReach) -> bool {
     gun.flame && gun.fire_limit().is_some_and(|r| r <= fnv_combat::body_weapon::MELEE_FIRST_WITHIN)
@@ -4917,6 +4917,8 @@ mod tests {
         // Only a flame, and only one shorter than the distance shots are started from.
         let reaching = |r: f32, flame: bool| short_flame(GunReach { flame, ..gun_reach(r, 1.0, 10_000.0, 0.0) });
         assert_eq!((reaching(700.0, true), reaching(800.0, true), reaching(700.0, false)), (true, false, false));
+        // By the shorter of its Max Range and its projectile's range.
+        assert!(short_flame(GunReach { flame: true, ..gun_reach(5000.0, 1.0, 600.0, 0.0) }));
         let spit = gun_reach(600.0, 1.0, 10_000.0, 0.0);
         assert_eq!(fire_closing_in(Some(spit), Some(own), false), None);
         // ... unless its combat style puts melee first (Melee Only, #9851).

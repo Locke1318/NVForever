@@ -809,6 +809,32 @@ searches, and fights when it detects the foe. An alarm passed on by an ally is n
 on again. This is in addition to §10.3 (an ally that sees a fight joins it). Log:
 `combat group: A alarms B about C (noticed it | started fighting)`, `… sends no alarm …`.
 
+**What the original does when the first fighter dies** [observed: capture jobs
+`p52d_sneak_group_9443` and `p52j_sneak_group_late_9443`, 2026-12-24, save nvfairport, #9443].
+Three Powder Gangers (0x0016BA69) on open ground by day, the player sneaking in view of
+all three: one 450 units off facing the player, two behind it facing away, 790 or 1,520
+units off. The first detects the player and starts fighting; it is then killed with a
+silenced pistol. One run each; `IsInCombat`, `IsCombatTarget player`, `GetDetected player`
+of each and the word on the screen or `GetPCDetectionState`, two to ten times a second.
+
+| The first dies after | The other two | The sneak word |
+|---|---|---|
+| 0.4 s, others 1,520 off | detect the player but do not fight; come nearer; fight from about 20 s on, near the player | [DETECTED] until then, then [DANGER] |
+| 0.4 s, others 790 off | detect the player for 5 s, then lose them and wander off; one fights after about 60 s | [DETECTED], then [HIDDEN], later [DANGER] |
+| 1.4 s, others 790 off, not yet in the fight | the same, not back within 40 s | [DANGER], then [DETECTED], then [HIDDEN] |
+| 1.8 s, others 1,520 off, in the fight since 1.1 and 1.5 s | fight on to the end of the run, 40 s | [DANGER] throughout |
+| 5.8 s, others 790 or 1,520 off, in the fight | the same | [DANGER] throughout |
+| not at all | in the fight about 2 s after it began | [DANGER] |
+
+- **Comrades join the fight itself, 1 to 2 s after the first one starts it**, once they detect
+  the player too, and stay in it whether or not that one lives.
+- **A death alone starts no fight**: killed before they have joined, the first one takes the
+  fight with it, though they detect the player at that moment.
+- After the kill the word was never [CAUTION], which showed only for the first 0.2 to 0.5 s
+  of a fight.
+
+Not checked: comrades with no sight of the player, and a group indoors.
+
 ### 12.4 NPC against NPC [design on the wiki's Friendly Fire rules]
 
 - A hit by another actor goes to `Game::attacked_by_actor`: a victim that would not
@@ -2216,6 +2242,12 @@ bloatfly and protectron folders also keep stance clips there.
   `fCombatDistanceMin`, is unused and much shorter [documented: GECK wiki Unused Game
   Settings; Complete List of GameSettings]. That it holds for every creature with a short
   flame, not only the fire gecko, is a [hypothesis] too.
+  "Reaches" is the shorter of the weapon's Max Range (times the style's multiplier) and its
+  projectile's range, the distance a flame fires within (§16): Gojira's
+  `NVGojiraFlame2HL`, whose Max Range is far longer than its projectile's, counts as short.
+  Not measured: Old World Blues' roboscorpions with a small laser stinger
+  (`CSRoboScorpionMelee`, `CSRoboScorpionSuicide`), Melee Only too, which by this rule fire
+  from afar on their way in [hypothesis].
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the
@@ -2257,6 +2289,29 @@ bloatfly and protectron folders also keep stance clips there.
   (`fnv_combat::body_weapon::has_magazine`) [design, #2739; observer check 221]. Before, a
   sentry bot's missile launcher fired every 0.63 s; now every 0.967 s (`2hlattackleft.kf`
   `a:R`), still without reloads (its folder has no reload clip).
+
+**What the original does under Melee Only** (the first runs; the rule built on these and
+the later ones: "On the way in", above) [observed: capture job
+`p52g_melee_only_9851`, 2026-12-24, save nvfairport, one creature at a time on open
+ground, the player standing in god mode, one run each; #9851]: `NVCrLakelurk` and
+`VCrTier2CentaurMed`, whose combat styles (0x0014F451, 0x0003A37D) are Melee Only, **do use
+their ranged body weapons**. A shot is counted by the fire event and a projectile by its
+impact; a Mister Gutsy was the control.
+
+| The fight begins at | Lakelurk (`LakelurkSonic2HL`) | Centaur (`CentaurSpitMissile`) |
+|---|---|---|
+| 300 and 600 units | changes to its other weapon first, closes in; no shot | the same |
+| 1,000 | one shot from about 920, closes in, changes at about 690 | one from about 720, changes at about 440 |
+| 2,000 | three shots, from about 1,920, 1,330 and 770; changes at about 420 | five, from about 1,700 to 860; changes at about 360 |
+| about 690 in the open, the player on a boxcar it cannot climb | takes up its other weapon, then the ranged one again after about 5 s and fires on: 7 shots in 16 s, creeping in to about 510 | the same: 11 shots in 20 s, without a step |
+| about 450, under the same boxcar, no line of sight | keeps the ranged weapon, goes to its foot and stands there; nothing in 27 s | the same |
+
+- With the ranged weapon in use both keep coming when the way is open; neither stops to
+  shoot from a distance. The weapon in use at the start is the ranged one.
+- So Melee Only keeps neither from a ranged body weapon; it reads as a preference for
+  melee once near enough [hypothesis]. The distance of the change was not the same twice,
+  and the other weapon was only seen to be another than the ranged one (their second
+  carried weapon, by the records [hypothesis]).
 
 **Not built**: VATS targeting of a body weapon; the original's own switching rule (a
 capture of a Mister Gutsy at several distances would settle it); the protectron's and
