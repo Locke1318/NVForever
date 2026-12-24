@@ -1927,6 +1927,18 @@ way]. Per actor [observed: `fnvtool ai show`, `nav path`, `nav graph`, `esm deco
   report says "no door at all joins the two places".
 - A door that opens in place and is not in the world bars nothing and gets no stop
   (navmesh.md).
+- **A follower's round trip through a door** (`Ai::follow_passed`, #9509) [design]. A way
+  after a moving target is planned again as it moves, and two plans need not agree: with
+  the target seen on one part of a cell's navmesh the way can lead out by a load door, and
+  from beyond that door, with the target on another part, straight back. One path never
+  does this. A follower that went through a load door and came straight back by the door
+  beyond it, its target in the first space all the while, leaves that door out of its ways
+  there until the target leaves the space ("went through load door … and came straight
+  back"). Without another way it stands and tries again (#7047 above). A new way planned on
+  the go that takes other load doors is logged as the first way is; before, the log had
+  only the first way's count ("0 doors") for a walk that then went through one.
+  [hypothesis] Why two plans disagree in the Citadel's A Ring (Tale of Two Wastelands) has
+  not been read from its navmesh.
 - **A genuinely unreachable place** [hypothesis: the original's handling is not
   documented; docs/design/actor-behaviour.md, "No way there"]: as before, the package is
   set aside for a game hour and the actor takes the next valid package of its list (§11
