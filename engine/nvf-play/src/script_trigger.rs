@@ -1162,6 +1162,34 @@ mod tests {
             assert_eq!(rt.triggers.left, 1);
         }
 
+        /// #9861: one already standing in a trigger as its cell loads (a save of the radio
+        /// ranger at the gate) enters it on the first frame, once; a disabled one does not,
+        /// and an actor both placed in the cell and with a state there is listed once.
+        #[test]
+        fn an_npc_without_a_script_standing_in_a_trigger_as_its_cell_loads_enters_it() {
+            let far = Capsule { feet: [0.0, 5000.0, 0.0], radius: 22.0, height: 128.0 };
+            let pair = (TRIG_REF, NO_SCRIPT_REF);
+            for disabled in [false, true] {
+                let (mut state, mut sim, play, phys) = build_harness();
+                let rt = state.rt.as_mut().unwrap();
+                with_world(rt, &mut sim, |rt| {
+                    rt.game.set_actor_place(NO_SCRIPT_REF, Some(CELL_A), TRIG_AT, 0.0).unwrap();
+                    rt.game.set_actor_place(NPC_REF, Some(CELL_A), TRIG_AT, 0.0).unwrap();
+                    if disabled {
+                        rt.game.world.set_enabled(NO_SCRIPT_REF, false).unwrap();
+                    }
+                    let listed = actors(rt, &phys, far);
+                    assert_eq!(listed.iter().filter(|(a, _)| *a == NPC_REF).count(), 1, "placed there and with a state there: once");
+                });
+                let before = rt.triggers.entered;
+                for _ in 0..3 {
+                    with_world(rt, &mut sim, |rt| update(rt, &play, &phys, None, Some(far), false, &[]));
+                    assert_eq!(rt.triggers.inside.contains(&pair), !disabled);
+                }
+                assert_eq!(rt.triggers.entered, before + if disabled { 1 } else { 2 }, "each present one entered once");
+            }
+        }
+
         /// A co-op guest's stand-in counts for a trigger only while living: a downed one
         /// (`extra.dead`) lying inside a perk trigger does not set it off on the host, as
         /// `actors` skips any dead actor.
