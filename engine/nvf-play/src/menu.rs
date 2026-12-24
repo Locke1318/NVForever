@@ -545,7 +545,8 @@ pub(crate) fn open_menus(
             // One111's value vectors (ext-one111.md §3.1): the weapons' value at their condition.
             let value_vectors = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.one111_vectors(fnv_extender::nvse_one111::vector::VALUE)).unwrap_or_default();
             // Containers in its cell its Allow Sell factions own, or it owns and a script moved
-            // there (#6167); not its own still where they were placed.
+            // there (#6167); its own still where they were placed only when its merchant
+            // container is authored empty (#9608).
             let factions = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.allow_sell_factions(merchant)).unwrap_or_default();
             let also_from = model::owned_stock(&sim.world, merchant, stock, &factions);
             MenuModel::open_barter(&mut sim.world, merchant, stock, model::CAPS, skill, b.discount).and_then(|mut m| {

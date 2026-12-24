@@ -339,7 +339,7 @@ menus from their files: §8.
   Blake has 23, the merchant reference 0x000E6822 has 21 and Genaro (Freeside) 18;
   the other eight have one to four each.
 
-### 5.2 Containers an Allow Sell faction owns, or a script moved (#6167)
+### 5.2 Containers an Allow Sell faction owns, a script moved, or that are the shop's goods (#6167, #9608)
 
 - A FACT record's Allow Sell flag (DATA bit 0x200) means "vendors of the faction may
   sell items the faction owns" [documented: GECK Category:Factions;
@@ -374,16 +374,40 @@ menus from their files: §8.
     the plugin places it in, that is, moved there by a script [hypothesis: this is how
     the original reaches Mick's chest, which no Allow Sell faction owns while he lives].
     The cell now is the reference's saved state and the placed cell is the plugin's, so
-    this holds after a save and load.
+    this holds after a save and load; or
+  - owned by the merchant and still in its placed cell, when the CONT record of the
+    merchant's stock container lists no items (no CNTO) and the owned container's base has
+    the Respawns flag (#9608) [hypothesis: such a shop's goods can only be in what it owns;
+    the two conditions are what the data below tells apart, not a rule seen in the
+    original: observer check 9608-owned-goods-in-place]. What scripts or sales put in the
+    stock since does not count, and a merchant without a merchant container has no such
+    goods.
+    Accepted (owner decision 2026-12-22, #9622), Blake's boxes staying theft-only; which other
+    vendors the rule takes in is to be scanned in the game data before it is merged.
   - Rows of the same units are one row, with the stock's.
   - Buying takes the stock's units first, then these containers', then owned loose items.
   - What the player sells goes into the stock, and the caps are the stock's.
-- A container the merchant owns personally that is still where the plugin placed it is
+- The Sink Central Intelligence Unit is that last case [observed: `fnvtool esm decode` of
+  OldWorldBlues.esm, #9608, #9033]:
+  - Its merchant container `NVDLC03SinkVendorContainerREF` 0x0101543B has the base
+    `Footlocker01Empty` 0x0009874E, with no CNTO; scripts only add the upgrades to it.
+  - Its goods are in `NVDLC03SinkVendorOwnedContainerREF` 0x0100E30D (base
+    `NVDLC03SinkVendorContainer` 0x0100E30E, Respawns, 24 item entries), owned by its NPC_
+    0x0100F061, placed in The Sink and never moved.
+  - A script comment there says that vendors do not use the caps of owned containers, so
+    its authors expected the goods of one to be sold. That is evidence that the original
+    sells from an owned container in place, not of how far it goes.
+  - The goods come back as any respawning container's do: at the cell's reset, 72 hours
+    after the player left (simulation.md §3), not on the merchants' restock days, which
+    are for the containers XMRC names [hypothesis: for this container; the same check].
+- Any other container the merchant owns that is still where the plugin placed it is
   not sold from: taking from it stays a theft [hypothesis: maintainer decision
   2026-12-06 on #6193, until question 3 of observer check 6167-allow-sell-containers
   answers]. Blake's five stand boxes at the Crimson Caravan Company (owned by him, XOWN
   0x000F1863) are such containers [observed: smoke run of #6193 before the narrowing,
   `barter: 0x000F1866 also sells from 5 owned container(s)`]; he no longer sells them.
+  His merchant container `VendorContainerBlake` (CONT 0x000FD56C) lists goods of its own
+  [observed: fnvtool decode, #3350], so #9608's case leaves his boxes out.
 - [hypothesis] The reach is the merchant's cell, as for owned loose items (§5.1).
   Whether a vanilla shop's other owned containers count, and whether one in another cell
   does, is observer check `docs/handoff/observer-checks/6167-allow-sell-containers.md`.
