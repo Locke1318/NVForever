@@ -104,7 +104,7 @@ impl Dice {
 fn floors(seed: u64) -> NavGraph {
     const N: usize = 24;
     let mut dice = Dice(seed);
-    let space = |i: usize| if i % 3 == 0 { W } else { Space::Interior(0x70 + (i % 3) as u32) };
+    let space = |i: usize| if i.is_multiple_of(3) { W } else { Space::Interior(0x70 + (i % 3) as u32) };
     let spot = |i: usize| [i as f32 * 1000.0, 0.0];
     let mut z = Vec::new();
     let mut meshes: Vec<NavMeshRecord> = (0..N)
@@ -153,7 +153,7 @@ fn the_ledges_of_the_areas_met_give_the_same_ways_as_every_ledge() {
             (every.prune_after, pruned.prune_after) = (usize::MAX, 0);
             for a in 0..g.area_space.len() as u32 {
                 assert_eq!(*every.reach(a), *reached(&links, a), "seed {seed}, area {a}");
-                let mut into = pruned.into_area(a);
+                let mut into = pruned.leading_to(a);
                 into.sort_unstable();
                 into.dedup();
                 let mut want: Vec<u32> = links.iter().filter(|(_, to)| to.contains(&a)).map(|(&f, _)| f).collect();

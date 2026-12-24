@@ -99,7 +99,7 @@ impl<'a> Drops<'a> {
     }
 
     /// The areas one of these links leads from into `area`.
-    pub(crate) fn into_area(&self, area: u32) -> Vec<u32> {
+    pub(crate) fn leading_to(&self, area: u32) -> Vec<u32> {
         let links = self.graph.drop_door_links();
         let ups = links.ups_into.get(&area).filter(|_| self.p.ledges);
         self.open(links.downs_into.get(&area)).chain(self.open(ups)).map(|(t, _)| self.graph.area[t as usize]).collect()

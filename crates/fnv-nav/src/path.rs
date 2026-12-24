@@ -589,7 +589,7 @@ impl NavGraph {
                     pending.push_back(from);
                 }
             }
-            for from in drops.map(|d| d.into_area(area)).unwrap_or_default() {
+            for from in drops.map(|d| d.leading_to(area)).unwrap_or_default() {
                 if reachable.insert(from) {
                     pending.push_back(from);
                 }
