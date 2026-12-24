@@ -97,7 +97,8 @@ pub enum What {
     Limps { on: bool },
 }
 
-/// The last hit location [observed: the body part numbers of BPTD, 0 to 14].
+/// The last hit location, the weapon's (`BodyPart::location` in `fnv-combat`) [documented:
+/// xEdit wbBodyLocationEnum; GECK wiki GetHitLocation].
 pub const LOCATION_LAST: u8 = 14;
 
 impl What {
