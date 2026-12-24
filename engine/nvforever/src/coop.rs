@@ -3741,9 +3741,17 @@ fn share_npcs(
     // it is first posed, `act`): a guest's own stand-in, sent as an NPC, stood frozen where
     // it was first drawn.
     let players: HashSet<u32> = coop.peers.values().filter_map(|p| p.actor).map(|r| r.0).collect();
-    // The residents simulated round a guest away from the host and not drawn (`areas`).
-    let undrawn = match (residents.as_deref(), world.as_deref()) {
-        (Some(res), Some(world)) => res.simulated_undrawn(world, &streamer),
+    // The residents the host's AI moves, drawn or not, worked out once for all below.
+    let began = std::time::Instant::now();
+    let mut simulated = match (residents.as_deref(), world.as_deref()) {
+        (Some(res), Some(world)) => res.simulated_poses(world, &streamer, |_, _, _| true),
+        _ => Vec::new(),
+    };
+    coop.areas.poses_secs += began.elapsed().as_secs_f64();
+    // Those round a guest away from the host and not drawn (`areas`), as
+    // `Residents::simulated_undrawn` has them.
+    let undrawn: Vec<_> = match world.as_deref() {
+        Some(world) if !streamer.coop_areas.is_empty() => simulated.iter().filter(|u| !crate::residents::in_cells(world, &streamer, u.2, u.3)).copied().collect(),
         _ => Vec::new(),
     };
     if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
@@ -3769,11 +3777,8 @@ fn share_npcs(
     let read_health = time.elapsed_secs() - coop.repl.vitals_at >= HEALTH_EVERY;
     // Hurt at the last reading: a one that dies since still goes with Health 0.
     let was_hurt: HashSet<u32> = coop.repl.host_vitals.keys().copied().collect();
-    // The residents the host's AI moves, drawn or not (the undrawn ones are sent below).
-    let simulated = match (residents.as_deref(), world.as_deref()) {
-        (Some(res), Some(world)) => res.simulated_poses(world, &streamer, |r, _, _| r != FormId::PLAYER_REF.0 && !is_puppet(r) && !players.contains(&r)),
-        _ => Vec::new(),
-    };
+    // Sent below where they are not drawn: the players' own bodies are not.
+    simulated.retain(|u| u.0 != FormId::PLAYER_REF.0 && !is_puppet(u.0) && !players.contains(&u.0));
     if let (Some(rt), Some(sim)) = (script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim.as_deref_mut()) {
         let refs: Vec<u32> = actors.iter().map(|(v, ..)| v.0).filter(|r| !is_puppet(*r) && !players.contains(r)).chain(simulated.iter().map(|u| u.0)).collect();
         let others: Vec<FormId> = players.iter().map(|&p| FormId(p)).collect();
@@ -3830,7 +3835,7 @@ fn share_npcs(
     // were drawn with ([`follow_looks`]).
     let rolls = actor_world.as_deref().and_then(|w| w.rolls.lock().ok().map(|r| r.clone())).unwrap_or_default();
     let mut npcs = Vec::new();
-    let mut wear: Vec<(u32, Vec<u32>)> = Vec::new();
+    let being_put_on = residents.as_deref().map(|res| res.being_put_on()).unwrap_or_default();
     // Knocked down and lying here: the guests' copies lie too.
     let knocked = |r: u32| script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.knockout(FormId(r)).is_some_and(|k| k.lying()));
     // A knocked-down body lies and gets up as a `Dying` too (`knockouts.rs`): only the
@@ -3861,7 +3866,7 @@ fn share_npcs(
         // stood up 3.4 s late and was put 187 units on where the host had walked it
         // meanwhile) [observed: buckallobill, in game, FNV 1.4.0.525].
         // Drawn but not seated yet while it is put on at once: sent as on.
-        let (furniture, seated) = sent_furniture(on.map(|f| (f.furniture(), f.seated(), f.leaving())), residents.as_deref().and_then(|res| res.being_put_on(r)));
+        let (furniture, seated) = sent_furniture(on.map(|f| (f.furniture(), f.seated(), f.leaving())), being_put_on.get(&r).copied());
         flags |= if seated { npc_flag::SEATED } else { 0 };
         // Drawn here further on than last frame than any run goes (a guest
         // put the Dead Horses 153-160 units on with no pause in these states).
@@ -3900,11 +3905,6 @@ fn share_npcs(
                 .or_else(|| sim.as_deref().map(|s| space_of_ref(&s.world, FormId(r))))
                 .unwrap_or(0),
         });
-        // What it is drawn wearing and holding: each game rolls carried items from its
-        // own random numbers, so the guests dress their copies in this.
-        if let Some(d) = dressed {
-            wear.push((r, d.worn.iter().map(|i| i.0).chain(d.weapon.map(|w| w.0)).collect()));
-        }
     }
     // Where the host's AI has residents without a visual pose, including in newly
     // loaded cells before their bodies have spawned.
@@ -4003,7 +4003,6 @@ fn share_npcs(
     // The replication build dresses the guests' NPCs by the change log's Look (the
     // host's worn list, `replication`); two senders could disagree and the NPC would
     // flip between them, so this one stays quiet here.
-    drop(wear);
     link.set_wear(Vec::new());
     if npcs.len().abs_diff(*told) >= 5 || (*told == 0) != npcs.is_empty() {
         *told = npcs.len();
@@ -4011,6 +4010,7 @@ fn share_npcs(
     }
     // The replication build sends them on its compact stream (`replication`).
     coop.repl.host_npcs = npcs;
+    coop.areas.share_secs += began.elapsed().as_secs_f64();
 }
 
 /// A guest's copies of the host's NPCs, made and drawn as the host's game made and draws
