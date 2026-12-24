@@ -223,8 +223,9 @@ Off, everything above and the guest's limits are as they were.
    result scripts run in the host's world, so a `SetStage` or `CompleteQuest` moves the quest for
    every player through the quest sync above, as the host's own would. The guest's game says the
    lines (voice, subtitles, its own camera) and shows the host's choices; it runs no result script
-   of them. A line the guest's own game always ran (trade, Caravan, chips) still runs there and
-   brings the same choices back.
+   of them. A line the guest's own game always ran (trade, Caravan, chips) still runs there; its
+   own choices follow (a cashier's chip amounts and payouts), and after a line with none the
+   host's choices come back (#9070).
    A script's force greet of the guest's player (StartConversation, the way a story opens a
    talk: Old World Blues' Think Tank, #7518) is asked of the host the same way, with the topic
    the script named (`Request::Open`'s `topic`, wire message `T_GREET`, declared as the

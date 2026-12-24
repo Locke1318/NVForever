@@ -464,3 +464,107 @@ fn no_story_wait_alone_or_for_a_guest() {
     g.coop_actors.insert(FormId(0xFF00_0001), "Host".into());
     assert!(!g.story_gate(FormId(CASHIER_REF)));
 }
+
+// ---- a guest at a casino cashier (#9070) ---------------------------------------------
+
+/// What the player of `g` carries of `item`.
+fn carried(g: &mut Game, item: u32) -> i32 {
+    g.world.item_count(FormId::PLAYER_REF, FormId(item)).unwrap()
+}
+
+/// The choices the conversation of `g` shows.
+fn shown(g: &Game) -> Vec<FormId> {
+    g.dialogue.as_ref().map(|c| c.choices.iter().map(|c| c.info).collect()).unwrap_or_default()
+}
+
+/// Every response of the line being said is clicked through, to the choices or the end.
+fn say_out(g: &mut Game) {
+    for _ in 0..16 {
+        if !g.dialogue.as_ref().is_some_and(|c| c.line.is_some()) {
+            return;
+        }
+        g.skip_response();
+    }
+    panic!("the line never ended");
+}
+
+/// The player of `g` picks the line `info` from what is shown, a moment after the last pick
+/// (`coop_party::MIN_GAP`), and hears it out.
+fn pick(g: &mut Game, info: u32) {
+    let at = shown(g).iter().position(|&i| i == FormId(info)).unwrap_or_else(|| panic!("{info:#x} is not offered: {:?}", shown(g)));
+    g.party.clock += 1.0;
+    g.choose(at).unwrap();
+    say_out(g);
+}
+
+/// A cashier in the host's world with a guest's actor beside it, Party mode on.
+fn host_at_cashier(f: &Fixture) -> (Game<'_>, FormId) {
+    let mut host = game(f, false);
+    host.party.on = true;
+    let cell = Some(FormId(CELL));
+    host.world.get(FormId(CASHIER_REF)).unwrap().cell = cell;
+    let stand_in = host.world.place(FormId::PLAYER_BASE, cell, [100.0, 0.0, 0.0], [0.0; 3], 1).unwrap();
+    host.coop_actors.insert(stand_in, "Guest".into());
+    (host, stand_in)
+}
+
+/// A guest's game carrying 20 cash and 4 chips.
+fn guest_with_money(f: &Fixture) -> Game<'_> {
+    let mut g = game(f, true);
+    g.world.get(FormId(CASHIER_REF)).unwrap().cell = Some(FormId(CELL));
+    g.world.add_item(FormId::PLAYER_REF, FormId(CASH), 20).unwrap();
+    g.world.add_item(FormId::PLAYER_REF, FormId(CHIP), 4).unwrap();
+    g
+}
+
+/// Report R-637RJRDR: in Party mode a guest at a casino cashier could neither buy nor turn in
+/// chips. The exchange lines run on the guest's own game (`Game::guest_lines`), but after one
+/// was said the list it was picked from came back instead of the line's own choices, so
+/// the line that asks for an amount never reached the amounts, and the one that hands chips
+/// in never the payout. Now
+/// the line's choices follow, the exchange changes the guest's own cash and chips, and the
+/// host's list is back after it; the host, holding no chips, keeps its items.
+#[test]
+fn a_party_guest_buys_and_cashes_in_chips_with_its_own_items() {
+    let f = fixture();
+    let (mut host, stand_in) = host_at_cashier(&f);
+    let mut guest = guest_with_money(&f);
+    guest.party.remote = true;
+    let cashier = FormId(CASHIER_REF);
+    guest.start_dialogue(cashier, None).unwrap();
+    // The host runs the greeting with the guest's items in the player's place.
+    let items: std::collections::BTreeMap<FormId, i32> = [(FormId(CASH), 20), (FormId(CHIP), 4)].into();
+    guest.party_reply(host.party_open(1, Some(stand_in), &items, cashier));
+    say_out(&mut guest);
+    let top = shown(&guest);
+    assert!(top.contains(&FormId(I_MENU)) && top.contains(&FormId(I_CASH_IN)), "{top:?}");
+    guest.party.out.clear();
+    // Buying: the menu line offers the amounts, and the amount is paid in the guest's cash.
+    pick(&mut guest, I_MENU);
+    assert!(shown(&guest).contains(&FormId(I_BUY)), "the menu line's own choices: {:?}", shown(&guest));
+    pick(&mut guest, I_BUY);
+    assert_eq!((carried(&mut guest, CASH), carried(&mut guest, CHIP)), (10, 14));
+    assert_eq!(shown(&guest), top, "the host's list is back after the exchange");
+    // Turning in.
+    pick(&mut guest, I_CASH_IN);
+    assert_eq!((carried(&mut guest, CASH), carried(&mut guest, CHIP)), (14, 10));
+    assert_eq!(shown(&guest), top);
+    // The guest's own game ran it all; the host was asked nothing and its player has nothing.
+    assert!(guest.party.out.is_empty(), "{:?}", guest.party.out);
+    assert_eq!((carried(&mut host, CASH), carried(&mut host, CHIP)), (0, 0));
+}
+
+/// Without Party mode the guest's own game runs the whole talk: the same exchange.
+#[test]
+fn a_default_guest_buys_and_cashes_in_chips_with_its_own_items() {
+    let f = fixture();
+    let mut guest = guest_with_money(&f);
+    guest.start_dialogue(FormId(CASHIER_REF), None).unwrap();
+    say_out(&mut guest);
+    pick(&mut guest, I_MENU);
+    assert!(shown(&guest).contains(&FormId(I_BUY)), "{:?}", shown(&guest));
+    pick(&mut guest, I_BUY);
+    assert_eq!((carried(&mut guest, CASH), carried(&mut guest, CHIP)), (10, 14));
+    pick(&mut guest, I_CASH_IN);
+    assert_eq!((carried(&mut guest, CASH), carried(&mut guest, CHIP)), (14, 10));
+}
