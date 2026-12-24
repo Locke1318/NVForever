@@ -264,6 +264,9 @@ struct ModTextMeasurement {
     width_write: Option<fnv_ui::TraitWriteSerial>,
     height_write: Option<fnv_ui::TraitWriteSerial>,
     height_dirty: bool,
+    /// The height was written while the template's parent clipped: that row keeps it when the
+    /// clipping stops, and is not measured again as unclipped text.
+    under_clip: bool,
 }
 
 #[derive(SystemParam)]
@@ -509,13 +512,22 @@ impl FontKit<'_> {
             // A clipped template row reads its label's height. An injected heading
             // can use its own height to move across a clip border.
             let clips = |parent| fnv_ui::input::clips_children(ui.tile(parent));
+            let parent_clips = t.parent.is_some_and(clips);
+            let no_clip_above = !std::iter::successors(t.parent, |&parent| ui.tile(parent).parent).any(clips);
             let measures_height = match t.origin {
-                Origin::Template => t.parent.is_some_and(clips),
-                Origin::Injected => !std::iter::successors(t.parent, |&parent| ui.tile(parent).parent).any(clips),
+                Origin::Template => parent_clips,
+                Origin::Injected => no_clip_above,
                 _ => false,
             };
             let previous = self.fonts.mod_widths.get(&tile)
                 .filter(|m| m.ui_instance == instance_id);
+            // A runtime template's text under no clip at all, never measured under one, reads its
+            // height as injected text does: a script that adds tiles by AddTileFromTemplate stands
+            // a text by it (JVO's distance, over its icon) [hypothesis: the original gives every
+            // text tile its height; observed 2026-12-24: without it the text stood on the icon].
+            let was_under_clip = previous.is_some_and(|m| m.under_clip);
+            let unclipped = t.origin == Origin::Template && !parent_clips && no_clip_above && !was_under_clip;
+            let measures_height = measures_height || unclipped;
             let width_write = previous.and_then(|m| m.width_write)
                 .filter(|serial| ui.trait_write_serial(tile, "width") == Some(*serial));
             let mut height_write = previous.and_then(|m| m.height_write)
@@ -563,6 +575,7 @@ impl FontKit<'_> {
                 width_write,
                 height_write,
                 height_dirty: !write_height && height_write.is_some() && height_dirty,
+                under_clip: was_under_clip || (write_height && parent_clips),
             });
         }
     }
