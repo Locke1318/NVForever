@@ -268,6 +268,8 @@ fn start(
     // its east gate logged a stray `anim_play::Playing` insert) [design].
     commands.entity(root).try_insert(p);
     rig.freq_overridden = overridden;
+    // The new clip is not held: the conversation's end has nothing to let go here.
+    rig.talk_held = false;
     rig.current = Some((group, i));
     rig.selected = Some(i);
     rig.next = None;
@@ -404,6 +406,7 @@ pub fn drive(
             rig.selected = None;
             rig.next = None;
             rig.last = None;
+            rig.talk_held = false;
             commands.entity(root).remove::<Playing>();
         }
         info!("playgroup: {} reset (Reset3DState)", game.data.name(on));
@@ -451,8 +454,9 @@ pub fn drive(
             continue;
         }
         // Flag 0: what plays finishes first (a group played once that has not ended, or
-        // any loop, the idle included).
-        let busy = playing.as_deref().is_some_and(|p| !clamped_ended(p) && !p.held);
+        // any loop, the idle included). One standing still for a conversation is under way
+        // too (#9466).
+        let busy = playing.as_deref().is_some_and(|p| !clamped_ended(p) && (!p.held || rig.talk_held));
         if r.start == Start::Normal && busy {
             rig.next = Some((r.group, i));
             st.stats.queued += 1;
@@ -826,6 +830,56 @@ mod tests {
         step_app(&mut app, 0.5);
         step_app(&mut app, 0.1);
         assert_eq!(playing(&app), None);
+    }
+
+    /// While a group stands still for the talk: a request that waits its turn (flag 0)
+    /// waits, one that starts at once replaces it and is not held or let go.
+    #[test]
+    fn requests_during_the_talk_wait_or_replace_the_group_standing_still() {
+        for at_once in [false, true] {
+            let mut app = test_app();
+            let id = 0x0001_0021;
+            let groups = vec![make_clip("Left", 0.0, 2.0, 1.0, CLAMP), make_clip("Right", 0.0, 2.0, 1.0, CLAMP)];
+            let rig = GroupRig::new(id, make_model(groups, None), "test.nif", HashMap::new());
+            let root = app.world_mut().spawn((rig, GlobalTransform::default())).id();
+            let talk = |app: &mut App, on: bool| {
+                app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.dialogue = on.then(|| fnv_game::dialogue::Conversation {
+                    actor: FormId(0x99),
+                    through: Some(FormId(0x77)),
+                    line: None,
+                    choices: Vec::new(),
+                    topic_list: false,
+                    lines: 0,
+                    then: None,
+                    ending: false,
+                });
+            };
+            queue_play_group(&mut app, id, 5, "Left");
+            step_app(&mut app, 1.0);
+            talk(&mut app, true);
+            step_app(&mut app, 0.5);
+            queue_play_group(&mut app, id, 6, "Right");
+            if !at_once {
+                app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.anims.requests[0].start = Start::Normal;
+            }
+            step_app(&mut app, 0.5);
+            let at = |app: &App| app.world().get::<Playing>(root).map(|p| (p.name.clone(), p.time, p.held)).unwrap();
+            if at_once {
+                assert_eq!(at(&app), ("Right".to_string(), 0.5, false));
+                assert!(!app.world().get::<GroupRig>(root).unwrap().talk_held);
+                // Held for another reason: the talk's end leaves it.
+                app.world_mut().get_mut::<Playing>(root).unwrap().held = true;
+                talk(&mut app, false);
+                step_app(&mut app, 0.5);
+                assert_eq!(at(&app), ("Right".to_string(), 0.5, true));
+            } else {
+                assert_eq!(at(&app), ("Left".to_string(), 1.0, true));
+                talk(&mut app, false);
+                step_app(&mut app, 1.0);
+                step_app(&mut app, 0.5);
+                assert_eq!(at(&app), ("Right".to_string(), 0.5, false));
+            }
+        }
     }
 
     #[test]

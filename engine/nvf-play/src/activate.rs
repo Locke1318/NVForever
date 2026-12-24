@@ -553,7 +553,7 @@ impl TargetPicker<'_,'_,'_>{
         let talks = sim.base_of(id).and_then(|b| sim.forms.get(b)).is_some_and(|f| f.sig == *b"TACT");
         talks && phys.as_deref().is_some_and(|p| !p.world.ref_has_body(id))
     };
-    let bounds = visuals.iter().filter(|(r, _, _, v)| v.get() && place.is_none_or(|p| p.holds(r.0)) && !intangible(r.0)).filter_map(|(r, aabb, gt, _)| {
+    let bounds = visuals.iter().filter(|(r, _, _, v)| v.get() && place.is_none_or(|p| p.holds(r.0))).filter_map(|(r, aabb, gt, _)| {
         let t = gt.affine();
         let (c, h) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
         let (sc, sr) = pick::bounding_sphere(&t, c, h);
@@ -561,7 +561,8 @@ impl TargetPicker<'_,'_,'_>{
             return None;
         }
         let (entry, exit) = pick::ray_box_span(o, d, &t, c, h)?;
-        Some((r.0, entry, exit))
+        // Asked last: only of the few boxes the ray enters.
+        (!intangible(r.0)).then_some((r.0, entry, exit))
     });
     // An actor's box is rough (`pick::choose_precise_first`, #3125).
     let bounds: Vec<pick::BoxSpan> = bounds.map(|(id, entry, exit)| (id, entry, exit, sim.is_actor(id))).collect();
