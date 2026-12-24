@@ -633,7 +633,7 @@ impl Plugin for PlayerPlugin {
             switch(
                 "advanced-movement",
                 "Global Toggle",
-                "On: the switches below shape how your character, view and weapon move. Off: none of them acts, as in the original; each keeps its own choice.",
+                "On: the movement switches below act. Off: they don't, as in the original, and each keeps its own choice. Weapon Inertia and Advanced Recoil go by their own switches alone.",
                 "--no-advanced-movement",
                 |w| w.resource::<Inertia>().advanced,
                 |w, on| w.resource_mut::<Inertia>().advanced = on,
@@ -683,6 +683,9 @@ impl Plugin for PlayerPlugin {
         ] {
             crate::settings::add_setting(app, s);
         }
+        // A Global Toggle saved off from before Advanced Recoil and Weapon Inertia went by their
+        // own switches alone keeps both off (#9744).
+        crate::settings::add_ini_migration(app, crate::settings_layout::GLOBAL_TOGGLE_KEY, crate::settings::with_freed_rows);
         // Under the Global Toggle: how heavy all of it is [design: the owner, 2026-11-15,
         // "add it as Movement Weight under the global toggle ... a dropdown with 25-100%"].
         crate::settings::add_choice_list(
