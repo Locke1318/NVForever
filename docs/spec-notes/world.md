@@ -938,7 +938,8 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
     weather uses layer 3 (`LowerLayer`). The original shows scattered clouds over Freeside
     at noon; ours showed none, in the 3 November build as well. `CloudDome` is 0 to 6 %
     farther from the centre than `atmosphere.nif`'s dome, and the renderer's sort bias on
-    the blended sky parts also acts as a depth bias of about 14 % of the distance, so the
+    the blended sky parts then also acted as a depth bias of about 14 % of the distance
+    (taken out since, #8371: it now orders the draws only), so the
     shape failed the depth test against the dome at its own size, at 0.97 and at 0.9 of
     it; at 0.75 it is drawn. The same texture on layer 3 (`NVWastelandHazy`) always showed
     [observed: own renders; the bias mechanism is a hypothesis that fits these figures].
