@@ -7143,7 +7143,7 @@ fn drive_body(
             sneaking: stance == Stance::Sneak,
             off_feet: m.falling || stance == Stance::Swim,
             clips_bob: clips_bob_arms(&f.animator),
-            on: sway_runs(true, !(advanced && state.weapon_sway), third_view, idles.held.is_some() || idles.first.covers(), pipboy.is_some(), live),
+            on: sway_runs(!state.weapon_sway, third_view, idles.held.is_some() || idles.first.covers(), pipboy.is_some(), live),
         })
     });
     let sway = crate::view_sway::rescale(crate::weapon_lower::then(sway, bob), sway_share * if live { GLANCE_SWAY } else { 1.0 });

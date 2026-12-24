@@ -1786,7 +1786,7 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
     [observed: player report R-VTCKUKA4 (AMD, RADV on Linux), and the same picture on an
     NVIDIA card in NVForever's frame at the reporter's spot, smoke `glass-vault22-oxygen`].
     With the reflection off (`NVF_PLAY_DEBUG_ENV_STRENGTH=0`) the pane was clean. Scaled
-    by the scene light (`NVF_PLAY_DEBUG_ENV_LIGHT_WINDOW=scene`) the blotches only dimmed.
+    by the scene light (then a trial setting, the default since #8997) the blotches only dimmed.
     Read at the interpolated normal (`NVF_PLAY_DEBUG_ENV_NORMAL_WINDOW=vertex`), the pane
     showed a smooth sheen over its grime [observed: the same frames]. So window shapes now
     read the cube at the interpolated normal by default, as the other shapes have since

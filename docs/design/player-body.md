@@ -543,7 +543,7 @@ itself turns exactly as the mouse says.
     swimming; off where the sway is off (the full Pip-Boy, idles, third person) [design]. A
     sneaking pistol gets it too: the `sneakmt` clips move only the view.
   - It comes and goes over 0.2 s, about the movement clips' own fade, and ends at exactly
-    the clips' pose. The Global Toggle off counts as the row off. The exit summary gives its
+    the clips' pose. The Global Toggle does not reach it, as it does not reach the row (#9744). The exit summary gives its
     deepest dip and widest swing (`plain bob (Weapon Inertia off), deepest …`); "the arms
     last moved by Weapon Inertia" does not count it.
 

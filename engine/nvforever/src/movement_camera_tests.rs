@@ -534,11 +534,12 @@ fn with_weapon_inertia_off_the_arms_bob_where_the_walk_leaves_them_still() {
         f.frame(1.0 / 60.0);
     }
     assert_eq!(arms_and_eye(&f).0, Transform::from_xyz(0.0, 0.0, 60.0));
-    // Weapon Inertia off by the Global Toggle alone: the same.
+    // The Global Toggle does not reach Weapon Inertia (#9744), so off alone it brings no
+    // plain bob either.
     let mut f = Fixture::walking_on(Some(clip("Root")));
     advanced_movement(&mut f, true);
     f.app.world_mut().resource_mut::<nvf_play::inertia::MovementInertia>().advanced = false;
-    assert!(arms_range_walking(&mut f).1.y > 0.15);
+    assert_eq!(arms_range_walking(&mut f).1, Vec2::ZERO);
 }
 
 #[test]
