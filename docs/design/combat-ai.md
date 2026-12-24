@@ -2258,6 +2258,15 @@ bloatfly and protectron folders also keep stance clips there.
     too, and stands off by its flame's reach (§16: the shorter of the two, by half). That
     the weapon's Max Range makes the difference is a [hypothesis]; their weapon lists (CREA
     LNAM) differ too.
+- **A Melee Only creature's gun without rounds is none** (#9851,
+  `fnv_combat::data::CombatForms::has_rounds`) [hypothesis, under test]: with an attack of
+  its own, it does not use a body gun while it carries no ammunition the gun accepts (WEAP
+  NAM0), looked at through the fight. The original's melee roboscorpion never fired its
+  stinger in four runs, the suicide one did in each [observed, above]; the second carries a
+  levelled list of cells, the first only a loot list that may give some [observed:
+  OldWorldBlues.esm's CREA inventories]. Rounds are not used up ("they dont use ammo",
+  owner). Other styles are left out: Securitrons and holograms (Ranged Only) can never
+  carry rounds for their guns, and do fire them.
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the

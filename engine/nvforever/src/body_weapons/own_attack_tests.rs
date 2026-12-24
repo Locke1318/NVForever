@@ -10,7 +10,7 @@ use crate::combat_tactics::Battle;
 use crate::npc_combat::fight;
 use bevy::ecs::system::RunSystemOnce;
 use fnv_actor::weapon::WeaponAnim;
-use fnv_combat::data::{ProjectileStats, WeaponStats};
+use fnv_combat::data::{AmmoStats, ProjectileStats, WeaponStats};
 use fnv_game::combat_group::OutOfReach;
 use fnv_game::detection::{Band, Detection};
 use nvf_play::combat::{ActorFire, ActorStrike, Combat};
@@ -24,6 +24,7 @@ const BREATH: FormId = FormId(0x808);
 const LIST: u32 = 0x804;
 const CELL: u32 = 0x805;
 const STYLE: u32 = 0x806;
+const ROUNDS: FormId = FormId(0x807);
 const NODE: &str = "ProjectileNode_Breath";
 const FRAME: f32 = 0.1;
 
@@ -75,6 +76,7 @@ fn fixture(melee_only: bool, projectile: &str) -> World {
     let raw = [
         tes4(),
         top(b"WEAP", &record(b"WEAP", 0, FLAME.0, &[sub(b"EDID", z("TestFlame"))])),
+        top(b"AMMO", &record(b"AMMO", 0, ROUNDS.0, &[sub(b"EDID", z("TestRounds"))])),
         top(b"CREA", &beast),
         top(b"CSTY", &style),
         top(b"FLST", &record(b"FLST", 0, LIST, &[sub(b"EDID", z("TestBreaths")), sub(b"LNAM", u32s(&[FLAME.0]))])),
@@ -265,4 +267,27 @@ fn a_melee_only_creature_fires_from_afar_as_it_closes_in_then_strikes() {
     fought(&mut world, 900.0, 1.0);
     assert!(stop(&world) > strike, "{}", stop(&world));
     assert!(world.resource::<Fighters>().uses_cover(BEAST.0));
+}
+
+/// #9851: the melee roboscorpion's case. Only Melee Only creatures lose their gun so.
+#[test]
+fn a_melee_only_creature_without_rounds_fires_no_gun() {
+    let needs_rounds = |world: &mut World| {
+        let forms = &mut world.resource_mut::<Combat>().forms;
+        forms.ammo.insert(ROUNDS, AmmoStats::default());
+        forms.weapons.get_mut(&FLAME).unwrap().ammo = Some(ROUNDS);
+    };
+    let mut world = fixture(true, "Missile");
+    needs_rounds(&mut world);
+    assert_eq!((fought(&mut world, 900.0, 4.0), current(&mut world)), ((0, 0), Some(1)));
+    // Given some, it fires; they are not used up.
+    world.resource_mut::<SimState>().world.add_item(BEAST, ROUNDS, 1).unwrap();
+    let (shots, _) = fought(&mut world, 900.0, 6.0);
+    assert!(shots > 1, "{shots}");
+    assert_eq!(world.resource::<SimState>().world.peek(BEAST).unwrap().inventory.as_ref().unwrap().count(ROUNDS), 1);
+
+    let mut world = fixture(false, "Missile");
+    needs_rounds(&mut world);
+    let (shots, _) = fought(&mut world, 900.0, 4.0);
+    assert!(shots > 0);
 }

@@ -11,6 +11,10 @@
 //!   `specialanims` folder: `weapons::Stance::load`), and its own attack where its folder
 //!   has `h2hattack…` clips (a fire gecko's bite). Creatures with a drawable weapon in
 //!   hand (`outfits::arm_creatures`) are left to that.
+//!   A Melee Only creature with an attack of its own does not use a gun it carries no
+//!   ammunition for ([`switch`]) [hypothesis, under test, #9851: the original's melee
+//!   roboscorpion never fired its stinger, the suicide one, which carries cells, did].
+//!   Rounds are not used up.
 //! - **Using one**: a body weapon is drawn as a weapon without a model: a
 //!   [`WeaponHold`] with its stance (its draw cycle plays the stance's equip, aim and
 //!   unequip clips; `alert.rs` draws it in a fight) and a [`BodyWeapon`] on the root, which
@@ -466,12 +470,20 @@ fn switch(
         // Arms on a crippled limb are left out; a blast counts unless its combat style
         // ignores damaging itself; a Ranged Only style leaves the melee arms out while a
         // gun can be used (#2351), a Melee Only one is for its own attack first (#9851).
+        let guns: Vec<Option<FormId>> = body.arms.iter().map(|a| a.weapon.filter(|_| !a.rule.melee)).collect();
+        let mut loaded = vec![true; guns.len()];
         let limbs: Vec<Option<u16>> = body.arms.iter().map(|a| a.limb).collect();
         let (usable, ignores_self, restrictions, held_fast, out_of_reach, range_mult): (Vec<bool>, bool, u32, bool, bool, f32) = match script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
             Some(rt) => with_world(rt, &mut sim, |rt| {
                 let usable = limbs.iter().map(|l| l.is_none_or(|code| !rt.game.is_crippled(FormId(id), code))).collect();
                 let style = rt.game.combat_style(FormId(id));
                 let held_fast = rt.game.prevent_weapon_switch(FormId(id));
+                // A Melee Only creature's gun without rounds is none (module notes).
+                if style.as_ref().is_some_and(|s| s.weapon_restrictions == 1) {
+                    if let (Some(c), Some(inv)) = (combat.as_deref(), rt.game.world.peek(FormId(id)).and_then(|s| s.inventory.as_ref())) {
+                        loaded = guns.iter().map(|w| w.is_none_or(|w| c.forms.has_rounds(w, |a| inv.count(a) > 0))).collect();
+                    }
+                }
                 let out_of_reach = rt.game.awareness.tactics.out_of_reach.contains_key(&FormId(id));
                 (usable, style.as_ref().is_some_and(|s| s.ignore_damaging_self), style.as_ref().map_or(0, |s| s.weapon_restrictions), held_fast, out_of_reach, style.as_ref().map_or(1.0, |s| s.range_mult.1))
             }),
@@ -514,6 +526,11 @@ fn switch(
             }
         }
         let mut rules: Vec<Arm> = body.arms.iter().map(|a| a.rule).collect();
+        if rules.iter().zip(&body.arms).any(|(r, a)| r.usable && a.weapon.is_none()) {
+            for (r, loaded) in rules.iter_mut().zip(&loaded) {
+                r.usable &= loaded;
+            }
+        }
         if restrictions == 2 {
             body_weapon::restrict_ranged(&mut rules);
         }
@@ -537,7 +554,13 @@ fn switch(
         }
         let name = |i: Option<usize>| i.and_then(|i| body.arms.get(i)).map_or("nothing".to_string(), |a| a.name.clone());
         let (from_name, to_name) = (name(body.current), name(to));
-        info!("body weapons: {id:08X} switches from {from_name} to {to_name}, its target {d:.0} units away{}", if turn.is_some() { " (its turn: the magazine is spent)" } else { "" });
+        info!("body weapons: {id:08X} switches from {from_name} to {to_name}, its target {d:.0} units away{}", if turn.is_some() {
+            " (its turn: the magazine is spent)"
+        } else if body.current.is_some_and(|i| !loaded[i]) {
+            " (it carries no ammunition for that)"
+        } else {
+            ""
+        });
         *stats.switches.entry((from_name, to_name)).or_default() += 1;
         let drawn = hold.is_some_and(|h| h.drawn) || own.is_some_and(|s| s.drawn);
         body.since = Some(now);
