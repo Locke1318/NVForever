@@ -189,6 +189,11 @@ killed Gibson's dogs.
   `[DANGER]` or `[CAUTION]` behind.
 - **Left as they were, not tried in the original**: targets other than a player (their
   foes' comrades are called at once and search), and one that had noticed the player for
-  itself (Alert) before the first fight began. Indoors the rule is the same
-  [hypothesis; observer check 9443-comrades-without-a-view].
-  How far a call reaches is §1 and #8021: those far off join as those near do.
+  itself (Alert) before the first fight began. Indoors the rule is the same, as in
+  the original [observed: capture job `p53C_indoors_8021_9443`, 2026-12-24, #9892: called
+  without having detected the player they joined after about 2 s or more, and stayed out when
+  the first was dead by then].
+- **Not as observed yet**: a call reaches everyone within §1's radius, so comrades much
+  farther off than the original's (about 3,000 units, #8021) join as those near do; #8067 is
+  about that. One that joined and never detected the player searches after the fight as any
+  Lost fighter does, up to 5 minutes [hypothesis].

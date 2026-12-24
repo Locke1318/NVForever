@@ -29,9 +29,9 @@
 //!   [design: a bound, so nobody watches a target for good].
 //! - It detects the player standing, hears a shot of its or is hurt by it: over at once.
 //!
-//! Not tried in the original: targets other than a player (called at once, they search, as
-//! before), groups indoors (the same rule holds there) [hypothesis]. Docs:
-//! docs/spec-notes/combat-groups.md §5.
+//! Indoors the same holds [observed: capture job `p53C_indoors_8021_9443`, 2026-12-24, #9892;
+//! docs/spec-notes/combat-groups.md §5]. Not tried in the original: targets other than a
+//! player (called at once, they search, as before).
 //!
 //! [`Awareness::join`]: crate::awareness::Awareness::join
 //! [`Timers::alarm`]: crate::awareness::Timers::alarm
