@@ -283,89 +283,191 @@ fn describe(clip: &Clip) -> String {
     format!("{} ({}, {:.2} s)", clip.name, if clip.cycle_type == CLAMP { "once" } else { "loop" }, clip.length())
 }
 
-/// A conversation through a talking activator was open last frame.
-    talk: bool,
-    stats: Stats,
-}
-
-#[derive(Default)]
-struct Stats {
-    asked: u32,
-    started: u32,
-    overtaken: u32,
-    already: u32,
-    ended: u32,
-    not_drawn: u32,
-    shown_when_drawn: u32,
-    restored: u32,
-    no_sequence: u32,
-    sounds: u32,
-    to_actors: u32,
-    resets: u32,
-    by_group: BTreeMap<String, u32>,
-}
-
-/// How far into a clip [`start`] puts it.
-#[derive(Clone, Copy, PartialEq)]
-enum StartAt {
-    /// Its start.
-    Start,
-    /// Its end, no sound keys.
-    End,
-    /// `s` seconds after its start (at most its end); the keys it passed play.
-    After(f32),
-}
-
-/// Start clip `i` of `rig` on its root (replacing what played there).
-#[allow(clippy::too_many_arguments)]
-fn start(
-    commands: &mut Commands,
-    root: Entity,
-    rig: &mut GroupRig,
-    group: u16,
-    i: usize,
-    from: StartAt,
-    mats: Option<&mut RigMaterials>,
-    game: &fnv_game::Game<'_>,
-) {
-    let Some(clip) = rig.clip(i) else { return };
-    let root_name = rig.model.rig.as_ref().and_then(|r| r.nodes.first()).and_then(|n| n.name.clone());
-    let mut p = Playing::new(&rig.source, clip, |n| if Some(n) == root_name.as_deref() { None } else { rig.nodes.get(n).copied() });
-    let (freq, overridden) = resolve_frequency(game, rig.form_id, &clip.name, clip.frequency);
-    if overridden {
-        p.frequency = freq;
-    }
-    match from {
-        StartAt::Start => {}
-        StartAt::End => p.time = clip.stop,
-        StartAt::After(s) => {
-            let elapsed = if overridden { s.max(0.0) * freq } else { s.max(0.0) };
-            p.time = (clip.start + elapsed).min(clip.stop);
+/// A conversation through a talking activator opened (`open`) or closed: the groups played
+/// once that are under way stand still, or go on. Scripts time such a conversation to a
+/// moment of an object's group: Dead Money's vault screen shows Elijah for a moment of
+/// its `Left`, and the terminal's script opens the talk within them (#9466).
+fn hold_for_talk<'a>(open: bool, rigs: impl Iterator<Item = (Mut<'a, GroupRig>, Mut<'a, Playing>)>) -> u32 {
+    let mut n = 0;
+    for (mut rig, mut p) in rigs {
+        if open && rig.current.is_some() && p.cycle_type == CLAMP && !p.held && !clamped_ended(&p) {
+            (p.held, rig.talk_held) = (true, true);
+            n += 1;
+        } else if !open && rig.talk_held {
+            (p.held, rig.talk_held) = (false, false);
+            n += 1;
         }
     }
-    let at_end = from == StartAt::End;
-    if let Some(m) = mats {
-        m.idle = Arc::new(clip.materials.clone());
-        m.dark = false;
+    n
+}
+
+/// Take the game's requests and play them; follow each playing group's end and its sound
+/// keys. The sound keys of an object in the place staged behind a
+/// seamless door are not sent: nobody hears that place, whose coordinates the listener's
+/// can share (`world::in_staged_place`) [design, #5771].
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn drive(
+    mut commands: Commands,
+    mut st: ResMut<ObjectAnims>,
+    mut script: Option<ResMut<ScriptState>>,
+    mut rigs: Query<(Entity, &mut GroupRig, Option<&mut Playing>, Option<&mut RigMaterials>, &GlobalTransform)>,
+    (mut sounds, staged): (MessageWriter<ObjectSound>, crate::world::StagedHold),
+    actors: Query<&ActorRig>,
+    sim: Option<Res<nvf_play::sim::SimState>>,
+    mut for_actors: ResMut<ActorGroups>,
+    time: Res<Time>,
+    mut seen: Local<std::collections::HashSet<Entity>>,
+) {
+    let st = &mut *st;
+    let now = time.elapsed_secs();
+    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+    let game = &mut rt.game;
+    game.anims.driven = true;
+    let talk = game.dialogue.as_ref().is_some_and(|c| c.through.is_some());
+    if st.talk != talk {
+        st.talk = talk;
+        let n = hold_for_talk(talk, rigs.iter_mut().filter_map(|(_, r, p, ..)| Some((r, p?))));
+        if n > 0 {
+            info!("playgroup: {n} group(s) {} the conversation through a talking activator", if talk { "stand still for" } else { "go on after" });
+        }
     }
-    let clip_start = clip.start;
-    // `try_insert`: a travel's dropped cell (or a despawned script rig) can take the root
-    // in the same frame; the clip then has nothing to play on (#6178: leaving Freeside by
-    // its east gate logged a stray `anim_play::Playing` insert) [design].
-    commands.entity(root).try_insert(p);
-    rig.freq_overridden = overridden;
-    // The new clip is not held: the conversation's end has nothing to let go here.
-    rig.talk_held = false;
-    rig.current = Some((group, i));
-    rig.selected = Some(i);
-    // From its start, keys at the start time included; shown at its end, none.
-    rig.last = (!at_end).then_some((clip_start - 1.0, 0));
-}
+    let requests = std::mem::take(&mut game.anims.requests);
+    // The rigs by reference and the drawn actors are needed only for a script's requests
+    // and resets, so most frames build neither (#1994: they were built every frame over
+    // every rig).
+    let busy = !requests.is_empty() || !game.anims.resets.is_empty();
+    let by_ref: HashMap<u32, Entity> = if busy { rigs.iter().map(|(e, r, ..)| (r.form_id, e)).collect() } else { HashMap::new() };
+    let drawn_actors: std::collections::HashSet<u32> = if requests.is_empty() { Default::default() } else { actors.iter().map(|a| a.reference).collect() };
+    let is_actor = |r: FormId| {
+        drawn_actors.contains(&r.0)
+            || sim.as_deref().and_then(|s| s.refs.refs.get(&r).and_then(|p| s.forms.sig(p.base))).is_some_and(|b| &b == b"NPC_" || &b == b"CREA")
+    };
+    // Rigs started this frame: their new clip is on them from the next frame.
+    let mut started: std::collections::HashSet<Entity> = std::collections::HashSet::new();
 
-fn describe(clip: &Clip) -> String {
-    format!("{} ({}, {:.2} s)", clip.name, if clip.cycle_type == CLAMP { "once" } else { "loop" }, clip.length())
-}
+    // Objects drawn since they were last looked at here that a script asked for while
+    // they were not, or asked of before (drawn again after a load or streaming). Not
+    // `is_added`: rigs drawn before the scripts run (the first frames of a load) were
+    // added while this returned early above.
+    if seen.len() > rigs.iter().count() {
+        seen.retain(|e| rigs.contains(*e));
+    }
+    for (root, mut rig, _, mats, _) in &mut rigs {
+        if !seen.insert(root) {
+            continue;
+        }
+        let Some((r, asked)) = st.waiting.remove(&rig.form_id) else {
+            let Some((group, name)) = game.anims.asked(FormId(rig.form_id)).map(|(g, n)| (g, n.to_string())) else { continue };
+            let Some(i) = rig.find(&name) else {
+                // A group its model lacks (an older save's): not what it shows (#2420).
+                game.anims.not_in_model(FormId(rig.form_id), &name);
+                continue;
+            };
+            let once = rig.clip(i).is_some_and(|c| c.cycle_type == CLAMP);
+            let from = if once { StartAt::End } else { StartAt::Start };
+            start(&mut commands, root, &mut rig, group, i, from, mats.map(|m| m.into_inner()), game);
+            started.insert(root);
+            st.stats.restored += 1;
+            if !once {
+                game.anims.set_playing(FormId(rig.form_id), Some(group));
+            }
+            info!("playgroup: {} drawn again, shows {name} {}", game.data.name(FormId(rig.form_id)), if once { "at its end" } else { "from its start" });
+            continue;
+        };
+        let Some(name) = r.name.as_deref() else { continue };
+        let Some(i) = rig.find(name) else { continue };
+        let once = rig.clip(i).is_some_and(|c| c.cycle_type == CLAMP);
+        let from = match (once, rig.run_time) {
+            (false, _) => StartAt::Start,
+            (true, false) => StartAt::End,
+            (true, true) => StartAt::After(now - asked),
+        };
+        start(&mut commands, root, &mut rig, r.group, i, from, mats.map(|m| m.into_inner()), game);
+        started.insert(root);
+        st.stats.shown_when_drawn += 1;
+        if from == StartAt::End {
+            game.anims.set_playing(r.on, None);
+        } else {
+            game.anims.set_playing(r.on, Some(r.group));
+        }
+        match from {
+            StartAt::After(s) => info!("playgroup: {} drawn (enabled at run time), plays {name} from {s:.2} s as asked while it was not", game.data.name(r.on)),
+            _ => info!("playgroup: {} drawn, shows {name} as asked while it was not", game.data.name(r.on)),
+        }
+    }
 
+    // Reset3DState: the group stops where it is and nothing waits to be shown (a request
+    // made after the reset, in the same frame, still plays below).
+    for on in std::mem::take(&mut game.anims.resets) {
+        st.waiting.remove(&on.0);
+        st.logged.remove(&on.0);
+        st.stats.resets += 1;
+        let drawn = by_ref.get(&on.0).and_then(|&e| rigs.get_mut(e).ok());
+        if let Some((root, mut rig, ..)) = drawn {
+            rig.current = None;
+            rig.selected = None;
+            rig.last = None;
+            rig.talk_held = false;
+            commands.entity(root).remove::<Playing>();
+        }
+        info!("playgroup: {} reset (Reset3DState)", game.data.name(on));
+    }
+
+    // What each object plays: the last group its model has of those asked this frame.
+    let mut plays: Vec<(Entity, AnimRequest, usize, bool)> = Vec::new();
+    for r in requests {
+        if is_actor(r.on) && !by_ref.contains_key(&r.on.0) {
+            st.stats.to_actors += 1;
+            for_actors.queue.push(r);
+            continue;
+        }
+        st.stats.asked += 1;
+        let who = game.data.name(r.on);
+        let group = r.name.clone().unwrap_or_else(|| format!("code {}", r.group));
+        *st.stats.by_group.entry(group.clone()).or_default() += 1;
+        let fresh = st.logged.insert(r.on.0, (r.group, r.start.flag())) != Some((r.group, r.start.flag()));
+        let Some(&e) = by_ref.get(&r.on.0) else {
+            st.stats.not_drawn += 1;
+            if fresh {
+                info!("playgroup: {who} plays {group} (flag {}): not drawn, shown when it is", r.start.flag());
+            }
+            game.anims.set_playing(r.on, None);
+            st.waiting.insert(r.on.0, (r, now));
+            continue;
+        };
+        let Ok((_, rig, ..)) = rigs.get(e) else { continue };
+        let Some(i) = r.name.as_deref().and_then(|n| rig.find(n)) else {
+            st.stats.no_sequence += 1;
+            if fresh {
+                info!("playgroup: {who} plays {group}: its model has no sequence of that name");
+            }
+            game.anims.set_playing(r.on, None);
+            // Not what it shows when drawn again (#2420).
+            if let Some(n) = r.name.as_deref() {
+                game.anims.not_in_model(r.on, n);
+            }
+            continue;
+        };
+        if let Some(k) = plays.iter().position(|p| p.0 == e) {
+            let (_, before, _, fresh) = plays.remove(k);
+            st.stats.overtaken += 1;
+            if fresh {
+                info!("playgroup: {who} does not play {}: {group} was asked for after it in the same frame", before.name.as_deref().unwrap_or("-"));
+            }
+        }
+        plays.push((e, r, i, fresh));
+    }
+    for (root, r, i, fresh) in plays {
+        let Ok((_, mut rig, _, mats, _)) = rigs.get_mut(root) else { continue };
+        let who = game.data.name(r.on);
+        let desc = rig.clip(i).map(describe).unwrap_or_default();
+        // The loop asked for already plays (a script asking every frame until it sees
+        // it play): left as it is [design].
+        let looping = rig.clip(i).is_some_and(|c| c.cycle_type != CLAMP);
+        if looping && rig.current == Some((r.group, i)) {
+            st.stats.already += 1;
+            continue;
+        }
         start(&mut commands, root, &mut rig, r.group, i, StartAt::Start, mats.map(|m| m.into_inner()), game);
         started.insert(root);
         st.stats.started += 1;
