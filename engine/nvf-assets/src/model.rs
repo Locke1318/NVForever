@@ -2519,16 +2519,21 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
     let mut swap_of: HashMap<usize, &[Option<String>; 6]> = HashMap::new();
     if !swaps.is_empty() {
         let order = fnv_nif::scene::geometry_order(&objects);
-        let shapes: Vec<(usize, Option<&str>, usize)> =
-            objects.iter().filter(|o| !o.is_node).filter_map(|o| Some((o.block, o.name.as_deref(), *order.get(&o.block)?))).collect();
-        let named: Vec<(Option<&str>, usize)> = shapes.iter().map(|s| (s.1, s.2)).collect();
-        for e in swaps {
-            let to = fnv_world::alt_textures::targets(e, &named);
+        let (blocks, shapes): (Vec<usize>, Vec<fnv_world::alt_textures::ModelShape>) = objects
+            .iter()
+            .filter(|o| !o.is_node)
+            .filter_map(|o| {
+                let props = shape_props(&file, &dec, o, &by_block);
+                let diffuse = props.textures.first().map(String::as_str);
+                Some((o.block, fnv_world::alt_textures::ModelShape::new(o.name.as_deref(), *order.get(&o.block)?, props.skin, diffuse)))
+            })
+            .unzip();
+        for (e, to) in swaps.iter().zip(fnv_world::alt_textures::list_targets(swaps, &shapes)) {
             if to.is_empty() {
                 info!("{path}: texture swap: no shape {:?} (index {}) for texture set {:08X}", e.shape, e.index, e.texture_set);
             }
             for i in to {
-                swap_of.insert(shapes[i].0, &e.textures);
+                swap_of.insert(blocks[i], &e.textures);
             }
         }
     }
