@@ -444,6 +444,29 @@ The game selects this for submerged world marks so the water shades their color
 with the lakebed. Cameras without screen-space transmission use the decal's usual
 alpha blending.
 
+Transmission after readers (#8959), marked `NVForever transmission after readers` in
+`src/material.rs`, `src/extended_material.rs` and `src/transmission/`: a material whose
+`reads_view_transmission_texture_after_readers` is true (on `Material` and on
+`MaterialExtension`, default false; the game's refracting NIF shapes, nvf_assets
+`nif_material::refracts_after_water`) lists a marker draw function,
+`MainPassTransmissiveAfterReadersDrawFunction`, beside its transmissive one (the same
+draw function; `bevy_material`'s `MaterialProperties` is not vendored, so the marker
+carries the flag). Its `Transmissive3d` items get `after_readers` and sort after the other
+readers (sort key: before the copy, after the readers, distance). The transmissive pass
+splits the two groups of readers into ranges of their own (`reader_ranges`), so a fresh
+copy (or resolve) of the main texture is made before the late group and it sees what the
+first readers drew: a refracting shape in front of water bends the water instead of
+repainting it with the frame without it. Upstream's split is unchanged for a phase without
+such items. A reader that draws nothing (`Material::transmission_reader_draws_nothing`,
+marker `MainPassTransmissiveDrawsNothingDrawFunction`, `Transmissive3d::draws_nothing`:
+the game's always-visible transmission anchor) does not count as a first reader
+(`late_group_start`): with only such readers before the late group, all the readers share
+one copy. So the extra copy (or MSAA resolve) is made only when a first reader that draws
+(water) and a late reader (a refracting shape) are in view together. Tests:
+`transmission::node::tests::readers_after_the_others_get_a_copy_of_their_own` and
+`a_reader_that_draws_nothing_costs_no_second_copy` (run as the other node tests, outside
+the workspace).
+
 Decal front fade (#6939), marked `NVForever decal front fade` in `src/decal/forward.rs`
 and `forward.wesl`: `ForwardDecalMaterialExt::front_fade_factor` (`Option<f32>`, `None` by
 default) is how far a surface in front of the decal's plane (the side its normal faces)
