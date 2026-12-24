@@ -231,10 +231,10 @@ mod tests {
             a.pose();
             // The other come in or gone to a last thousandth: next to nothing changes either.
             let near = crossed(&clips, if i == 0 { 1e-3 } else { 1.0 - 1e-3 }, true);
-            for n in 0..NAMES.len() {
-                assert!(a.locals[n].rotation.angle_between(ends[i].locals[n].rotation) < 2e-3, "{}", NAMES[n]);
+            for (n, name) in NAMES.iter().enumerate() {
+                assert!(a.locals[n].rotation.angle_between(ends[i].locals[n].rotation) < 2e-3, "{name}");
                 let (p, q) = (a.model_space(n).translation, near.model_space(n).translation);
-                assert!(p.distance(q) < 0.05, "{}: {p} and {q}", NAMES[n]);
+                assert!(p.distance(q) < 0.05, "{name}: {p} and {q}");
             }
         }
     }
