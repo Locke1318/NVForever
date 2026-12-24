@@ -25,7 +25,7 @@
 //!   every [`body_weapon::SWITCH_SECONDS`] at most it takes up the arm the rule chooses
 //!   for its target's distance; the new arm's equip clip plays and it attacks once that
 //!   is drawn. A creature with a flame and an attack of its own (a fire gecko) closes in
-//!   as it breathes fire and strikes once its target is in that attack's reach
+//!   and strikes once its target is in that attack's reach
 //!   (`npc_combat::fire_closing_in`, #9836). With ITR's SetPreventWeaponSwitch (`Game::prevent_weapon_switch`) the
 //!   drawn arm stays and a spent gun reloads; the first arm is still chosen. A gun whose projectile explodes suits no target within its blast (the
 //!   rule's `Arm::blast`, `npc_combat` holding fire there), unless the creature's combat
@@ -37,8 +37,8 @@
 //!   (`npc_combat`, `combat_tactics::BACK_OFF_WITHIN`) [design]: it strikes. A creature
 //!   whose combat style is Ranged Only takes up no melee arm while a gun can be used
 //!   (`body_weapon::restrict_ranged`, #2351), and so steps back. One whose style is Melee
-//!   Only fires its gun from afar and at a target it cannot get to, else uses its own
-//!   attack (`body_weapon::restrict_melee_first`, #9851). An arm whose limb (WEAP "Embedded Weapon Actor Value": Mister Handy's
+//!   Only, or whose flame is short (a fire gecko's), fires its gun from afar and at a target it cannot get to, else uses its own
+//!   attack (`body_weapon::restrict_melee_first`, #9851, #9836). An arm whose limb (WEAP "Embedded Weapon Actor Value": Mister Handy's
 //!   flamer Left Attack, buzzsaw Right Attack) is crippled to 0 is left out
 //!   [hypothesis: the wiki's "the condition value affected when the weapon is targeted"];
 //!   with none left it fights with the creature's own damage and no clip.
@@ -62,7 +62,7 @@ use crate::actors::ActorWorld;
 use crate::creature_stance::{CreatureClips, CreatureStance, NoStance, StanceAttach};
 use crate::limbs::ActorRig;
 use crate::locomotion::Dying;
-use crate::npc_combat::{gun_reach_of, is_gun, Fighters};
+use crate::npc_combat::{gun_reach_of, is_gun, short_flame, Fighters};
 use crate::outfits::CreatureArms;
 use crate::weapons::{Muzzle, Stance, WeaponHold, WeaponMode};
 use bevy::prelude::*;
@@ -449,6 +449,7 @@ fn switch(
     mut fighters: ResMut<Fighters>,
     mut script: Option<ResMut<ScriptState>>,
     mut sim: ResMut<SimState>,
+    combat: Option<Res<Combat>>,
     mut stats: ResMut<BodyStats>,
     mut armed: Query<Armed, Without<Dying>>,
 ) {
@@ -466,15 +467,15 @@ fn switch(
         // ignores damaging itself; a Ranged Only style leaves the melee arms out while a
         // gun can be used (#2351), a Melee Only one is for its own attack first (#9851).
         let limbs: Vec<Option<u16>> = body.arms.iter().map(|a| a.limb).collect();
-        let (usable, ignores_self, restrictions, held_fast, out_of_reach): (Vec<bool>, bool, u32, bool, bool) = match script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+        let (usable, ignores_self, restrictions, held_fast, out_of_reach, range_mult): (Vec<bool>, bool, u32, bool, bool, f32) = match script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
             Some(rt) => with_world(rt, &mut sim, |rt| {
                 let usable = limbs.iter().map(|l| l.is_none_or(|code| !rt.game.is_crippled(FormId(id), code))).collect();
                 let style = rt.game.combat_style(FormId(id));
                 let held_fast = rt.game.prevent_weapon_switch(FormId(id));
                 let out_of_reach = rt.game.awareness.tactics.out_of_reach.contains_key(&FormId(id));
-                (usable, style.as_ref().is_some_and(|s| s.ignore_damaging_self), style.as_ref().map_or(0, |s| s.weapon_restrictions), held_fast, out_of_reach)
+                (usable, style.as_ref().is_some_and(|s| s.ignore_damaging_self), style.as_ref().map_or(0, |s| s.weapon_restrictions), held_fast, out_of_reach, style.as_ref().map_or(1.0, |s| s.range_mult.1))
             }),
-            None => (vec![true; limbs.len()], false, 0, false, false),
+            None => (vec![true; limbs.len()], false, 0, false, false, 1.0),
         };
         // SetPreventWeaponSwitch: the arm it has drawn stays, a spent gun reloads instead
         // of handing on its turn (`Game::prevent_weapon_switch`, #7379); a creature with
@@ -482,6 +483,7 @@ fn switch(
         if held_fast && body.current.is_some() {
             fighters.set_takes_turns(id, false);
             fighters.set_own_attack(id, false);
+            fighters.set_melee_first(id, false);
             continue;
         }
         let own_strike = fighters.own_strike(id).unwrap_or(0.0);
@@ -501,12 +503,24 @@ fn switch(
             body_weapon::restrict_ranged(&mut rules);
         }
         let own_attack = body.arms.iter().zip(&rules).any(|(a, r)| a.weapon.is_none() && r.usable);
-        if restrictions == 1 && own_attack {
+        // Its own attack first: a Melee Only style, or guns that are all short flames
+        // (`npc_combat::short_flame`, the fire gecko's) without a Ranged Only one.
+        let short_flames = || {
+            let mut guns = body.arms.iter().filter(|a| !a.rule.melee).peekable();
+            guns.peek().is_some()
+                && guns.all(|a| {
+                    let gun = a.weapon.and_then(|w| Some((w, combat.as_deref()?, combat.as_deref()?.forms.weapons.get(&w)?)));
+                    gun.is_some_and(|(w, c, ws)| short_flame(gun_reach_of(c, w, ws, if range_mult > 0.0 && !ws.has_flag("Range - Fixed") { range_mult } else { 1.0 })))
+                })
+        };
+        let melee_first = own_attack && (restrictions == 1 || (restrictions != 2 && short_flames()));
+        fighters.set_melee_first(id, melee_first);
+        if melee_first {
             let since_shot = fighters.melee_first_shot(id).map(|t| now - t);
             body_weapon::restrict_melee_first(&mut rules, d, body.current, since_shot, out_of_reach);
         }
         fighters.set_takes_turns(id, body_weapon::takes_turns(&rules));
-        // A flame's bearer that can also strike closes in (`npc_combat::fire_closing_in`).
+        // One that can also strike closes in with a flame, or when that comes first (`npc_combat::fire_closing_in`).
         fighters.set_own_attack(id, own_attack);
         let turn = if spent { body_weapon::next_turn(&rules, d, body.current) } else { None };
         let to = turn.or_else(|| body_weapon::choose(&rules, d, body.current));

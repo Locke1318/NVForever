@@ -129,18 +129,23 @@ pub fn restrict_ranged(arms: &mut [Arm]) {
     }
 }
 
-/// Within this distance of a target it can reach, a Melee Only creature starts no shot,
-/// units [observed: the original's lakelurk and centaur, 2026-12-24, one trial a distance:
+/// Within this distance of a target it can reach, a creature that goes for its own attack
+/// first ([`restrict_melee_first`]) starts no shot, units [observed: the original's lakelurk and centaur, 2026-12-24, one trial a distance:
 /// none in a fight begun at 750 or nearer, one or more in one begun at 950 or further;
 /// combat-ai.md §19, #9851]. Both had nearly the same limit with different weapon records,
-/// so it is one number for all [hypothesis]; no documented setting or field gives it.
+/// so it is one number for all [hypothesis]; no documented setting or field gives it. The
+/// original's fire gecko fits it too: its flame reaches less far, and it never breathed
+/// fire at a player it could reach, from 300 to 2,000 units [observed: the same day, two
+/// runs a distance, #9836].
 pub const MELEE_FIRST_WITHIN: f32 = 750.0;
 
 /// Seconds from such a creature's last shot to its change of weapon [observed: 2.2 to 2.7,
 /// the same trials].
 pub const MELEE_FIRST_AFTER_SHOT: f32 = 2.5;
 
-/// A Melee Only creature with a body gun and an attack of its own: which of the two kinds
+/// A creature with a body gun and an attack of its own whose combat style is Melee Only, or
+/// whose guns are flames that reach no further than [`MELEE_FIRST_WITHIN`] (not a Ranged
+/// Only one; the caller's rule): which of the two kinds
 /// it may use of its target `d` units away, the other left out (made unusable). The gun
 /// beyond [`MELEE_FIRST_WITHIN`], until [`MELEE_FIRST_AFTER_SHOT`] is over (`since_shot`,
 /// its last shot in this fight) and while no way reaches its target (`out_of_reach`)

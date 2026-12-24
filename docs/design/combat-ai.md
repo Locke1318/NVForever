@@ -2167,46 +2167,55 @@ bloatfly and protectron folders also keep stance clips there.
 - **Its own attack first, once in reach** (#9836): a creature's own attack goes before the
   gun in use once its target is within the distance it strikes from
   (`body_weapon::Arm::strike`, `npc_combat::creature_spacing`), and a creature with a flame
-  and an attack of its own closes in to that distance as it breathes fire
-  (`npc_combat::fire_closing_in`), instead of standing at half the flame's reach
-  [observed: the original's fire gecko used its own attack only on a standing player,
-  combat-rules.md §10.2; hypothesis: that it breathes fire on its way in, and that
-  others with a flame do the same: observer check
-  9836-fire-gecko-attack-by-distance]. Before, it stood outside the 192 units and only
-  breathed fire, and a flame in use was kept wherever it suited. Guns that are no flame
-  keep their distance. A Ranged Only style (`CSFireAntSoldier` 0x0014F436:
-  the fire ant soldier stays at its flame's distance) or SetPreventWeaponSwitch leaves it
-  as it was.
+  and an attack of its own closes in to that distance (`npc_combat::fire_closing_in`),
+  instead of standing at half the flame's reach. Guns that are no flame keep their
+  distance, but for the next rule. A Ranged Only style (`CSFireAntSoldier` 0x0014F436: the
+  fire ant soldier stays at its flame's distance, as the original's does, which flamed
+  from about 430 to 200 units and never changed weapon [observed: observer batch #9874,
+  2026-12-24]) or SetPreventWeaponSwitch leaves it as it was.
   A creature that has put its body weapons away (`body_weapons::BodyWeaponsAway`: its own
   attack in use, or every arm's limb crippled) gets no embedded gun from `npc_combat`,
   which gives one to any other creature with nothing drawn and the gun's node in its
   skeleton. Before, the choice of its own attack was made and then undone there each
   frame, so such a creature went on firing.
-- **Melee Only** (#9851): "melee/hand-to-hand as their primary weapon" [documented: GECK
-  wiki Combat Style], not the only one. A creature with a body gun and an attack of its own
-  fires the gun from afar and closes in all the time, whatever the gun, then strikes
-  [observed: the original's lakelurk and centaur, styles 0x0014F451 and 0x0003A37D, one run
-  each, issue #9851]. On its way in it takes no cover, whatever its style's Take Cover
-  Chance [design: the original's centaur kept coming on open ground; cover to be had was
-  not tried]. Before, the gun taken up at a distance became fists: 0 shots.
-  **When it changes over** (`body_weapon::restrict_melee_first`), for such creatures only:
-  - Within 750 units of a target it can reach it starts no shot. In the original, fights
-    begun at 750 units or nearer had none, those begun at 950 or further one to six; the
-    nearest shots began at 738 to 788 units, one at 573 [observed: captures
-    `p52g_melee_only_9851` and `p53c_lurk_centaur_9836`, 2026-12-24, one trial a distance,
-    the player standing on open ground, #9851].
-  - It takes up its own attack at once if it has not fired, else 2.5 s after its last shot
-    (the original: 2.2 to 2.7 s), wherever it is by then: 363 to 689 units off in those
-    trials, no fixed distance [observed, as above].
-  - A target no way reaches (§24) is shot at from any distance: with the player on a roof
-    both took their own attack up, then the ranged one again after about 5 s and fired on
-    [observed, as above].
-  - That this is one limit for all, and not from the weapon, is a [hypothesis]: the two had
-    nearly the same limit with different Min and Max Ranges, and the lakelurk's lies above
-    its weapon's Max Range. No documented field or setting fits: the only one near by name,
-    `fCombatDistanceMin`, is unused and much shorter [documented: GECK wiki Unused Game
-    Settings; Complete List of GameSettings].
-  - A target that moves off again is shot at beyond the limit plus 15 % [design: not tried].
+- **On the way in** (#9851, #9836; `body_weapon::restrict_melee_first`). For a creature with
+  a body gun and an attack of its own, and either
+  - a **Melee Only** style (the lakelurk's 0x0014F451, the centaur's 0x0003A37D):
+    "melee/hand-to-hand as their primary weapon" [documented: GECK wiki Combat Style], not
+    the only one. Before, a gun taken up at a distance became fists: 0 shots; or
+  - no gun but **flames that reach no further than 750 units**, and not a Ranged Only style
+    (`npc_combat::short_flame`: the fire gecko, whose `CSNVFireGecko` 0x00113247 restricts
+    nothing). Before, it breathed fire on its way in.
+
+  The rule:
+  - Within 750 units of a target it can reach it starts no shot, so a short flame gets none
+    off on the way in.
+  - It takes up its own attack at once if it has not fired, else 2.5 s after its last shot,
+    wherever it is by then.
+  - A target no way reaches (§24) is shot at from any distance its gun reaches.
+  - It closes in all the time and takes no cover, whatever its style's Take Cover Chance
+    [design: the original's centaur kept coming on open ground; cover to be had was not
+    tried].
+  - A target that moves off is shot at again beyond the limit plus 15 % [design; a player
+    backing away from the fire gecko was not flamed].
+
+  What the original did [observed: captures `p52g_melee_only_9851`,
+  `p53c_lurk_centaur_9836` (one trial a distance), `p53a_fire_gecko_9836` (two) and
+  `p53b_gecko_backing_9836` (four runs), 2026-12-24, on open ground]:
+
+  | | Lakelurk, centaur | Fire gecko |
+  |---|---|---|
+  | Player in reach, standing | Begun at 750 units or nearer: no shot; at 850: one and none; at 950 or further: 1 to 6. The nearest shots began at 738 to 788, one at 573 | No flame, from 300 to 2,000 |
+  | Change to the own attack | 2.2 to 2.7 s after the last shot, 363 to 689 units off: no fixed distance | Within 1 s from 300 and 600, on arrival (203 to 211) from 1,000 and 2,000 |
+  | Own attack | | From about 200 to 245; at a player backing away begun from up to 490 |
+  | Player on a roof | Own attack first, the ranged one again after about 5 s, then firing on | The same, the first flame at 11.6 s from 627 units; from 438 nothing for 22 s, not copied |
+
+  That one limit serves all is a [hypothesis]: the lakelurk and centaur have nearly the
+  same one with different Min and Max Ranges, and the lakelurk's lies above its weapon's
+  Max Range. No documented field or setting fits: the only one near by name,
+  `fCombatDistanceMin`, is unused and much shorter [documented: GECK wiki Unused Game
+  Settings; Complete List of GameSettings]. That it holds for every creature with a short
+  flame, not only the fire gecko, is a [hypothesis] too.
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the
