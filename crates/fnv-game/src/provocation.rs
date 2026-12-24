@@ -64,8 +64,8 @@
 //!   (`Game::unprovoked_scripted_fight`; its alarm waits for that too,
 //!   `crate::combat_group`) [observed: #9901, four cases in the Silver Rush, captures
 //!   obs_silver_rush_intro_01_alone, p55k, p55l, p55o, p55p, p55q, p55r, observer-checks
-//!   question 180; the rule drawn from them: hypothesis]. One that runs out on a flee
-//!   package going on during combat leaves such a fight about 0.1 s in, before it detects
+//!   question 180; the rule drawn from them: hypothesis]. One whose script gives
+//!   it a package that goes on during combat leaves such a fight about 0.1 s in, before it detects
 //!   anybody: the Silver Rush intro's customer (`Game::combat_blocks`, #2520). The player is helped too (#2794) [hypothesis: whether Assistance
 //!   counts the player as an ally to help is not documented; the maintainer expects it]:
 //!   whoever is in a combat state with the player on its target list is fought by a
@@ -256,7 +256,7 @@ pub enum Note {
     /// and `foe` (the player) did not provoke it (module notes, "Assistance"); noted once
     /// per pair.
     Unprovoked { victim: FormId, foe: FormId },
-    /// `actor`, whom only a script set on the player, left the fight for its flee package
+    /// `actor`, whom only a script set on the player, left the fight for its script package
     /// (`Game::combat_blocks`, #9901), `after` seconds.
     RunsOut { actor: FormId, after: f64 },
     /// ... and detects the player, for the first time since, `after` seconds later.

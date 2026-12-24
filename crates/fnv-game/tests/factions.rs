@@ -1928,20 +1928,20 @@ fn allies_wait_as_long_as_the_scripted_fighter_does_not_detect_the_player() {
 }
 
 #[test]
-fn a_scripted_fighter_on_a_flee_package_leaves_the_fight_at_once() {
+fn a_scripted_fighter_sent_off_by_its_script_leaves_the_fight_at_once() {
     // #9901, the customer's row (the Silver Rush intro): his OnStartCombat gives him a
-    // flee package that goes on during combat, and his fight ends about 0.1 s in. Ours
+    // Travel package that goes on during combat, and his fight ends about 0.1 s in. Ours
     // may detect the player in that time: nobody joins all the same.
     use fnv_game::package::{flags, PackageDef, PackageType};
-    const FLEE_PACK: u32 = 0x8F6;
-    let flee = |flags| PackageDef { ty: PackageType::FleeNotCombat, flags, ..Default::default() };
+    const OUT_PACK: u32 = 0x8F6;
+    let pack = |ty, flags| PackageDef { ty, flags, ..Default::default() };
     let player = FormId::PLAYER_REF;
     let mut f = fixture();
-    f.data.package_defs.insert(FormId(FLEE_PACK), flee(flags::CONTINUE_DURING_COMBAT));
+    f.data.package_defs.insert(FormId(OUT_PACK), pack(PackageType::Travel, flags::CONTINUE_DURING_COMBAT));
     let mut g = game(&f);
     let (own, helper) = scripted_fight(&mut g, true);
     g.tick();
-    call(&mut g, ADD_SCRIPT_PACKAGE, OWN_REF, &[form(FLEE_PACK)]);
+    call(&mut g, ADD_SCRIPT_PACKAGE, OWN_REF, &[form(OUT_PACK)]);
     measured(&mut g, own, Band::Detected);
     assert_eq!(round(&mut g), 0);
     g.time += 0.11;
@@ -1966,7 +1966,7 @@ fn a_scripted_fighter_on_a_flee_package_leaves_the_fight_at_once() {
     let mut g = game(&f);
     let (own, helper) = scripted_fight(&mut g, true);
     g.tick();
-    call(&mut g, ADD_SCRIPT_PACKAGE, OWN_REF, &[form(FLEE_PACK)]);
+    call(&mut g, ADD_SCRIPT_PACKAGE, OWN_REF, &[form(OUT_PACK)]);
     g.attacked_by(own, player);
     assert!(g.hurt_by(own, player, [500.0, 0.0, 0.0]));
     g.time += 0.11;
@@ -1975,16 +1975,43 @@ fn a_scripted_fighter_on_a_flee_package_leaves_the_fight_at_once() {
     assert_eq!(round(&mut g), 1);
     assert!(g.would_attack(helper, player));
 
-    // A flee package without the flag leaves the fight to go on.
+    // Without the flag his fight goes on, and so it does on a script package that fights.
+    for def in [pack(PackageType::Travel, 0), pack(PackageType::Guard, flags::CONTINUE_DURING_COMBAT)] {
+        let mut f = fixture();
+        f.data.package_defs.insert(FormId(OUT_PACK), def);
+        let mut g = game(&f);
+        let (own, helper) = scripted_fight(&mut g, true);
+        g.tick();
+        call(&mut g, ADD_SCRIPT_PACKAGE, OWN_REF, &[form(OUT_PACK)]);
+        g.time += 0.11;
+        g.tick();
+        assert!(g.awareness.state(own).in_combat());
+        measured(&mut g, own, Band::Detected);
+        assert_eq!(round(&mut g), 1);
+        assert!(g.would_attack(helper, player));
+    }
+}
+
+#[test]
+fn an_ordinary_package_that_goes_on_during_combat_ends_no_scripted_fight() {
+    // #9901: only the package a script put on the fighter takes it out of its fight. One of
+    // its own schedule with the same type and flag is for an actor that fights on its way.
+    use fnv_game::package::{flags, PackageDef, PackageType};
+    const ROUTE_PACK: u32 = 0x8F6;
     let mut f = fixture();
-    f.data.package_defs.insert(FormId(FLEE_PACK), flee(0));
+    f.data.package_defs.insert(FormId(ROUTE_PACK), PackageDef { ty: PackageType::Travel, flags: flags::CONTINUE_DURING_COMBAT, ..Default::default() });
     let mut g = game(&f);
-    let (own, _) = scripted_fight(&mut g, true);
+    let (own, helper) = scripted_fight(&mut g, true);
+    let on_route = |g: &mut Game| g.extra.entry(own).or_default().current_package = Some(FormId(ROUTE_PACK));
     g.tick();
-    call(&mut g, ADD_SCRIPT_PACKAGE, OWN_REF, &[form(FLEE_PACK)]);
+    on_route(&mut g);
     g.time += 0.11;
     g.tick();
-    assert!(g.awareness.state(own).in_combat());
+    on_route(&mut g);
+    assert!(g.continues_during_combat(own) && g.awareness.state(own).in_combat());
+    measured(&mut g, own, Band::Detected);
+    assert_eq!(round(&mut g), 1);
+    assert!(g.would_attack(helper, FormId::PLAYER_REF));
 }
 
 #[test]

@@ -2668,19 +2668,24 @@ impl Game<'_> {
         !own
     }
 
-    /// Whether `actor` is on a flee package that goes on during combat (the package type
-    /// Flee Not Combat with the flag Continue During Combat): the one its OnStartCombat
-    /// block added, say. It runs, and does not fight.
+    /// Whether a script gave `actor` a package that takes it out of its fight: the one
+    /// AddScriptPackage put on it, with the flag Continue During Combat, of any type but
+    /// those that fight themselves (Ambush, Use Weapon, Guard) [design]. The case it comes
+    /// from is a Travel package: the Silver Rush customer's, 0x00124270 [observed: its type
+    /// and flag, FalloutNV.esm PACK PKDT, `fnvtool esm decode`]. The actor's ordinary
+    /// packages do not count: 399 of the master's set the flag, for actors that fight on
+    /// their way ([`Game::continues_during_combat`]).
     fn runs_out_of_its_fight(&self, actor: FormId) -> bool {
+        use crate::package::PackageType;
         self.extra
             .get(&actor)
-            .and_then(|e| e.script_package.or(e.current_package))
+            .and_then(|e| e.script_package)
             .and_then(|p| self.package_def(&p))
-            .is_some_and(|d| d.ty == crate::package::PackageType::FleeNotCombat && d.has(flags::CONTINUE_DURING_COMBAT))
+            .is_some_and(|d| d.has(flags::CONTINUE_DURING_COMBAT) && !matches!(d.ty, PackageType::Ambush | PackageType::UseWeapon | PackageType::Guard))
     }
 
-    /// Actors a script alone set on the player that run out on a flee package going on
-    /// during combat leave the fight [`SCRIPTED_RUNAWAY_SECONDS`] after it began, with
+    /// Actors a script alone set on the player that run out on a script package going on
+    /// during combat ([`Game::runs_out_of_its_fight`]) leave the fight [`SCRIPTED_RUNAWAY_SECONDS`] after it began, with
     /// nobody drawn in [observed: #9901, the Silver Rush intro's customer
     /// VFSVanGraffCustomerREF 0x00124121, 6 runs: his fight ends after about 0.1 s on the
     /// package 0x00124270 his OnStartCombat gives him; he notices the player 0.8 to 1.3 s

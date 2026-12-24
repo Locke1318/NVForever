@@ -2650,7 +2650,7 @@ already talking takes over at once, same topic or another; nothing is queued or 
      **Answered 2026-12-24** (#9901; captures obs_silver_rush_intro_01_alone, p55k, p55l,
      p55o, p55p, p55q, p55r; the player stood still) [observed]: they do, once the actor has
      detected the player, and not before. The customer does only 0.8 to 1.3 s after his
-     fight, which his flee package ends after about 0.1 s: nobody draws, VMS29a stays at 0
+     fight, which the package his script gives him ends after about 0.1 s: nobody draws, VMS29a stays at 0
      and he is gone 3 to 5 s later (6 runs, 3 of them with a companion). A thug given
      the same order notices the player within 0.3 s and the others join from 0.4 s on, VMS29a
      200 (2 runs); the volunteer made brave after 7.5 to 7.7 s, and they join 0.1 to 0.3 s

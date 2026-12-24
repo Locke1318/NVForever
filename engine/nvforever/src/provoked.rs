@@ -121,7 +121,7 @@ pub(crate) fn log_notes(mut script: Option<ResMut<ScriptState>>, mut stats: ResM
                 info!("provocation: {}'s allies stay out of its fight against {}: a script started it and {} did not provoke it", name(victim), name(foe), name(foe));
             }
             Note::RunsOut { actor, after } => {
-                info!("provocation: {} leaves the fight a script gave it {after:.2} s after it began: it runs out on its flee package", name(actor));
+                info!("provocation: {} leaves the fight a script gave it {after:.2} s after it began: its script package goes on during combat", name(actor));
             }
             Note::RunawaySees { actor, after } => {
                 info!("provocation: {} detects the player {after:.2} s after it left its fight: it stays out of it", name(actor));

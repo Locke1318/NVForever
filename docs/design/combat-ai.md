@@ -340,7 +340,7 @@ obs_silver_rush_intro_01_alone, p55k, p55l, p55o, p55p, p55q, p55r, 2026-12-24]:
 
 | StartCombat on the player given to | It notices the player | Its allies | VMS29a |
 |---|---|---|---|
-| the intro's customer, in the scene (6 runs, 2 with Boone, 1 with ED-E) | 0.8 to 1.3 s after his fight has ended: his flee package ends it after about 0.1 s | nobody joins | 0 |
+| the intro's customer, in the scene (6 runs, 2 with Boone, 1 with ED-E) | 0.8 to 1.3 s after his fight has ended: the package his script gives him ends it after about 0.1 s | nobody joins | 0 |
 | a thug (2 runs) | within 0.3 s | the first at 0.4 s, all within about 1 s | 200 |
 | the volunteer, made brave (2 runs) | after 7.5 to 7.7 s | nobody before; the first 0.1 to 0.3 s after | 200 |
 | the volunteer as he is, cowardly (1 run) | never in a fight of 5.7 s | nobody | not noted |
@@ -350,14 +350,16 @@ That the actor's own detection is what decides is [hypothesis]. In ours:
 - **Detected** is a measurement after the order, not the band StartCombat writes itself so
   that the fight starts (`Awarenesses::found_out`), and counts once the actor's
   OnStartCombat blocks have run, since these may take it out of the fight [design].
-- **Running out**: an actor such an order alone set on the player, on a flee package (Flee
-  Not Combat) with Continue During Combat, leaves the fight 0.1 s after it began, with
+- **Running out**: an actor such an order alone set on the player, on a package its script
+  gave it (AddScriptPackage) with Continue During Combat, leaves the fight 0.1 s after it began, with
   nobody drawn in, whether or not it detected the player by then; its package moves it on
   (log `provocation: … leaves the fight a script gave it 0.1 s after it began`, then
   `… detects the player … s after it left its fight`). A second later he notices the player,
   so a fight that ended late would bring the Van Graffs in. The customer
-  (VFSVanGraffCustomerREF; the order is INFO 0x0012423E, the package 0x00124270) [observed:
-  the first row]. Hit by the player, he stays in it and his allies help him; his script's
+  (VFSVanGraffCustomerREF; the order is INFO 0x0012423E, the package 0x00124270, a Travel
+  package) [observed: the first row; the type and flag: FalloutNV.esm PACK PKDT, `fnvtool esm
+  decode`]. Any type counts but Ambush, Use Weapon and Guard, which fight themselves
+  [design]; an ordinary package with the flag does not: such actors fight on their way. Hit by the player, he stays in it and his allies help him; his script's
   OnHit (SCPT 0x0012424C) sets the Van Graffs against the player besides.
 - **The player's companions** stand for the player here: the actor is after them by its
   order alone, so its allies do not take a companion for its attacker, unless the companion
