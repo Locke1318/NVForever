@@ -517,7 +517,7 @@ pub fn listing(world: &mut World<'_>, holder: FormId) -> Result<Listing, SimErro
             equipped: extra.equipped,
             quest: false, // below, once the inventory is no longer borrowed
             condition: at,
-            icon: it.as_ref().and_then(|i| i.icon.clone()),
+            icon: None, // below, as `quest`
             price: None,
             bartered: false, loaded: false, dim: false,
             mods: extra.mods,
@@ -531,6 +531,7 @@ pub fn listing(world: &mut World<'_>, holder: FormId) -> Result<Listing, SimErro
     }
     for r in &mut rows {
         r.quest = world.is_quest_item(r.item);
+        r.icon = world.item_icon(r.item);
     }
     sort_rows(&mut rows);
     let value = rows.iter().map(|r| (r.value.unwrap_or(0) + r.mods_value) as i64 * r.count as i64).sum();
@@ -563,7 +564,7 @@ fn add_dropped_beside(world: &World<'_>, holder: FormId, l: &mut Listing) {
             equipped: false,
             quest: world.is_quest_item(s.base),
             condition: at,
-            icon: it.as_ref().and_then(|i| i.icon.clone()),
+            icon: world.item_icon(s.base),
             price: None,
             bartered: false, loaded: false, dim: false,
             mods: s.extra.mods,
@@ -1282,6 +1283,40 @@ pub fn owned_loose(world: &World<'_>, merchant: FormId) -> Vec<FormId> {
         .collect()
 }
 
+/// The container that holds the goods of a merchant without a merchant container (#9777):
+/// in the merchant's cell, owned by it (its base or its reference) in the plugin and still,
+/// still where the plugin placed it, enabled, and of a base with the Respawns flag; the
+/// lowest FormID of several. The merchant trades from it as from a merchant container: it
+/// sells what is in it, pays from its caps and puts what it buys there [hypothesis: observer
+/// check 9777-vendor-without-merchant-container].
+///
+/// Two of the 97 speakers with a ShowBarterMenu line in FalloutNV.esm have no XMRC and own
+/// such a container: Contreras (`SupplyOfficerContrerasREF` 0x000E5517) with 0x000E5516, and
+/// Doctor Kemp (0x000F3BD5) with `DoctorKempStoreREF` 0x000F3BD6. Both containers have the
+/// vendors' container script and hold the vendors' caps; the five other masters have none
+/// [observed: a parse of the owner's plugins, 2026-12-23]. A merchant with a merchant
+/// container (Blake) never gets here, so its boxes stay theft-only (#6193).
+pub fn owned_shop(world: &World<'_>, merchant: FormId) -> Option<FormId> {
+    let placed = world.placed;
+    let (cell, base) = match world.peek(merchant) {
+        Some(s) => (s.cell?, s.base),
+        None => placed.get(merchant).and_then(|p| Some((p.cell?, p.base)))?,
+    };
+    let owns = |o: Option<FormId>| o.is_some_and(|o| o == base || o == merchant);
+    placed
+        .by_cell
+        .get(&cell)
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|&r| {
+            let Some(p) = placed.get(r) else { return false };
+            let (item, here, owner) = world.peek(r).map_or((p.base, true, p.owner), |s| (s.base, s.cell == Some(cell) && !s.deleted(), s.extra.owner));
+            r != merchant && here && owns(p.owner) && owns(owner) && world.container_respawns(item) && world.is_enabled(r).unwrap_or(false)
+        })
+        .min()
+}
+
 /// The containers besides its stock whose goods a merchant sells (#6167): container
 /// references now in the merchant's cell, enabled and not deleted, the stock and the
 /// merchant themselves left out, that are
@@ -1388,7 +1423,7 @@ fn add_owned_loose(world: &World<'_>, merchant: FormId, l: &mut Listing) {
             equipped: false,
             quest: world.is_quest_item(item),
             condition: None,
-            icon: it.as_ref().and_then(|i| i.icon.clone()),
+            icon: world.item_icon(item),
             price: None,
             bartered: false,
             loaded: false,
@@ -2242,7 +2277,6 @@ impl MenuModel {
     /// are merged into `l.rows` and vanilla Keyring/Caravan Cards pre-folding is deferred to
     /// [`MenuModel::fold_ysi_categories`] so ySI's own Misc categories govern grouping.
     fn fold(&self, l: &mut Listing, world: &World<'_>) {
-        let forms = world.forms;
         if self.has_ysi_categories_for_tab(3) {
             if !self.cards.is_empty() {
                 for &card in &self.cards {
@@ -2259,7 +2293,7 @@ impl MenuModel {
                             equipped: false,
                             quest: false,
                             condition: None,
-                            icon: forms.item(card).and_then(|i| i.icon.clone()),
+                            icon: world.item_icon(card),
                             price: None,
                             bartered: false,
                             loaded: false,
@@ -2304,7 +2338,7 @@ impl MenuModel {
                                 equipped: false,
                                 quest: false,
                                 condition: None,
-                                icon: forms.item(card).and_then(|i| i.icon.clone()),
+                                icon: world.item_icon(card),
                                 price: None,
                                 bartered: false, loaded: false, dim: false,
                                 mods: 0,
@@ -3162,6 +3196,9 @@ mod ysi_categories_tests;
 #[cfg(test)]
 #[path = "model/rename_tests.rs"]
 mod rename_tests;
+#[cfg(test)]
+#[path = "model/icon_tests.rs"]
+mod icon_tests;
 /// [design, #2403] Synthetic list/quantity/confirmation states for detector regressions.
 #[cfg(feature = "report-test-support")]
 #[doc(hidden)]

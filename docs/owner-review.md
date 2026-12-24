@@ -38,6 +38,15 @@ the bullet and note the ruling in the spec it links to.
   ordinary blow; (c) leave it, if the original is the same. Observer check 253 asks the
   original. Until you rule, nothing changes
   ([combat rules](spec-notes/combat-rules.md), "Knockback").
+- **Should hits on a foe already fighting you stop being sneak criticals for 10 s after it
+  last detected you (#9215)?** Your rule of 2026-10-25, "all unseen hits from a sneaking
+  player are criticals", stands and nothing about it changed: a foe that turns its back in
+  the middle of a fight takes a sneak critical, and the sneak word goes by detection. What
+  is new [design; player reports R-QQ6LZA5M, R-FA2WX82G]: for those 10 s
+  (`awareness::TARGET_HOLD`) a fighter still knows of its foe, turns back to where it last
+  knew it to be, and goes on firing at one in its plain view that it does not detect (a
+  Stealth Boy, the dark; #9213). What the original does with such a hit is observer check
+  9215-fighter-that-turns-its-back ([alert](design/alert.md) §2).
 - **Automatic device switching (#2200).** [design, #2200] Switch the saved two-device
   choice on fresh use, default ON with a Controls/INI opt-out; ignore only the switching
   press edge, preserve all releases, and require the old device idle at frame start with
@@ -1255,6 +1264,24 @@ Not a gameplay decision, and not needed before phase M5. The script host (an aut
 route with no compiler) runs either Lua or GECK/xNVSE-style script compiled by
 NVForever's own compiler. Hooks for ESP scripts are a third option.
 [code-mods](design/code-mods.md) §12.1, §17 item 8.
+
+## Code mods: what moving NVForever's own content needs from you (2026-12-23)
+
+Asked under #6538 Part 2 (your ruling of 2026-12-22, #9668). Nothing below is built.
+
+- **How the first-party mod ships and starts (#6540, step 3).** Proposed: its files are
+  built into the game and written to the home's `codemods` folder at start, it is on
+  with its permissions accepted without the prompt, and the launcher and the Code Mods
+  page list it and turn it off like any mod. Rule otherwise (a folder in the release
+  archive, or the prompt shown once) and the step changes shape, not size.
+- **New API areas the other rows need** (AGENTS.md: a new capability domain needs your
+  word). A prompt with a second action beside the original one (campfire, #9732); the
+  cursor's position and models from the game's files as light visuals and hand props
+  (darts, pool, fillet, #9733); created references under a key that is the same on
+  every co-op machine, the player knocked out, an NPC seated on a given chair (arm
+  wrestling, drinking contest, #7405); where grass grows, the grass burn map and an
+  explosion event (grass fires, #9734); premade characters handed over as data
+  (#9735). Say which of these you want built and each gets its design first.
 
 ## Launcher: the mod list on the game's command line (2026-12-10)
 
