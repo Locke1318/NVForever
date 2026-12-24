@@ -1122,6 +1122,18 @@ the bullet and note the ruling in the spec it links to.
   only still keeps its prompt, since that block may refuse the search; widening it would
   show lists a script meant to keep shut ([quick-loot.md](design/quick-loot.md) §2).
 
+- **An actor whose direct way is cut walks any distance round (#9535).** [design, #9535] In
+  Tale of Two Wastelands a quest actor set out on 208,000 units for a place 10,800 away.
+  What cuts his direct way is a vertibird that comes and goes, 0x0A07FC3B [observed: fnvtool nav path, 2026-12-24]. Nothing refuses such a walk today;
+  the log now names what cuts the direct way. *Rule otherwise
+  on:* where an obstacle that comes and goes, or a closed door, cuts a direct way at most a
+  quarter as long, the actor goes up to it and waits there until it opens, then goes on. Its
+  effect on ordinary travel: none where nothing of that kind is on the direct way, so long
+  walks round mountains, rivers and walls stay; but an actor would then wait for ever at an
+  obstacle no script ever takes away, where today it arrives late. Not known: whether a
+  script takes this vertibird away while he would wait. Recommended: check that before
+  ruling. [navmesh](design/navmesh.md) §3.
+
 ## Not a gameplay decision: what the extender work needs from you (2026-10-25)
 
 
