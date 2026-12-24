@@ -829,6 +829,12 @@ pub struct Fighters {
     /// `body_weapons` to hand the turn on (#2739).
     turns: HashSet<u32>,
     spent: HashSet<u32>,
+    /// Creatures that can use their own attack beside their body guns (`body_weapons`):
+    /// one closes in on its target while it breathes fire ([`flame_close_in`], #9836).
+    own_attack: HashSet<u32>,
+    /// Within what distance each creature with such an attack strikes with it
+    /// ([`creature_spacing`]'s), centre to centre, for `body_weapons`' choice.
+    own_strike: HashMap<u32, f32>,
     /// When each gunman may next throw a grenade, and at whom that wait was rolled
     /// (`npc_grenades`): kept over a change of fighter, rolled again for a new target.
     grenade_at: HashMap<u32, (FormId, f32)>,
@@ -986,6 +992,21 @@ impl Fighters {
             self.turns.remove(&actor);
             self.spent.remove(&actor);
         }
+    }
+
+    /// `actor` can use its own attack beside its body guns or not (`body_weapons`, #9836).
+    pub fn set_own_attack(&mut self, actor: u32, on: bool) {
+        if on {
+            self.own_attack.insert(actor);
+        } else {
+            self.own_attack.remove(&actor);
+        }
+    }
+
+    /// Within what distance fighting creature `actor` strikes with its own attack, units;
+    /// `None` when it has no arm beside its guns, or is not known yet (#9836).
+    pub fn own_strike(&self, actor: u32) -> Option<f32> {
+        self.own_strike.get(&actor).copied()
     }
 
     /// Whether `actor`'s body gun has spent its magazine since last asked (#2739).
@@ -1638,6 +1659,18 @@ pub fn engage(arm_reach: Option<f32>, gun: Option<GunReach>) -> (f32, f32) {
             (reach * MELEE_ENGAGE_SHARE, reach)
         }
     }
+}
+
+/// A flame's (stop, close in again beyond) distances for a creature that has an attack of
+/// its own as well: that attack's (`own`, [`creature_spacing`]), so it closes in breathing
+/// fire and strikes once there, instead of standing at the flame's own distance. Any
+/// other gun, or no such attack: `None`, the gun's own [`engage`] [observed: campaign
+/// `creature_blows`, 2026-12-24, combat-rules.md §10.2: a fire gecko used its own attack
+/// only, most hits 200 to 240 units from a standing player, #9836; hypothesis: that it
+/// breathes fire on its way there, and that other creatures with a flame and an attack of
+/// their own do the same].
+pub fn flame_close_in(gun: Option<GunReach>, own: Option<(f32, f32)>) -> Option<(f32, f32)> {
+    own.filter(|_| gun.is_some_and(|g| g.flame))
 }
 
 /// How an NPC moves as it fires, for its shot's spread: [`Stance::moving`] and
@@ -2432,6 +2465,12 @@ pub(crate) fn fight(
             let reach = reach_of(c, &arm, scale);
             let gap = gap(id, target.0, feet, tfeet);
             let radii = radii(id, target.0);
+            // Its own attack beside its body guns: how near it wants to be for that, and
+            // from where it strikes (`body_weapons` chooses by it, #9836).
+            let own_spacing = (matches!(arm, Arm::Gun(_)) && strikes_near.contains(&id))
+                .then(|| arm_of(c, g, None, me, scale, false, rigs.get(&id).map(|r| r.skeleton.as_str())))
+                .filter(|own| matches!(own, Arm::Creature(..)))
+                .map(|own| creature_spacing(gap.map(|gap| away - gap), reach_of(c, &own, scale)));
             let want = match (&arm, gap) {
                 // Melee with bodies to measure: from where its feet are, as far as the
                 // bodies' gap allows.
@@ -2451,7 +2490,12 @@ pub(crate) fn fight(
                     let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
                     (chase_stop(stop, bodies, target_away(fighter.target_velocity, to)), strike)
                 }
-                _ => engage((!matches!(arm, Arm::Gun(_))).then_some(reach), gun),
+                _ => flame_close_in(gun, own_spacing.filter(|_| f.own_attack.contains(&id)))
+                    .unwrap_or_else(|| engage((!matches!(arm, Arm::Gun(_))).then_some(reach), gun)),
+            };
+            match own_spacing.or_else(|| matches!(arm, Arm::Creature(..)).then_some(want)) {
+                Some((_, strike)) => f.own_strike.insert(id, strike),
+                None => f.own_strike.remove(&id),
             };
             g.awareness.engage.insert(me, want);
             // Its Combat Radius (§17.4): a hit moves where it measures from; it pursues a
@@ -3909,6 +3953,7 @@ pub(crate) fn fight(
         let gone: Vec<u32> = f.fighters.keys().copied().filter(|id| !still.contains(id)).collect();
         for id in gone {
             f.fighters.remove(&id);
+            f.own_strike.remove(&id);
             g.awareness.engage.remove(&FormId(id));
             g.awareness.aiming.remove(&FormId(id));
             g.awareness.pace.remove(&FormId(id));
@@ -4787,6 +4832,28 @@ mod tests {
         let power = NpcSwing { t: 0.7, clip: Some(clip), run: 1, power: true, speed: 1.0, creature: true };
         assert_eq!(power.next(), None);
         assert_eq!(power.ready_in(0.5), 0.0);
+    }
+
+    /// #9836: a fire gecko stood at its flame's own distance, where its own attack was
+    /// never in reach, and only breathed fire.
+    #[test]
+    fn a_flames_bearer_with_an_attack_of_its_own_closes_in_to_strike() {
+        use fnv_combat::body_weapon::{choose, Arm as Rule};
+        let flame = GunReach { flame: true, ..gun_reach(600.0, 1.0, 10_000.0, 0.0) };
+        let own = creature_spacing(Some(60.0), 130.0);
+        // Its own distance for the flame is outside its own attack's reach ...
+        assert!(flame.engage().0 > fnv_combat::body_weapon::CLOSE);
+        // ... so it goes on to where it strikes, and there it takes up its own attack.
+        let (stop, strike) = flame_close_in(Some(flame), Some(own)).expect("it closes in");
+        assert_eq!((stop, strike), own);
+        assert!(stop < strike);
+        let melee = Rule { melee: true, min_range: 0.0, max_range: 0.0, strike, blast: 0.0, dps: 0.0, usable: true };
+        let breath = Rule { melee: false, min_range: 0.0, max_range: 600.0, strike: 0.0, blast: 0.0, dps: 30.0, usable: true };
+        assert_eq!(choose(&[melee, breath], stop, Some(1)), Some(0));
+        assert_eq!(choose(&[melee, breath], flame.engage().0, Some(1)), Some(1));
+        // A creature with no attack of its own, and one with another gun, keep the gun's distance.
+        assert_eq!(flame_close_in(Some(flame), None), None);
+        assert_eq!(flame_close_in(Some(gun_reach(600.0, 1.0, 10_000.0, 0.0)), Some(own)), None);
     }
 
     #[test]

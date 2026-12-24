@@ -1248,6 +1248,8 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   NVForever's fired `WeapNVFireGeckoFlame` instead in all three fights, bursts of 11.5 a
   hit, and never struck. Why the original does not use the flame here is not known; a player
   farther away was not tried.
+  Since #9836 NVForever's closes in as it breathes fire and strikes once in reach
+  [hypothesis for the way in: observer check 9836-fire-gecko-attack-by-distance].
 - **Seen once in NVForever:** one of its three night stalkers ran up and never struck in
   45 s; the log's last distance for it is 144 units. Not looked into.
 - Not measured: a player who moves or fights back, several creatures at once, other levels.

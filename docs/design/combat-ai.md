@@ -2163,6 +2163,17 @@ bloatfly and protectron folders also keep stance clips there.
   per second; at most one switch every 1.5 s, the new arm's equip clip played before it
   attacks. Mister Handy: saw within 192, flamer beyond. Mister Gutsy: flamer within 512,
   plasma gun beyond 600, and between the two the one in use.
+- **Its own attack first, once in reach** (#9836): a creature's own attack goes before the
+  gun in use once its target is within the distance it strikes from
+  (`body_weapon::Arm::strike`, `npc_combat::creature_spacing`), and a creature with a flame
+  and an attack of its own closes in to that distance as it breathes fire
+  (`npc_combat::flame_close_in`), instead of standing at half the flame's reach
+  [observed: the original's fire gecko used its own attack only on a standing player,
+  combat-rules.md §10.2; hypothesis: that it breathes fire on its way in, and that fire
+  ants and others with a flame do the same: observer check
+  9836-fire-gecko-attack-by-distance]. Before, it stood outside the 192 units and only
+  breathed fire, and a flame in use was kept wherever it suited. Guns that are no flame
+  keep their distance. A Ranged Only style or SetPreventWeaponSwitch leaves it as it was.
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the
