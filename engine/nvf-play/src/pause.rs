@@ -53,7 +53,7 @@
 //! to <new>`, `pause menu: rename refused: <why>`, `pause menu: rename cancelled`.
 //!
 //! **The settings page** (#1953; docs/design/settings-page.md) lists the rows of
-//! [`crate::settings`] and the controls of `crate::bindings` in eight standard tabs, the original's
+//! [`crate::settings`] and the controls of `crate::bindings` in nine standard tabs, the original's
 //! four categories first: Gameplay, Display, Audio, Controls, then Graphics, NVF Features,
 //! Tweaks and Debug. Code Mods follows Debug when packages are discovered
 //! (`crate::settings_layout` says each row's tab and category; a row it does
@@ -1445,7 +1445,7 @@ const VALUE_PAD: f32 = 6.0;
 const METER_MIN: f32 = 100.0;
 /// The settings page's rows' top: higher than the column's (360 with the pause menu's
 /// five entries), where nine rows and the note under them ran off the bottom [design:
-/// #1210]. The rail starts there too: Search, Changed and the eight standard tabs are ten lines
+/// #1210]. The rail starts there too: Search, Changed and the nine standard tabs are eleven lines
 /// [design: #1953, the menu overhaul].
 const OPTIONS_TOP: f32 = 120.0;
 /// The search's line over the rows [design: #1953; the heading links were there before the
@@ -7739,7 +7739,26 @@ fn draw(world: &mut World) {
         });
     });
     world.flush();
-    world.resource_mut::<PauseView>().drawn = Some(now);
+    // What the first page's column shows, said when it changes: a pause menu that drew no
+    // entry (#6798) looked the same in the log as one that did (#7901).
+    let before = world.resource_mut::<PauseView>().drawn.replace(now);
+    let now = world.resource::<PauseView>().drawn.clone();
+    if let Some(now) = now.filter(|n| n.page == Page::Main && !n.under_main) {
+        let same = before.is_some_and(|b| b.page == Page::Main && !b.under_main && b.column == now.column && b.pause_overlay == now.pause_overlay);
+        if !same {
+            let mut drawn: Vec<usize> = world.query::<&PauseButton>().iter(world).filter_map(|b| if let PauseButton::Column(i) = b { Some(*i) } else { None }).collect();
+            drawn.sort_unstable();
+            info!("{}", column_line(&drawn.iter().filter_map(|&i| now.column.get(i)).map(|c| c.0.as_ref()).collect::<Vec<_>>()));
+        }
+    }
+}
+
+/// The log's line of the entries the pause menu's column draws.
+fn column_line(entries: &[&str]) -> String {
+    match entries {
+        [] => "pause menu: the column draws no entry".to_string(),
+        e => format!("pause menu: the column draws {}", e.join(", ")),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -7901,6 +7920,10 @@ fn finish_resume(world: &mut World) {
 /// The Mods page's nine past blank pages, one test each (#7901).
 #[cfg(test)]
 mod mods_page_regressions;
+
+/// The mod of the Mods page's smoke scenarios (`tools/smoke/fixtures/mods-page-home`), headless.
+#[cfg(test)]
+mod mods_page_smoke_fixture;
 
 /// The pause menu over the Pip-Boy (#8986).
 #[cfg(test)]

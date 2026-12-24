@@ -642,6 +642,39 @@ impl<'a> Game<'a> {
         self.dialogue.as_ref().is_some_and(|c| self.talker(c.actor).0 == who) || self.in_another_players_talk(actor)
     }
 
+    /// Whether `trigger`'s OnTrigger block for the player waits for a co-op conversation to
+    /// close, the player still standing in it. In single player no trigger block runs behind
+    /// a conversation, the game standing still; in co-op the world runs on
+    /// ([`Game::world_runs_in_menu`]), so what stands still then is
+    /// - every trigger's per-frame block for the player while this player talks; and
+    /// - while another player talks, the block of a trigger whose script names that speaker.
+    ///
+    /// [design: co-op only; observed: a co-op host's log, 0.10.0, issue #6807: Angela
+    /// Williams's greeting (INFO 0x000F1B05) gave the controls back, and 18 ms later, the
+    /// conversation still open, V22AngelaWilliamsTalkTrigger (SCPT 0x0017B776) took them
+    /// again, her Dialogue package being current until the conversation closes
+    /// ([`Game::let_go_talked_package`]); nothing gave them back after it.] The player
+    /// entering or leaving a trigger still runs its blocks.
+    pub fn trigger_waits_for_talk(&self, trigger: FormId) -> bool {
+        if !self.coop_game {
+            return false;
+        }
+        if self.dialogue.is_some() && self.party.guest.is_none() {
+            return true;
+        }
+        if self.coop_talking.is_empty() && !self.party_talks_open() {
+            return false;
+        }
+        let Some(unit) = self.ref_script(trigger).and_then(|s| self.data.enabled_script(s)) else { return false };
+        unit.unit.refs.iter().any(|slot| match slot {
+            fnv_script::unit::RefSlot::Form(f) => {
+                let f = FormId(*f);
+                f != FormId::PLAYER_REF && (self.in_player_conversation(f) || self.party_talks_with(f))
+            }
+            _ => false,
+        })
+    }
+
     /// A package change asked of `actor` while a co-op conversation holds it: noted, to be
     /// taken up by [`Game::release_conversation_packages`]. Returns whether it was held.
     pub(crate) fn hold_for_talk(&mut self, actor: FormId, asked: Option<FormId>) -> bool {
@@ -802,7 +835,10 @@ impl<'a> Game<'a> {
             if let Some(e) = self.extra.get_mut(&a) {
                 e.package_blocked.clear();
             }
-            self.evaluate_package(a);
+            // One in a package's talk chooses after it (`Game::in_package_talk`, #9508).
+            if !self.in_package_talk(a) {
+                self.evaluate_package(a);
+            }
         }
         actors
     }
@@ -868,7 +904,10 @@ impl<'a> Game<'a> {
     /// [`Game::select_package`]], as a package it never left: no end doors, change script
     /// or OnPackageChange (#7046); its goal is forgotten and the AI works it again
     /// (`ai_reset`) [design]. A package changed in the meantime drops the timer.
+    /// A package whose talk with another actor still goes on ends after it
+    /// ([`Game::in_package_talk`], #9508).
     pub fn end_timed_packages(&mut self) {
+        self.finish_package_talks();
         self.extra.refresh_index();
         if self.extra.index.package_ends.is_empty() {
             return;
@@ -894,6 +933,9 @@ impl<'a> Game<'a> {
         for a in due {
             if self.extra.get(&a).is_some_and(|e| e.dead) || self.ai_off(a) {
                 self.extra.entry(a).or_default().package_ends = None;
+                continue;
+            }
+            if self.in_package_talk(a) {
                 continue;
             }
             if self.extra.get(&a).is_some_and(|e| e.package_ends_by_schedule) {
@@ -984,6 +1026,8 @@ impl<'a> Game<'a> {
         }
         if reference != FormId::PLAYER_REF {
             self.teleported.insert(reference);
+            // Moved away by a script: no talk keeps either side in its package.
+            self.package_talks.retain(|a, t| *a != reference && t.target != reference);
             // A script relocating an actor running a Must Complete / Must Reach Location
             // package lets the next choice drop it if it is no longer valid (issue #3041:
             // VERStalkersSouth01 moves the night stalkers to their holding interior and
@@ -1046,8 +1090,13 @@ impl<'a> Game<'a> {
     /// The periodic choice the game makes for an actor (about every 10 seconds
     /// [documented: "seem to be", GECK wiki; observed: actors switched 0.4 to 26 real
     /// seconds after a schedule boundary]): choose again unless the current package is
-    /// held ([`Game::package_held`]).
+    /// held ([`Game::package_held`]) or a Dialogue package's talk with another actor
+    /// holds it ([`Game::in_package_talk`]).
     pub fn update_package(&mut self, actor: FormId) -> Option<FormId> {
+        self.finish_package_talks();
+        if self.in_package_talk(actor) {
+            return self.extra.get(&actor).and_then(|e| e.current_package);
+        }
         match self.package_held(actor) {
             Some("continue if PC near") => {
                 // Whether the choice wanted another package is what
