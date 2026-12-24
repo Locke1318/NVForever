@@ -29,7 +29,7 @@ town's side.
   | 2,000 to 3,000 | all 10 trials, 1.7 to 3.3 s after the fight began |
   | 3,200 to 3,600 | 4 of 9: at 2.5, 2.5, 8.2 and 16.3 s |
   | 4,000 | none of 2; two more, free to walk, joined at 9.7 and 19.0 s, by then 3,284 and 3,335 units away |
-  | 5,000 to 9,000 | none of 7 (one of 5,000 watched for 60 s) |
+  | 5,000 to 9,000 | none of 8 (one of 5,000 watched for 60 s; two of 5,000, free to walk, were 3,280 and 3,368 units away when the 25 s ended) |
 
   - They joined in Combat, the player their target, before they detected the player (in the
     trials nearer than 2,000 units and one at 2,000, left out of the table, they detected the
