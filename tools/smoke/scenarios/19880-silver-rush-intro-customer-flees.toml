@@ -10,7 +10,7 @@ run_seconds = 100
 expect = [
   { re = 'script: OnStartCombat of FalloutNV\.esm\|SCPT 0x0012424C ran', label = "the intro's startcombat reaches the customer's OnStartCombat" },
   { re = "provocation: VFSVanGraffCustomer.*'s allies stay out of its fight against the player", label = "his allies leave the scripted fight alone" },
-  { re = 'npc combat: VFSVanGraffCustomer.* flees from the player: its confidence is Cowardly', label = "the coward flees, unhurt" },
+  { re = 'npc combat: VFSVanGraffCustomer.* flees from the player: (its confidence is Cowardly \(|group threat ratio [\d.]+ below its confidence [\d.]+ \(rating 0, .*)health (?P<full>\d+) of (?P=full)\)', label = "the coward flees, unhurt" },
   { re = 'script: VFSVanGraffCustomerREF disabled', label = "he runs out to the trigger that disables him" },
 ]
 forbid = [
