@@ -270,10 +270,11 @@ with a Turning Speed of 0 itself and takes its Base Data from `VMQTopsYesMan`
 From 2026-12-09 to 2026-12-24 (#7069) the flag was read from the Base Data template, so
 the screen was not held still and could be set on the player. [hypothesis: that the
 original counts the own flag; a flag the template overruled would do nothing, and the
-owner's rule is that the screens never turn, #2150.] The masters' creatures whose own flag
-differs from their Base Data template's are printed by the test
-`yes_mans_screen_is_immobile_by_its_own_record` (tests/fixtures_data.rs, with the game's
-data).
+owner's rule is that the screens never turn, #2150.] In the masters it is the only
+creature whose own flag differs from its Base Data template's; it is placed twice,
+0x0016A21E and 0x00171B45, and both now read Immobile, Turning Speed 0 and a fixture
+[observed: the test `yes_mans_screen_is_immobile_by_its_own_record`, tests/fixtures_data.rs,
+run with the game's data, 2026-12-24]. Smoke: `yes-man-screen-never-turns`.
 
 ## 10. Checks
 
