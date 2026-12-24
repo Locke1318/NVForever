@@ -809,6 +809,32 @@ searches, and fights when it detects the foe. An alarm passed on by an ally is n
 on again. This is in addition to §10.3 (an ally that sees a fight joins it). Log:
 `combat group: A alarms B about C (noticed it | started fighting)`, `… sends no alarm …`.
 
+**What the original does when the first fighter dies** [observed: capture jobs
+`p52d_sneak_group_9443` and `p52j_sneak_group_late_9443`, 2026-12-24, save nvfairport, #9443].
+Three Powder Gangers (0x0016BA69) on open ground by day, the player sneaking in view of
+all three: one 450 units off facing the player, two behind it facing away, 790 or 1,520
+units off. The first detects the player and starts fighting; it is then killed with a
+silenced pistol. One run each; `IsInCombat`, `IsCombatTarget player`, `GetDetected player`
+of each and the word on the screen or `GetPCDetectionState`, two to ten times a second.
+
+| The first dies after | The other two | The sneak word |
+|---|---|---|
+| 0.4 s, others 1,520 off | detect the player but do not fight; come nearer; fight from about 20 s on, near the player | [DETECTED] until then, then [DANGER] |
+| 0.4 s, others 790 off | detect the player for 5 s, then lose them and wander off; one fights after about 60 s | [DETECTED], then [HIDDEN], later [DANGER] |
+| 1.4 s, others 790 off, not yet in the fight | the same, not back within 40 s | [DANGER], then [DETECTED], then [HIDDEN] |
+| 1.8 s, others 1,520 off, in the fight since 1.1 and 1.5 s | fight on to the end of the run, 40 s | [DANGER] throughout |
+| 5.8 s, others 790 or 1,520 off, in the fight | the same | [DANGER] throughout |
+| not at all | in the fight about 2 s after it began | [DANGER] |
+
+- **Comrades join the fight itself, 1 to 2 s after the first one starts it**, once they detect
+  the player too, and stay in it whether or not that one lives.
+- **A death alone starts no fight**: killed before they have joined, the first one takes the
+  fight with it, though they detect the player at that moment.
+- After the kill the word was never [CAUTION], which showed only for the first 0.2 to 0.5 s
+  of a fight.
+
+Not checked: comrades with no sight of the player, and a group indoors.
+
 ### 12.4 NPC against NPC [design on the wiki's Friendly Fire rules]
 
 - A hit by another actor goes to `Game::attacked_by_actor`: a victim that would not
