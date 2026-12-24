@@ -12,9 +12,9 @@
 //!   has `h2hattack…` clips (a fire gecko's bite). Creatures with a drawable weapon in
 //!   hand (`outfits::arm_creatures`) are left to that.
 //!   A Melee Only creature with an attack of its own does not use a gun it carries no
-//!   ammunition for ([`switch`]) [hypothesis, under test, #9851: the original's melee
-//!   roboscorpion never fired its stinger, the suicide one, which carries cells, did].
-//!   Rounds are not used up.
+//!   ammunition for ([`switch`]) [observed: the original's melee and suicide roboscorpions
+//!   fired their stinger with cells and not without, 2026-12-24, #9851; hypothesis: that
+//!   it holds for every such creature]. Rounds are not used up.
 //! - **Using one**: a body weapon is drawn as a weapon without a model: a
 //!   [`WeaponHold`] with its stance (its draw cycle plays the stance's equip, aim and
 //!   unequip clips; `alert.rs` draws it in a fight) and a [`BodyWeapon`] on the root, which

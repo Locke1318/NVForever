@@ -2244,7 +2244,7 @@ bloatfly and protectron folders also keep stance clips there.
   | From 1,000 or 2,000 units | On the way in | Change to the own attack |
   |---|---|---|
   | Suicide roboscorpion | fires at about 1,470, 1,220, 950 and 690; from 1,000 once, begun at 713 and 739; no stop | at 139 to 215 |
-  | Melee roboscorpion | never fires (four runs) | none: it has another weapon in hand from the start |
+  | Melee roboscorpion | fires only when its loot list gave it cells (below); in these four runs never | none: it has another weapon in hand from the start |
   | Evolved centaur | one shot, begun at 822 | 2.7 s after it, at 440 |
   | Lakelurk king | two, begun at 932 and 719 | 2.2 s after the last, at 543 |
   | Gojira | no flame before 319; stops at 317 | never: flames on for 26 s |
@@ -2261,14 +2261,16 @@ bloatfly and protectron folders also keep stance clips there.
     the weapon's Max Range makes the difference is a [hypothesis]; their weapon lists (CREA
     LNAM) differ too.
 - **A Melee Only creature's gun without rounds is none** (#9851,
-  `fnv_combat::data::CombatForms::has_rounds`) [hypothesis, under test]: with an attack of
-  its own, it does not use a body gun while it carries no ammunition the gun accepts (WEAP
-  NAM0), looked at through the fight. The original's melee roboscorpion never fired its
-  stinger in four runs, the suicide one did in each [observed, above]; the second carries a
-  levelled list of cells, the first only a loot list that may give some [observed:
-  OldWorldBlues.esm's CREA inventories]. Rounds are not used up ("they dont use ammo",
-  owner). Other styles are left out: Securitrons and holograms (Ranged Only) can never
-  carry rounds for their guns, and do fire them.
+  `fnv_combat::data::CombatForms::has_rounds`): with an attack of its own, it does not use a
+  body gun while it carries no ammunition the gun accepts (WEAP NAM0), looked at through the
+  fight. So do the original's two roboscorpions [observed: capture `p53n_stinger_ammo_9851`,
+  2026-12-24, two fights each, begun at 1,500 units]: the melee one without cells fired no
+  shot, with cells (50 given, or some from its loot list) it fired twice a fight, at about
+  1,100 and 900, running on, and changed to its own attack at 490 to 505; the suicide one
+  with its cells taken fired none. The cells were not used up, nor are they here. That it
+  holds for every Melee Only creature is a [hypothesis]. Other styles are left out:
+  Securitrons and holograms (Ranged Only) can never carry rounds for their guns, and do
+  fire them.
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the
