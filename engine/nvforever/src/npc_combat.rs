@@ -134,14 +134,13 @@
 //!   creature's key, combo window and clip end are divided by its blow's attack speed (1
 //!   today), in the manner of the guns' `a:` key (#2739) [design, #2535 review].
 //!
-//! - **Swimming** (#7535): a melee fighter whose character swims makes no power attack
-//!   (a creature's, a person's or a lunge) and waits [`fnv_combat::swim_melee::
-//!   SWIM_STRIKE_SLOWDOWN`] times as long between its blows, not brought forward by a
-//!   combo key, until it wades or stands again [design, #7535: combat may use modern
-//!   design; observer check 7535-melee-while-swimming]. It reads the same
-//!   swimming as the No Combat in Water hold below (`Motion::swimming`, its physics
-//!   character's), so a fighter without a character this frame fights as on land
-//!   [hypothesis: rare in deep water, as a swimmer keeps its character while it moves].
+//! - **Swimming** (#7535): a melee fighter whose character swims strikes no blow, power
+//!   attacks and lunges included, and blocks none, until it wades or stands again
+//!   ([`fnv_combat::swim_melee`]) [observed: captures p55b_swim_*_7535]. It closes in and
+//!   stays in the fight. It reads the same swimming as the No Combat in Water hold
+//!   (`Motion::swimming`, its physics character's), so a fighter without a character this
+//!   frame fights as on land [hypothesis: rare in deep water, as a swimmer keeps its
+//!   character while it moves].
 //!
 //! - **Its combat style** (CSTY, `fnv_game::combat_style`; docs/design/combat-ai.md
 //!   §10.4) [documented: GECK wiki Combat Style]: Weapon Restrictions "Melee Only" has
@@ -599,6 +598,8 @@ struct Fighter {
     ranged: Option<RangedAttack>,
     /// Seconds to its next blow.
     strike_in: f32,
+    /// That it holds its blows while it swims was logged (`fnv_combat::swim_melee`).
+    swim_noted: bool,
     /// The trigger was pulled last frame (a semi-automatic weapon is let go between
     /// shots).
     pulled: bool,
@@ -2327,6 +2328,7 @@ pub(crate) fn fight(
                         firing_for: 0.0,
                         ranged,
                         strike_in: 0.0,
+                        swim_noted: false,
                         pulled: false,
                         blows: Vec::new(),
                         sights: false,
@@ -3379,8 +3381,15 @@ pub(crate) fn fight(
             }
             // It holds its fire while it uses a stimpak (`npc_stimpaks.rs`), and a creature
             // flagged No Combat in Water while it swims ("will not perform attacks in
-            // water" [documented: GECK wiki Animation Tab]).
-            let in_water_hold = g.no_combat_in_water(me) && g.motion(me).swimming;
+            // water" [documented: GECK wiki Animation Tab]); so does every melee fighter
+            // that swims (`fnv_combat::swim_melee`, #7535).
+            let swims = g.motion(me).swimming;
+            let melee_hold = fnv_combat::swim_melee::holds_blows(swims, !matches!(arm, Arm::Gun(_)));
+            let in_water_hold = melee_hold || (swims && g.no_combat_in_water(me));
+            if melee_hold && !fighter.swim_noted {
+                fighter.swim_noted = true;
+                info!("npc combat: {me_name} swims: it strikes no blow at {target_name} until it stands again (noted once a fight)");
+            }
             // Off its feet in a code mod's physical rig (`codemod_rig.rs`): no attack
             // until it stands again (code-mods-0.4-animation.md §6.5) [design].
             let rig_stunned = motion.as_deref().is_some_and(|m| m.stunned.contains(&id));
@@ -3767,8 +3776,7 @@ pub(crate) fn fight(
                             if let Some(b) = fighter.blows.last_mut() {
                                 b.0 = (clip.hit - sw.t + dt).max(0.0);
                             }
-                            // A swimmer's wait is not brought forward (#7535).
-                            fighter.strike_in = fnv_combat::swim_melee::ready_wait(sw.ready_in(fighter.strike_in), fighter.strike_in, g.motion(me).swimming);
+                            fighter.strike_in = sw.ready_in(fighter.strike_in);
                         }
                         if sw.t > sw.ends_at() {
                             fighter.swing = None;
@@ -3811,10 +3819,6 @@ pub(crate) fn fight(
                     // power attack (a lunge) where it has the clip, else an ordinary blow
                     // (`lunge_band`). Rolled once a band, by its style's chances.
                     let lame = g.is_crippled(me, fnv_game::combat::LEFT_MOBILITY) || g.is_crippled(me, fnv_game::combat::RIGHT_MOBILITY);
-                    // Swimming, it makes no power attack (no lunge either) and waits
-                    // longer between blows (`fnv_combat::swim_melee`) [design, #7535].
-                    let swims = g.motion(me).swimming;
-                    let water = fnv_combat::swim_melee::melee_in_water(swims);
                     // (the lunges it may make, whether only a lunge goes)
                     let opponent = Opponent { attacking: under_attack, recoiling: opp_recoiling, blocking: opp_blocking, unconscious: g.is_out_cold(target) };
                     let mut early: Option<(Vec<(Power, f32)>, bool)> = None;
@@ -3836,7 +3840,7 @@ pub(crate) fn fight(
                             .powers
                             .get(&id)
                             .and_then(|have| have.iter().copied().find(|p| p.0 == Power::Forward))
-                            .filter(|_| !lame && water.power_attacks)
+                            .filter(|_| !lame)
                             .filter(|p| {
                                 lunge_lands = lunge_reaches(retreat, p.1, strike_at - contact);
                                 lunge_lands
@@ -3955,10 +3959,7 @@ pub(crate) fn fight(
                             }
                             _ => 1.0,
                         };
-                        fighter.strike_in = fnv_combat::swim_melee::strike_wait(STRIKE_SECONDS / speed, swims);
-                        if swims {
-                            info!("npc combat: {me_name} swims: an ordinary blow, the next in {:.1} s (no power attacks in deep water, #7535)", fighter.strike_in);
-                        }
+                        fighter.strike_in = STRIKE_SECONDS / speed;
                         let dir = vec::normalize(vec::sub(tchest, eyes));
                         let (weapon, creature_damage) = match &arm {
                             Arm::Melee(w) => (*w, None),
@@ -3970,7 +3971,7 @@ pub(crate) fn fight(
                         // (crippled-limbs.md §4).
                         let lame = g.is_crippled(me, fnv_game::combat::LEFT_MOBILITY) || g.is_crippled(me, fnv_game::combat::RIGHT_MOBILITY);
                         let power = match (&arm, times.powers.get(&id)) {
-                            (Arm::Creature(..), Some(have)) if !have.is_empty() && water.power_attacks => {
+                            (Arm::Creature(..), Some(have)) if !have.is_empty() => {
                                 let (u, v) = (next_unit(&mut f.power_rng), next_unit(&mut f.power_rng));
                                 // On the run: a lunge or nothing of the power attacks; a lunge
                                 // alone was rolled already.
@@ -3993,7 +3994,7 @@ pub(crate) fn fight(
                         };
                         // A person's power attack (docs/spec-notes/combat-rules.md §10.1).
                         let people = match (&arm, times.people_powers.get(&id)) {
-                            (Arm::Melee(w), Some((had, have))) if had == w && water.power_attacks => {
+                            (Arm::Melee(w), Some((had, have))) if had == w => {
                                 let rolls = [next_unit(&mut f.people_power_rng), next_unit(&mut f.people_power_rng)];
                                 let moving = local_motion(fighter.velocity, heading(global));
                                 let both_lame = g.is_crippled(me, fnv_game::combat::LEFT_MOBILITY) && g.is_crippled(me, fnv_game::combat::RIGHT_MOBILITY);
@@ -5388,6 +5389,7 @@ mod tests {
             firing_for: 1.0,
             ranged: None,
             strike_in: 0.0,
+            swim_noted: false,
             pulled: false,
             blows: Vec::new(),
             sights: false,
