@@ -930,6 +930,10 @@ fn objects(
             most(K::QueueMost, n);
         }
         ws.held.append(&mut rt.game.sound_requests);
+        // Those at a reference of a cell not loaded: its place may be another space's.
+        let g = &rt.game;
+        let loaded = |r: FormId| r == FormId::PLAYER_REF || g.cell_of(r).is_some_and(|c| g.loaded_cells.contains(&c));
+        script_sounds.away.extend(ws.held.iter().filter(|r| r.at.is_some_and(|at| !loaded(at))).map(|r| r.id));
     }
     let in_game = *state.get() == PlayState::Playing;
     let eye = player.as_deref().map(Player::eye);
