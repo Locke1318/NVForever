@@ -999,7 +999,8 @@ fn frame_generation_after_device(api: &Api, held: &Held, identity: Option<(vk::P
     // again once the window's swapchain is made (`frame_token.rs`, "Reflex and the swapchain").
     let reflex = super::frame_token::set_reflex_options(REFLEX_MODE_LOW_LATENCY, 0).map_or(SlResult::OK, |(_, _, r)| r);
     // DLSS-G stays loaded when the start's choice is DLSS; otherwise it is unloaded now, before
-    // the window's swapchain exists, and loaded when chosen (`frame_gen.rs`).
+    // the window's swapchain exists; chosen later it waits for the next start (#9543,
+    // `crate::frame_gen::dlssg_wanted`).
     let at_start = FG_AT_START.load(std::sync::atomic::Ordering::Relaxed);
     let unloaded = if at_start { None } else { Some(unload(api, FEATURE_DLSS_G)) };
     let loaded = unloaded.is_none_or(|r| !r.is_ok());
@@ -1012,7 +1013,7 @@ fn frame_generation_after_device(api: &Api, held: &Held, identity: Option<(vk::P
             reflex.name(),
             match unloaded {
                 None => "kept loaded: the start's Frame generation choice is DLSS".to_string(),
-                Some(r) => format!("unloaded before the window's swapchain ({}): loaded when DLSS is chosen", r.name()),
+                Some(r) => format!("unloaded before the window's swapchain ({}): loaded at a start with DLSS chosen", r.name()),
             },
             loaded_text(api, FEATURE_DLSS_G),
             loaded_text(api, FEATURE_REFLEX)
