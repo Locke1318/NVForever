@@ -1,0 +1,16 @@
+[[scenario]]
+name = "novac-nightkin-brahmin"
+source = "#9863 (report R-XHJSRNCV): at night Novac's nightkin goes to the brahmin pen and shoots a brahmin; in the original it reached the pen at about 0:19 and was going home by 0:21 [observed: captures p53y_duration_zero_9863, p53z_duration_zero_edges_9863, 2026-12-24]"
+note = "UNRUN when written (2026-12-24, no game data in that session): the player's place and the times may need moving. The pen package also asks for variables of the quest VFreeformNovac, which this run does not set: first the log says why each package is turned down (at 0:06 the pen package on its conditions, not on its hour), then at 12 s the package is given as a script package, which skips the conditions, to check the walk and the attack its end hands out. The choice by hour with the conditions passing is the test a_package_of_hour_0_and_no_duration_is_the_night_pick; with the quest's stage set by NVF_PLAY_TEST_SCRIPT's var in place of the script package this run would check that too"
+areas = ["ai", "use-weapon"]
+paths = ["crates/fnv-game/src/package.rs", "crates/fnv-game/src/ai.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/use_weapon.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_UNSEEN = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "3:moveto:player:LvlChupacabraNightkinREF:0:600:50,12:call:LvlChupacabraNightkinREF:AddScriptPackage:VChupacabraNightkinMoveToPen" }
+args = ["--cell", "Novac", "--play", "--hour", "0.1", "--no-voice", "--no-messages", "--npc-packages", "all,LvlChupacabraNightkinREF"]
+run_seconds = 100
+expect = [
+  { re = 'LvlChupacabraNightkinREF: no package of its list applies: .*VChupacabraNightkinMoveToPen \(its conditions fail\)', label = "before the quest: turned down on its conditions, in its hour" },
+  { re = 'LvlChupacabraNightkinREF: package VChupacabraNightkinMoveToPen', label = "sets off for the pen" },
+  { re = 'LvlChupacabraNightkinREF: arrived after', after = 'LvlChupacabraNightkinREF: package VChupacabraNightkinMoveToPen', label = "reaches the pen" },
+  { re = 'LvlChupacabraNightkinREF: package VChupacabraNightkinShootBrahmin[123]', label = "is handed an attack on a brahmin" },
+  { re = 'use weapon: .* \(its package VChupacabraNightkinShootBrahmin[123]\)', label = "attacks the brahmin" },
+]

@@ -4090,6 +4090,14 @@ impl Core {
         for (actor, package, locked, n) in std::mem::take(&mut game.package_door_notes) {
             info!("ai [{}] {}: {} {n} doors of its cell ({})", self.clock_text, game.data.name(actor), if locked { "locks" } else { "unlocks" }, game.data.name(package));
         }
+        // Residents left without a package, and why each of their list was turned down
+        // (`Game::package_refusals`, #9863); named ones and companions as in `tell`.
+        for actor in std::mem::take(&mut game.package_none_notes) {
+            let Some(refused) = game.package_refusals.get(&actor) else { continue };
+            if let Some(r) = self.list.iter().find(|r| r.actor == actor && (r.named || game.is_teammate(actor))) {
+                info!("ai [{}] {}: no package of its list applies: {}", self.clock_text, r.label, refusals_text(game.data, refused));
+            }
+        }
         // The events told, the fighters' aims, and the notes (to the end).
         let _tell_span = info_span!("ai::tell_note").entered();
         self.tell(game, world, false);
@@ -4545,6 +4553,11 @@ fn direct_way(d: Option<&fnv_nav::DirectWay>) -> String {
     .flatten()
     .collect();
     format!("the direct way of {:.0} units has {}", d.length, if on_it.is_empty() { "nothing closed on it".to_string() } else { on_it.join("; ") })
+}
+
+/// Why packages were turned down: "Name (why), Name (why)".
+fn refusals_text(data: &GameData, refused: &[(FormId, fnv_game::package::PackageCheck)]) -> String {
+    refused.iter().map(|(p, why)| format!("{} ({})", data.name(*p), why.text())).collect::<Vec<_>>().join(", ")
 }
 
 /// One line for the log.

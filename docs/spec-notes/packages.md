@@ -1160,7 +1160,9 @@ All commands take `<data_dir> <plugins>... --schema <dir> [--functions <file>]`.
 location and target kinds by type and slot, scheduled packages, conditions, general and
 documented type-specific flags by type, object types, packages that use the actor's
 linked reference, patrol routes and their point counts, forms that do not map, extras,
-the run-time type codes) and `agrees_with_survey`: whether the package count, types,
+the run-time type codes), `starting_hour_duration_0` (the packages with a starting hour
+and a duration of 0, each with the placed actors whose list holds it, and the bases that
+are placed nowhere; #9863) and `agrees_with_survey`: whether the package count, types,
 location kinds, target kinds, scheduled packages and condition count equal the raw
 survey's (`all_agree`; true on the six masters), plus `reader_issues` (none).
 
@@ -1266,8 +1268,9 @@ packages, packages in no list, placed actors whose base lists packages).
   seen 0.4 to 25.6 real seconds after a boundary, §4), whether it runs on real or game
   time (every capture used timescale 30), and how the game treats actors in unloaded
   cells (three switched in one sample).
-- Schedules: a starting hour with duration 0 (12 master packages, which our rule never
-  lets run [hypothesis]) and a duration without a starting hour (358 packages: since
+- Schedules: a starting hour with duration 0 is no longer open: that whole hour (§1,
+  #9863; `fnvtool ai packages` lists the packages and their actors under
+  `starting_hour_duration_0`). Open: a duration without a starting hour (358 packages: since
   2026-10-13 treated as how long the package runs from its choice [hypothesis built on
   the documented SetPackDuration "duration of the actor's current package";
   docs/design/actor-behaviour.md §3]; since 2026-10-19 only once the package's goal was

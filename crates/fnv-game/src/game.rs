@@ -2672,6 +2672,12 @@ pub struct Game<'a> {
     /// Doors locked or unlocked by packages' door flags (`crate::ai`), for the engine's
     /// log: actor, package, locked (else unlocked), how many. Not part of the saved state.
     pub package_door_notes: Vec<(FormId, FormId, bool, usize)>,
+    /// Actors whose last choice found no package: every package of their list with why it
+    /// was turned down (`crate::ai`, #9863). Not part of the saved state.
+    pub package_refusals: BTreeMap<FormId, Vec<(FormId, crate::package::PackageCheck)>>,
+    /// Those of [`Game::package_refusals`] that are new or have other reasons since the
+    /// engine's log last took them. Not part of the saved state.
+    pub package_none_notes: BTreeSet<FormId>,
     /// A script moved the clock by more than [`crate::ai::SCRIPT_HOUR_JUMP`] since the
     /// engine last took it ([`Game::take_hour_jump`], #2353). Not part of the saved state.
     pub hour_jump: Option<HourJump>,
@@ -4607,6 +4613,8 @@ impl<'a> Game<'a> {
             brought_along: BTreeSet::new(),
             door_pursuits: Default::default(),
             package_door_notes: Vec::new(),
+            package_refusals: BTreeMap::new(),
+            package_none_notes: BTreeSet::new(),
             hour_jump: None,
             rest: Default::default(),
             detection: Default::default(),

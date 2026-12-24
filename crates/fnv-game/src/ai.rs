@@ -285,13 +285,21 @@ impl<'a> Game<'a> {
             }
         }
         if let Some(p) = self.extra.get(&actor).and_then(|e| e.script_package) {
+            self.note_no_package(actor, None);
             return Some(p);
         }
         let list = self.package_list(actor);
         // The conditions may ask for the actor's current package (GetIsCurrentPackage):
         // `current_package` answers with the one it had rather than choosing again.
         self.choosing_package.push(actor);
-        let valid = list.iter().copied().find(|&p| self.check_package(actor, p) == PackageCheck::Valid);
+        let mut refused = Vec::new();
+        let valid = list.iter().copied().find(|&p| {
+            let check = self.check_package(actor, p);
+            if check != PackageCheck::Valid {
+                refused.push((p, check));
+            }
+            check == PackageCheck::Valid
+        });
         let kept = match valid {
             Some(_) => None,
             // Keep the current list package when no other applies and its conditions
@@ -316,7 +324,27 @@ impl<'a> Game<'a> {
             }
         };
         self.choosing_package.pop();
-        valid.or(kept)
+        let chosen = valid.or(kept);
+        self.note_no_package(actor, chosen.is_none().then_some(refused));
+        chosen
+    }
+
+    /// Keep for the engine's log why a choice left `actor` without a package: `refused`,
+    /// each package of its list with the reason ([`Game::package_none_notes`]); `None`
+    /// when it chose one. Noted again only once the reasons are others (#9863).
+    fn note_no_package(&mut self, actor: FormId, refused: Option<Vec<(FormId, PackageCheck)>>) {
+        match refused.filter(|r| !r.is_empty()) {
+            Some(refused) => {
+                if self.package_refusals.get(&actor) != Some(&refused) {
+                    self.package_none_notes.insert(actor);
+                    self.package_refusals.insert(actor, refused);
+                }
+            }
+            None => {
+                self.package_refusals.remove(&actor);
+                self.package_none_notes.remove(&actor);
+            }
+        }
     }
 
     /// Whether the AI runs packages itself (their begin, end and change scripts and the

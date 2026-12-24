@@ -134,6 +134,7 @@ const P_PATROL_COND: u32 = 0x830;
 const P_GUARD_REACH: u32 = 0x831;
 const P_GUARD_MUST: u32 = 0x832;
 const P_FOLLOW_LINKED: u32 = 0x833;
+const P_MIDNIGHT: u32 = 0x834;
 // Actor bases and references.
 const NPC_A: u32 = 0x840;
 const NPC_B: u32 = 0x841;
@@ -150,6 +151,7 @@ const NPC_L: u32 = 0x84B;
 /// Flagged No Low Level Processing (`ACBS` bit 9).
 const NPC_NLLP: u32 = 0x84C;
 const NPC_M: u32 = 0x84D;
+const NPC_N: u32 = 0x84E;
 const STAT: u32 = 0x850;
 const CELL: u32 = 0x860;
 const CELL_FAR: u32 = 0x861;
@@ -171,6 +173,7 @@ const REF_L: u32 = 0x87E;
 const REF_NLLP_HERE: u32 = 0x87F;
 const REF_NLLP_FAR: u32 = 0x880;
 const REF_M: u32 = 0x881;
+const REF_N: u32 = 0x882;
 
 const FOLLOW: u8 = 1;
 const TRAVEL: u8 = 6;
@@ -214,6 +217,7 @@ fn plugin_bytes() -> Vec<u8> {
         p(P_GUARD_REACH, "GuardMustReach", flags::MUST_REACH_LOCATION, GUARD, NEAR_EDITOR, -1, 0, -1, Some(G_SWITCH)),
         p(P_GUARD_MUST, "GuardMustCompleteAndReach", flags::MUST_COMPLETE | flags::MUST_REACH_LOCATION, GUARD, NEAR_EDITOR, -1, 0, -1, Some(G_SWITCH)),
         follow_linked(P_FOLLOW_LINKED, "FollowLinkedClose"),
+        p(P_MIDNIGHT, "Midnight0x0", 0, TRAVEL, NEAR_EDITOR, 0, 0, -1, Some(G_SWITCH)),
     ]
     .concat();
     let npcs = [
@@ -241,6 +245,7 @@ fn plugin_bytes() -> Vec<u8> {
             ],
         ),
         npc(NPC_M, "M", &[P_FOLLOW_LINKED, P_PATROL, P_DEFAULT]),
+        npc(NPC_N, "N", &[P_MIDNIGHT, P_MORNING]),
     ]
     .concat();
     let stat = record(b"STAT", STAT, &[sub(b"EDID", z("Marker"))]);
@@ -259,6 +264,7 @@ fn plugin_bytes() -> Vec<u8> {
         placed(b"ACHR", REF_J, "JRef", NPC_J, None),
         placed(b"ACHR", REF_K, "KRef", NPC_K, None),
         placed(b"ACHR", REF_L, "LRef", NPC_L, None),
+        placed(b"ACHR", REF_N, "NRef", NPC_N, None),
         placed(b"ACHR", REF_NLLP_HERE, "NoLowLevelHereRef", NPC_NLLP, None),
         placed(b"ACHR", REF_M, "MRef", NPC_M, None),
     ]
@@ -342,6 +348,42 @@ fn the_first_package_in_its_window_whose_conditions_pass_runs() {
     // Each change is traced once.
     let chosen = g.events.iter().filter(|e| matches!(e.kind, EventKind::PackageChosen { actor, .. } if actor == a)).count();
     assert_eq!(chosen, 7);
+}
+
+/// #9863: the night walk of Novac's nightkin, a package of hour 0 with a duration of 0
+/// and a quest condition: taken up during the whole hour after midnight once the condition
+/// passes, and every refusal kept for the log while nothing applies.
+#[test]
+fn a_package_of_hour_0_and_no_duration_is_the_night_pick() {
+    let f = fixture();
+    let mut g = game(&f, None);
+    let n = id(REF_N);
+    let refused = |g: &mut Game| {
+        assert!(g.package_none_notes.remove(&n), "a new note");
+        g.package_refusals[&n].clone()
+    };
+    // In its hour, before the quest: nothing applies, and why.
+    set(&mut g, G_HOUR, 0.16);
+    assert_eq!(g.evaluate_package(n), None);
+    assert_eq!(refused(&mut g), [(id(P_MIDNIGHT), PackageCheck::ConditionsFail), (id(P_MORNING), PackageCheck::OutOfSchedule)]);
+    // The same reasons are not noted again.
+    assert_eq!(g.evaluate_package(n), None);
+    assert!(g.package_none_notes.is_empty());
+    // The quest is on: not before midnight nor from one o'clock.
+    set(&mut g, G_SWITCH, 1.0);
+    for hour in [23.8, 1.02] {
+        set(&mut g, G_HOUR, hour);
+        assert_eq!(g.evaluate_package(n), None, "at {hour}");
+    }
+    assert_eq!(refused(&mut g), [(id(P_MIDNIGHT), PackageCheck::OutOfSchedule), (id(P_MORNING), PackageCheck::OutOfSchedule)]);
+    set(&mut g, G_HOUR, 0.98);
+    assert_eq!(g.evaluate_package(n), Some(id(P_MIDNIGHT)));
+    assert!(g.package_none_notes.is_empty() && !g.package_refusals.contains_key(&n));
+    // Under way it goes on past the hour with nothing else valid, as any other window.
+    set(&mut g, G_HOUR, 1.02);
+    assert_eq!(g.evaluate_package(n), Some(id(P_MIDNIGHT)));
+    set(&mut g, G_HOUR, 8.0);
+    assert_eq!(g.evaluate_package(n), Some(id(P_MORNING)));
 }
 
 #[test]
