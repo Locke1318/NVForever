@@ -1937,8 +1937,14 @@ way]. Per actor [observed: `fnvtool ai show`, `nav path`, `nav graph`, `esm deco
   back"). Without another way it stands and tries again (#7047 above). A new way planned on
   the go that takes other load doors is logged as the first way is; before, the log had
   only the first way's count ("0 doors") for a walk that then went through one.
-  [hypothesis] Why two plans disagree in the Citadel's A Ring (Tale of Two Wastelands) has
-  not been read from its navmesh.
+  The case is a follower in the Citadel's A Ring (Tale of Two Wastelands, cell 0x0A0207A2,
+  doors 0x0A020A5D and 0x0A020A5F). Its two floors are joined in our navmesh: the way from
+  the door to the player's place is one leg, with doors allowed or not
+  [observed: fnvtool nav path, 2026-12-24]. So a missing join is ruled out, and what sent
+  the follower through the door is not known; the line for a way planned on the go should
+  show it. One harmless case is caught too: the target goes through a building and out by
+  another door while the follower is on its way in; the follower comes straight back, and
+  the first door is left out while the target stays in that space.
 - **A genuinely unreachable place** [hypothesis: the original's handling is not
   documented; docs/design/actor-behaviour.md, "No way there"]: as before, the package is
   set aside for a game hour and the actor takes the next valid package of its list (§11

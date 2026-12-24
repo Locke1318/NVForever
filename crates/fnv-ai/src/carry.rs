@@ -3154,8 +3154,9 @@ impl Ai {
 
     /// A follower went through load door `d` out of the space `from`. Straight back by the
     /// door it came out of, its target in `from` all the while, the first door led nowhere:
-    /// ways planned one after the other did not agree (the target seen now on one part of
-    /// the navmesh, now on another), and each trip ended where it began. That door is left
+    /// ways planned one after the other did not agree, and the trip ended where it began
+    /// (why they did not in the case below is not known: its floors are joined in our
+    /// navmesh [observed: fnvtool nav path, 2026-12-24]). That door is left
     /// out of its ways here until the target leaves this space ([`Ai::path_params`],
     /// [`Ai::follow_doors_forget`]) [design, #9509: a follower in the Citadel's A Ring went
     /// into the lab and back for as long as the player stood upstairs]. A single path

@@ -161,8 +161,13 @@ cheapest. Cost: nothing for a leg found within the budget; otherwise one more se
 most the budget again. Synthetic worldspace of 416,000 triangles with a river 800 units
 wide across the way: 37 ms with the budget at 100,000 triangles, 115,072 searched, against
 94 ms and 234,475 for the cheapest way; both ways 49,000 units (`budget_timings`).
-[hypothesis] This is what set Dad's escort from Vault 112 to Rivet City aside (Tale of Two
-Wastelands); which leg ran out there has not been read from the game's navmesh.
+Dad's escort from Vault 112 to Rivet City (Tale of Two Wastelands, PACK 0x0A0CA77B to
+0x0A07C8DE): the doors 0x0A0185E8 and 0x0A053671 lead out, and the way crosses no water;
+the plain search finds it after 368,369 triangles, 8 % under the budget
+[observed: fnvtool nav path, 2026-12-24]. His package is not one planned over ledges
+[observed: fnvtool esm decode, 2026-12-24], so the doors came first for him before too, and
+only the second search can help him. [hypothesis] In the game his search weighs more
+(radiation to avoid, obstacles standing) and so went over the budget; not yet seen there.
 
 [design, #9535: `fnv_nav::detour`] **A long way round is explained, not refused.** A walk of
 a package within one space, more than 4 times as long as the straight line and 8,192 units
@@ -172,7 +177,12 @@ direct way and names what it crosses, or says that the navmesh has no short way.
 asked once per actor and place, looks at 50,000 triangles at most, and changes no walk.
 `fnvtool nav path` gives the same as `direct`; `--obstacle <ref>` stands an obstacle up
 that the data place disabled. Whether such a walk should be refused is an open question
-(docs/owner-review.md): none of the notes here say what the original does with an actor
+(docs/owner-review.md). The reported walk, `MQ11LDPrimeREF` in Tale of Two Wastelands: the
+vertibird 0x0A07FC3B cuts the direct way. With it standing the way is 41,335 units, or
+109,324 with water at 50 times land, against some 14,150 without it; the car wrecks
+0x0A089C6B, 0x0A07D475 and 0x0A07D473 are no obstacles
+[observed: fnvtool nav path, 2026-12-24]. [hypothesis] The rest of the reported 208,525
+units comes from his other limits or from other obstacles standing then. None of the notes here say what the original does with an actor
 whose way is cut (docs/design/actor-behaviour.md, "No way there").
 
 [design, #5547: `PathParams::fallback`, `fnv_ai::Ai::set_nav_body`, engine
