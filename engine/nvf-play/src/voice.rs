@@ -389,7 +389,7 @@ impl VoiceState {
     pub fn test_say(&mut self, speaker: FormId, path: &str, now: f64, seconds: f64) {
         self.playing.insert(
             speaker,
-            Playing { info: FormId(0), place: speaker, through: false, response: 0, entity: None, ends_at: now + seconds, conversation: true, held: false, remaining: seconds, path: Some(path.to_string()), started_at: now, held_secs: 0.0, offset: 0.0, pan: None },
+            Playing { info: FormId(0), place: speaker, through: false, via: None, response: 0, entity: None, ends_at: now + seconds, conversation: true, held: false, remaining: seconds, path: Some(path.to_string()), started_at: now, held_secs: 0.0, offset: 0.0, pan: None },
         );
     }
 
