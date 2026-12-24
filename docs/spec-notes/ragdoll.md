@@ -374,6 +374,25 @@ moves (mantis nymphs at the player's feet, frame-rate-audit.md §2), and at the 
 peak 6-7 ragdolls moved at once; the youngest 4 are most likely the ones just killed in
 view [engineering choice].
 
+**Limbs held off their joints (#8921).** A person killed against a shelf can have an arm
+or the head on the other side of a thin board from the body it is jointed to: the pose it
+died in is partly in the furniture, or the fall drives it there. The joint draws the two
+together, the board pushes them apart, and the corpse shakes for as long as it moves.
+Reproduced on a made-up person and shelf (`a_corpse_against_a_shelf_comes_to_rest`, 48
+deaths against or partly in it): with the game's calm rule 41 were calm within 8 s, and in
+those that were not joints stood parted by up to 25 units and the head turned by up to a few
+tenths of a radian from frame to frame [synthetic measurement; that this is what the
+player's report shows is a hypothesis: no raider at a shelf has been run]. So, each calm
+window, a joint parted by more than 4 units (`PARTED`) at two windows' ends in a row frees
+its body farther from the trunk: it passes from then on through the fixed references that
+touch either body (`PhysWorld::free_parted_limbs`) [design]. The trunk (the ragdoll's first
+body) never passes through anything, so a corpse cannot fall through a floor; terrain and
+loose objects still stop a freed limb. With it 47 of the 48 were calm. The log line is
+`ragdoll: actor <id>: N bodies held off their joints by fixed references pass through them
+now`. Not covered: a trunk that itself starts inside a thin board (a living actor's capsule keeps it
+out of furniture), which shakes to its time limit as
+before.
+
 **Corpses in a crowd (#2083).** A lone figure dropped in a test comes to rest by
 about 1.2 s, but in the 50-a-side battle (upstream main 1790ab94a, 180 s) 65 of 101 rests
 were held still moving: 32 at 1 s (shoved corpses, by design) and 9 at the 3 s crowded

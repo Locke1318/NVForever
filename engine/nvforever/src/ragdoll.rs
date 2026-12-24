@@ -1074,6 +1074,11 @@ pub(crate) fn pose(
             let still = calm::all_calm(&moved, &reach);
             let window = c.window;
             let nowhere = c.past.going_nowhere(&now, window, &reach);
+            // Before it is judged again: a limb furniture holds off its joint shakes on.
+            let freed = phys.world.free_parted_limbs(id);
+            if freed > 0 {
+                info!("ragdoll: actor {id:08X}: {freed} bodies held off their joints by fixed references pass through them now");
+            }
             let seen_calm = ragdolls.calm.entry(id).or_default();
             if !still && c.calm > 0.0 {
                 // Which bodies ended the calm spell, for the exit report.

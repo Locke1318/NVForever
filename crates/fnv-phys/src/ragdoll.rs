@@ -230,6 +230,34 @@ pub(crate) struct RagdollBodies {
     /// A living actor's rig for a code mod ([`PhysWorld::add_living_ragdoll`]), not a
     /// corpse's: the actor keeps its hit volume.
     pub(crate) living: bool,
+    /// Bodies (by index) that pass through a fixed reference
+    /// ([`PhysWorld::free_parted_limbs`]).
+    through: Vec<(u16, u32)>,
+    /// The joints it last found parted (by stored index).
+    parted: Vec<usize>,
+}
+
+/// A joint whose two pivots are farther apart than this, game units, is held open by what
+/// its bodies touch ([`PhysWorld::free_parted_limbs`]) [design, #8921].
+const PARTED: f32 = 4.0;
+
+/// How many joints each body is from the first, the trunk (`usize::MAX`: not joined to it).
+fn steps_from_trunk(data: &Ragdoll) -> Vec<usize> {
+    let mut steps = vec![usize::MAX; data.bodies.len()];
+    let mut next = vec![0];
+    if let Some(s) = steps.first_mut() {
+        *s = 0;
+    }
+    while let Some(i) = next.pop() {
+        for j in &data.joints {
+            let other = if j.a == i { j.b } else if j.b == i { j.a } else { continue };
+            if steps.get(other).is_some_and(|&s| s > steps[i] + 1) {
+                steps[other] = steps[i] + 1;
+                next.push(other);
+            }
+        }
+    }
+    steps
 }
 
 /// Contact filtering for ragdoll colliders (see the module notes).
@@ -260,20 +288,21 @@ impl PhysicsHooks for RagdollHooks<'_> {
                 let small = |f: u32| self.ragdolls.get(&f).is_some_and(|r| r.small);
                 (!(small(fa) && small(fb))).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES)
             }
-            (Some((fa, _)), None) => self.meets(fa, owner(c.collider2)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
-            (None, Some((fb, _))) => self.meets(fb, owner(c.collider1)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
+            (Some(a), None) => self.meets(a, owner(c.collider2)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
+            (None, Some(b)) => self.meets(b, owner(c.collider1)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
             (None, None) => Some(SolverFlags::COMPUTE_RIGID_IMPULSES),
         }
     }
 }
 
 impl RagdollHooks<'_> {
-    /// Whether actor `rag`'s ragdoll has contacts with a collider of `other`: not with
-    /// characters or actor hit volumes, nor with a reference set to pass through it.
-    fn meets(&self, rag: u32, other: Option<Owner>) -> bool {
+    /// Whether body `i` of actor `rag`'s ragdoll has contacts with a collider of `other`:
+    /// not with characters or actor hit volumes, nor with a reference set to pass through
+    /// it, nor with one that holds the body off its joint.
+    fn meets(&self, (rag, i): (u32, u16), other: Option<Owner>) -> bool {
         match other {
             Some(Owner::Character { .. } | Owner::Actor { .. }) => false,
-            Some(Owner::Ref { form_id, .. }) => self.passes.get(&form_id) != Some(&rag),
+            Some(Owner::Ref { form_id, .. }) => self.passes.get(&form_id) != Some(&rag) && !self.ragdolls.get(&rag).is_some_and(|r| r.through.contains(&(i, form_id))),
             _ => true,
         }
     }
@@ -549,7 +578,7 @@ impl PhysWorld {
         let start_velocity = Some(vec3(velocity) * k).filter(|v| v.is_finite()).unwrap_or_default();
         let n = data.bodies.len();
         let joints = vec![Vec::new(); data.joints.len()];
-        let mut rag = RagdollBodies { bodies: vec![None; n], local: Vec::with_capacity(n), collide: vec![0; n], at_rest, data: data.clone(), scale, parts, joints, cut, small: false, object, settle: None, living: false };
+        let mut rag = RagdollBodies { bodies: vec![None; n], local: Vec::with_capacity(n), collide: vec![0; n], at_rest, data: data.clone(), scale, parts, joints, cut, small: false, object, settle: None, living: false, through: Vec::new(), parted: Vec::new() };
         // The bodies' shapes in the bind pose, for the self-collision pairs.
         let mut rest: Vec<Vec<(Pose, SharedShape)>> = Vec::with_capacity(n);
         for (i, b) in data.bodies.iter().enumerate() {
@@ -707,7 +736,11 @@ impl PhysWorld {
         let nodes: Vec<Option<Iso>> = nodes.iter().map(|b| b.as_ref().map(|b| Iso { translation: b.translation, rotation: b.rotation })).collect();
         let Some(r) = self.ragdolls.get(&form_id) else { return false };
         let (data, scale, parts, cut, object) = (r.data.clone(), r.scale, r.parts.clone(), r.cut.clone(), r.object);
+        let through = r.through.clone();
         self.build_ragdoll(form_id, data, scale, parts, cut, &nodes, [0.0; 3], at_rest, object);
+        if let Some(r) = self.ragdolls.get_mut(&form_id) {
+            r.through = through;
+        }
         true
     }
 
@@ -904,6 +937,56 @@ impl PhysWorld {
         out.ragdolls = others.into_iter().collect();
         out.refs = refs.into_iter().collect();
         out
+    }
+
+    /// Free the limbs of an actor's moving ragdoll that fixed references hold off their
+    /// joints: killed against a shelf, a body can start or be driven to the other side of a
+    /// board from the one it is jointed to; the joint draws them together, the board pushes
+    /// them apart, and the corpse shakes for as long as it moves (#8921). For each joint
+    /// parted by more than [`PARTED`] now and at the last call, the body farther from the trunk (the first body)
+    /// passes from now on through the fixed references that touch either of the two; the
+    /// trunk itself never does, so the corpse cannot fall through a floor. Returns how many
+    /// bodies were newly freed of a reference. To be called every so often
+    /// ([`calm::CALM_WINDOW`]), not every step: a blow parts a joint for a moment too.
+    pub fn free_parted_limbs(&mut self, form_id: u32) -> usize {
+        let Some(r) = self.ragdolls.get(&form_id).filter(|r| !r.at_rest && !r.object && !r.living) else { return 0 };
+        let pose = |i: usize| r.bodies.get(i).copied().flatten().and_then(|h| self.w.bodies.get(h)).map(|b| *b.position());
+        let far = PARTED * self.k;
+        let parted: Vec<usize> = (r.data.joints.iter().enumerate())
+            .filter(|(ji, _)| !r.cut.contains(ji))
+            .filter(|(_, j)| {
+                let at = |i: usize, pivot: [f32; 3]| Some(pose(i)? * r.local.get(i).and_then(|l| loose_pose(l, self.k))?.inverse() * (vec3(pivot) * r.scale * self.k));
+                matches!((at(j.a, j.pivot_a), at(j.b, j.pivot_b)), (Some(p), Some(q)) if p.distance(q) > far)
+            })
+            .map(|(ji, _)| ji)
+            .collect();
+        let held: Vec<(usize, usize)> = parted.iter().filter(|ji| r.parted.contains(ji)).map(|&ji| (r.data.joints[ji].a, r.data.joints[ji].b)).collect();
+        let steps = if held.is_empty() { Vec::new() } else { steps_from_trunk(&r.data) };
+        let mut freed = Vec::new();
+        for (a, b) in held {
+            let outer = if steps[a] >= steps[b] { a } else { b };
+            if outer == 0 {
+                continue;
+            }
+            for c in [a, b].into_iter().filter_map(|i| self.w.bodies.get(r.bodies[i]?)).flat_map(|b| b.colliders()) {
+                for pair in self.w.contact_pairs_with(*c).filter(|p| p.has_any_active_contact()) {
+                    let other = self.w.colliders.get(if pair.collider1 == *c { pair.collider2 } else { pair.collider1 });
+                    let fixed = other.and_then(|o| self.w.bodies.get(o.parent()?)).is_none_or(|b| b.is_fixed());
+                    if let (true, Some(Owner::Ref { form_id: f, .. })) = (fixed, other.and_then(|o| Owner::decode(o.user_data))) {
+                        let one = (outer as u16, f);
+                        if !r.through.contains(&one) && !freed.contains(&one) {
+                            freed.push(one);
+                        }
+                    }
+                }
+            }
+        }
+        let n = freed.len();
+        if let Some(r) = self.ragdolls.get_mut(&form_id) {
+            r.through.extend(freed);
+            r.parted = parted;
+        }
+        n
     }
 
     /// Whether the ragdoll is held at rest ([`PhysWorld::set_ragdoll_at_rest`]), not merely

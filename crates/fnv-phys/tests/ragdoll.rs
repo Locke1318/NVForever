@@ -1394,7 +1394,9 @@ fn a_living_rig_reports_its_mass_centre_and_what_it_stands_on() {
 enum Rule {
     /// The flat limits before #9261: every bone under 12 units/s and 0.6 rad/s.
     Flat,
-    /// The game's.
+    /// The game's calm rule, its limbs left where furniture holds them (before #8921).
+    Limbs,
+    /// All of it, as the game does each window.
     Game,
 }
 
@@ -1417,6 +1419,9 @@ fn calm_by(rule: Rule, w: &mut PhysWorld, id: u32, hz: f32, seconds: f32) -> Opt
         let moved = net_motion(&prev, &now, CALM_WINDOW);
         let reach = if rule == Rule::Flat { Vec::new() } else { w.ragdoll_reach(id) };
         let nowhere = rule != Rule::Flat && past.going_nowhere(&now, CALM_WINDOW, &reach);
+        if rule == Rule::Game {
+            w.free_parted_limbs(id);
+        }
         calm = calm_for(calm, CALM_WINDOW, all_calm(&moved, &reach), nowhere);
         prev = now;
         if calm >= CALM_TIME {
@@ -1759,4 +1764,84 @@ fn a_bones_reach_is_to_the_far_end_of_its_shape() {
         }
     }
     assert!(ground().ragdoll_reach(0x10).is_empty());
+}
+
+/// A fixed box of a piece of furniture, `half` round `at`.
+fn slab(w: &mut PhysWorld, id: u32, at: [f32; 3], half: [f32; 3]) {
+    let o = CollisionObject {
+        node: None, node_block: 0, node_transform: Iso::IDENTITY, body_transform: Iso::IDENTITY,
+        motion: Motion::Static, layer: layers::STATIC, mass: 0.0, friction: 0.5, restitution: 0.1,
+        shape: Shape::Box { half_extents: half }.into(), shell: 0.0, material: None, wind: false,
+    };
+    w.add_ref(&RefPose { form_id: id, position: at, rotation: ID, scale: 1.0 }, &[o]);
+}
+
+/// A shelf against a wall at y 100: a back, four boards 12 deep, two sides.
+fn shelf(w: &mut PhysWorld) {
+    slab(w, 0x500, [100.0, 104.0, 64.0], [40.0, 1.0, 64.0]);
+    for (i, z) in [4.0f32, 40.0, 76.0, 112.0].into_iter().enumerate() {
+        slab(w, 0x501 + i as u32, [100.0, 92.0, z], [40.0, 12.0, 1.0]);
+    }
+    slab(w, 0x510, [59.0, 92.0, 64.0], [1.0, 12.0, 64.0]);
+    slab(w, 0x511, [141.0, 92.0, 64.0], [1.0, 12.0, 64.0]);
+}
+
+/// A person killed standing against or partly in a shelf, 48 ways: by [`Rule`], how many
+/// were calm within 8 s.
+fn killed_at_a_shelf(rule: Rule) -> usize {
+    let rag = person();
+    let mut calm = 0;
+    for (y, push) in [(60.0f32, 60.0f32), (72.0, 60.0), (80.0, 0.0)] {
+        for k in 0..16 {
+            let mut w = ground();
+            shelf(&mut w);
+            let poses = placed(&rag, k as f32 * 0.7, 0.12 * (k % 5) as f32, [80.0 + 3.0 * k as f32, y, 2.0]);
+            w.add_ragdoll(&RagdollStart { velocity: [0.0, push, 0.0], ..start(0x10, &rag, &poses) });
+            calm += usize::from(calm_by(rule, &mut w, 0x10, 60.0, 8.0).is_some());
+        }
+    }
+    calm
+}
+
+/// #8921: a corpse against a shelf comes to rest. Its arms and head start across the thin
+/// boards from the trunk; held apart by the board and drawn together by the joint they
+/// shook, up to a tenth of a radian and more a frame, for as long as the corpse moved.
+#[test]
+fn a_corpse_against_a_shelf_comes_to_rest() {
+    let (before, now) = (killed_at_a_shelf(Rule::Limbs), killed_at_a_shelf(Rule::Game));
+    println!("calm within 8 s of 48: {before} with the limbs held, {now} with them freed");
+    assert!(before < 46, "some shake on while a board holds their limbs off: {before}");
+    assert!(now >= 47, "{now}");
+}
+
+/// Only what a fixed reference holds off its joint passes through it, never the trunk, and
+/// only after two calls: a person dropped on a floor that is a reference lies on it.
+#[test]
+fn freed_limbs_leave_the_corpse_on_the_floor() {
+    let rag = person();
+    // Its trunk over a thin floor, its legs under it.
+    let mut w = ground();
+    slab(&mut w, 0x600, [100.0, 100.0, 60.0], [200.0, 200.0, 1.0]);
+    let poses = placed(&rag, 0.3, 0.0, [100.0, 100.0, 5.0]);
+    w.add_ragdoll(&start(0x10, &rag, &poses));
+    let mut freed = 0;
+    for i in 1..=480 {
+        w.step();
+        if i % 15 == 0 {
+            freed += w.free_parted_limbs(0x10);
+        }
+    }
+    let trunk = nodes(&w, 0x10)[0].translation;
+    assert!(freed > 0 && trunk[2] > 60.0, "{freed} freed, trunk at {trunk:?}");
+    // One dropped whole onto it: nothing to free, and it lies on it.
+    let mut w = ground();
+    slab(&mut w, 0x600, [100.0, 100.0, 60.0], [200.0, 200.0, 1.0]);
+    w.add_ragdoll(&start(0x10, &rag, &placed(&rag, 0.3, 0.2, [100.0, 100.0, 70.0])));
+    for i in 1..=480 {
+        w.step();
+        if i % 15 == 0 {
+            assert_eq!(w.free_parted_limbs(0x10), 0);
+        }
+    }
+    assert!(nodes(&w, 0x10).iter().all(|n| n.translation[2] > 60.0));
 }
