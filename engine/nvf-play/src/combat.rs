@@ -4289,7 +4289,7 @@ impl PhysView<'_> {
         }));
     }
 
-    /// The same view for a melee swing's rays: they stop on the Transparent layer, which
+    /// The same view for a melee swing's rays: they stop on the transparent layers, which
     /// only projectiles pass (`layers::melee_ignores`; #2340).
     fn for_melee(self) -> Self {
         PhysView { passes: layers::melee_ignores(), ..self }
@@ -4311,9 +4311,9 @@ impl CombatWorld for PhysView<'_> {
             return None;
         }
         // Shots pass what the character passes (triggers, zones, water, …), invisible
-        // walls and the plain Transparent layer (`layers::shot_ignores`; #2340): they
+        // walls, Transparent and Transparent Small (`layers::shot_ignores`; #2340, #9781): they
         // splash going into water (`water_surface`, `ProjEvent::Splash`) and fly on. A
-        // melee view's rays stop on Transparent (`PhysView::for_melee`).
+        // melee view's rays stop on both (`PhysView::for_melee`).
         let mut f = Filter { exclude_layers: self.passes, ..Default::default() };
         // Another actor's shot can hit the player's character until the player is
         // ignored (for instance, already struck by a passing Flame projectile); the
