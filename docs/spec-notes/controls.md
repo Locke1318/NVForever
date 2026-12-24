@@ -126,18 +126,25 @@ key text [observed: the prefab's `_xbox` switch]. `FalloutPrefs.ini` also holds
 
 [observed: capture jobs `p53h_orbit_look_6043` and `p53j_orbit_hill_6043`, 2026-12-24, one run
 each, at (-78361, 1413) in WastelandNV on a slope of about 46° (uphill is heading 332°), at the
-distance third person starts with, the mouse moved by script. Distances are from the camera to
-the point 108 units above the player's feet, which is the camera's height with the view level;
-the point the camera really follows was not measured.]
+distance third person starts with, the mouse moved by script; the samples were read again the
+same day, in the comment "The low end of the tilt" on #6043.] Distances in this section are
+from the camera to a point 108 units above the player's feet, the camera's height with the view
+level, unless they say "from the centre".
+
+- **The centre it turns around is 117.7 units straight above the feet**: with Toggle POV held
+  and nothing in the way, its places lie on a sphere of radius 126.9 around it, to 0.07.
 
 - With nothing in the way the camera stands 120 units off, and 126.5 with Toggle POV held.
 - **It comes nearer along its line, and is not lifted over the slope.** Held and circled with
   the view level, it comes in to 100 units straight uphill, at an unchanged height, and is back
   at full distance about 40° to either side.
-- Tilted low on the uphill side, it follows the slope down and inwards to about 79 units from
-  that point; then, further below the player, it stops at the height of the feet, about 45
-  units to the side, looking up. It never went through the ground. The player was drawn all
-  the time.
+- Tilted low on the uphill side, it follows the slope down and inwards to 85 units from the
+  centre (79 from the 108 point). **While the hill holds it in it stays about 9.5 to 12 units
+  from the slope, measured square to it** [the ground: our terrain from the game's landscape
+  data]. Past the slope it is back at its full distance: at the last reading downhill of the
+  player, at the height of the feet and 40 units above the ground. That was neither a floor nor
+  a tilt limit, as this section first said; no tilt limit was reached. It never went through
+  the ground. The player was drawn all the time.
 - Running uphill with the button held: 118 units at the start, 126 within 0.3 s, and there it
   stays; the camera's side does not turn with the run. Tilted low: 84 at the start, out to 122
   within 1.7 s as the slope allows, in again to 85 to 104 where the ground rises.
@@ -149,13 +156,14 @@ the point the camera really follows was not measured.]
 Not tried: zoomed out further with the wheel.
 
 NVForever's camera, worked out on a plane slope of 46° and placed at 126 units [observed:
-`nvf_play::control`'s test `the_camera_circled_into_a_steep_hill_keeps_most_of_its_distance`]:
-101 units straight uphill with the view level, at an unchanged height, and all of its distance
-40° to either side, as the original. Tilted low it is 67 at the nearest, 12 nearer than the
-original's 79: on such a plane 75 is all there is from that point to the ground, and ours stops
-8 units short of the ground along its line (`WALL_MARGIN`). Tilted all the way it ends beside
-the feet, 10 units up. On the hill itself it has not been measured yet: the smoke scenario
-`orbit-camera-steep-hill` does that.
+`nvf_play::control`'s test `the_camera_circled_into_a_steep_hill_keeps_most_of_its_distance`],
+from the original's centre: 101 units straight uphill with the view level (the original about
+100), at an unchanged height, and all of its distance 40° to either side, as the original.
+Tilted low it is 74 at the nearest. That is not to be set beside the original's 85, as the
+real hill is no plane; its gap to the slope is: 6 to 8 units square to it, a few less than the
+original's, because ours stops 8 units short along its line (`WALL_MARGIN`), whatever the
+angle it meets the ground at. On the hill itself it has not been measured yet: the smoke
+scenario `orbit-camera-steep-hill` does that.
 
 ## 4. Captures wanted
 

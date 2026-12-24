@@ -38,31 +38,31 @@ fn circled(app: &mut App, yaw: f32, pitch: f32) -> Vec3 {
     Vec3::new(at[0] - feet[0], at[1] - feet[1], at[2] - feet[2])
 }
 
-/// #6043: circled into a steep hill, the camera comes nearer along its line and keeps about
-/// the distances measured in the original on such a slope (controls.md §3.1), from the point
-/// 108 above the feet: with a level view about 100 straight uphill and all of it 40° to the
-/// side, less when tilted low, down to the height of the feet, and never in the ground.
+/// #6043: circled into a steep hill, the camera comes nearer along its line, as the original's
+/// does (controls.md §3.1). From the point the original's turns around, 117.7 above the feet:
+/// with a level view about the original's 100 straight uphill and all of its distance 40° to
+/// the side; tilted low, nearer. The slope here is a plane, the original's hill is not, so the
+/// nearest distance and the gap to the slope are ours, not the original's (85, and 9.5 to 12).
 #[test]
 fn the_camera_circled_into_a_steep_hill_keeps_most_of_its_distance() {
     let mut app = hill();
-    let from = |v: Vec3| (v - Vec3::Z * 108.0).length();
+    let from = |v: Vec3| (v - Vec3::Z * 117.7).length();
+    // Square to the slope.
+    let gap = |v: Vec3| (v.z - v.y * 46f32.to_radians().tan()) * 46f32.to_radians().cos();
     let level = circled(&mut app, 180.0, 0.0);
-    assert!((from(level) - 100.0).abs() < 4.0, "straight uphill: {level}");
+    assert!((from(level) - 100.5).abs() < 4.0, "straight uphill: {level}");
     assert!((level.z - 113.0).abs() < 0.1, "at an unchanged height: {level}");
     for side in [140.0, 220.0] {
         let v = circled(&mut app, side, 0.0);
         assert!((from(v) - 126.0).abs() < 1.0, "40° off uphill: {v}");
     }
-    let grade = 46f32.to_radians().tan();
     let mut before = level.z;
-    for tilt in 1..=89 {
+    let mut nearest = f32::MAX;
+    for tilt in 0..=89 {
         let v = circled(&mut app, 180.0, tilt as f32);
-        assert!(v.z - v.y * grade > 5.0, "{tilt}°: in the ground at {v}");
-        // The original's nearest is about 79; ours stops 8 units short along its line
-        // (WALL_MARGIN), 67 on a plane slope.
-        assert!(from(v) > 65.0, "{tilt}°: {v}");
-        assert!(v.z < before && v.z > 0.0, "{tilt}°: down the slope, no lower than the feet: {v}");
-        before = v.z;
+        assert!(gap(v) > 5.5 && gap(v) < 8.5, "{tilt}°: {} off the slope at {v}", gap(v));
+        assert!(v.z <= before, "{tilt}°: down the slope: {v}");
+        (before, nearest) = (v.z, nearest.min(from(v)));
     }
-    assert!(before < 12.0, "tilted all the way it is at the feet: {before}");
+    assert!((nearest - 73.9).abs() < 1.0, "nearest: {nearest}");
 }
