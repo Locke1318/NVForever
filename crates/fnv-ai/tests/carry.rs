@@ -31,6 +31,9 @@ mod use_weapon_heading;
 #[path = "carry/unconscious_sleep.rs"]
 mod unconscious_sleep;
 
+#[path = "carry/bed_entry.rs"]
+mod bed_entry;
+
 #[path = "carry/door_swing_goal.rs"]
 mod door_swing_goal;
 
