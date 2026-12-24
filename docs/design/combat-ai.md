@@ -2742,9 +2742,19 @@ fighter or a creature had no answer at all.
   up are not taken again. Log `… leaves its hiding place from …: hurt there` / `its target has a line of
   fire on it there` / `no way there`.
 - **A creature that takes its body gun up for such a target** (§19, `melee_first`) does not
-  hide while that gun reaches: with no line of fire it moves away as one with nowhere to
-  hide does, until it has one, and fires from there [design; the original's fired on,
-  #9851]. Log `… has no line of fire on …, out of its reach: it moves away`.
+  hide while that gun reaches [observed: the original's lakelurk and centaur stayed in the
+  open and fired from 510 to 690 units, #9851]. How ours gets there is [design]:
+  - Its tries count while it does not see the target too (`Tactics::gun_if_unreached`), so
+    it is marked before it forgets a target that what holds it hides.
+  - Its line of fire is looked at itself (chest, else head), not taken from what it sees: a
+    target behind its back is no reason to move.
+  - With none for `GUN_BLIND_HIDE` (1 s) it goes back to the latest place on its way in
+    that has one (`combat_tactics::ShotTrail`, a spot every 64 units), else to the nearest
+    of 128 to 512 units straight back that has (`line_point`), all the way there, and
+    fires from there. No line there after all: the next one farther back. Log `… has no
+    line of fire on …, out of its reach: it moves away`.
+  - With no such place it stands, as the original's did under the box car with no line of
+    sight (§19). Log `… nor a place near with one: it stands`.
 - **Nowhere to hide** (`combat_tactics::withdraw_point`): it moves `WITHDRAW_STEP` (1,024)
   straight away from its target, turning up to 90° either way where the navmesh does not
   go on (as a flight's last try, §12.2), to a place farther from the target and not one

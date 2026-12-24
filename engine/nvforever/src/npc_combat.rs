@@ -648,6 +648,8 @@ struct Fighter {
     reach_hide: Option<ReachHide>,
     /// How long a gunman has had no line of fire on its target, seconds ([`GunShot`]).
     gun_blind_for: f32,
+    /// Where a creature of [`Fighters::melee_first`] had a line of fire on its way in (§24).
+    shot_trail: tactics::ShotTrail,
     /// Its last melee blow's swing, for a combo (module notes).
     swing: Option<NpcSwing>,
     /// Its feet last frame and its horizontal velocity (units/s, game space), for a power
@@ -2337,6 +2339,7 @@ pub(crate) fn fight(
                         hide_moves: 0,
                         reach_hide: None,
                         gun_blind_for: 0.0,
+                        shot_trail: Default::default(),
                         range_held: None,
                         opened_fire: false,
                         maneuver_until: 0.0,
@@ -2580,7 +2583,14 @@ pub(crate) fn fight(
             if !sees || fighter.tactic.wall.is_some_and(|w| w.target != target.0) {
                 fighter.tactic.wall = None;
             }
-            if !leashed && fighter.tactic.wall.is_some_and(|w| w.step.is_none()) {
+            // (Not a creature on its way to its own attack: it goes nearer than that anyway.)
+            let own_first = f.melee_first.get(&id).copied();
+            if own_first.is_some() {
+                g.awareness.tactics.gun_if_unreached.insert(me);
+            } else {
+                g.awareness.tactics.gun_if_unreached.remove(&me);
+            }
+            if !leashed && own_first.is_none() && fighter.tactic.wall.is_some_and(|w| w.step.is_none()) {
                 let near = away * fnv_ai::alert::BLIND_CLOSE_SHARE;
                 g.awareness.engage.insert(me, (near, near));
             }
@@ -2654,7 +2664,7 @@ pub(crate) fn fight(
             // body gun it is about to take up at such a target (`body_weapon::
             // restrict_melee_first`): sent to hide meanwhile, it lost sight of the target and
             // never fired [observed: smoke lakelurk-fires-at-a-roof, 2026-12-24, #9851].
-            let far = match (&arm, f.melee_first.get(&id)) {
+            let far = match (&arm, own_first.as_ref()) {
                 (Arm::Gun(_), _) => Some(range_hold == Some(RangeHold::Far)),
                 (_, Some(w)) if marked => c.forms.weapons.get(w).map(|ws| {
                     let mult = style.filter(|s| s.range_mult.1 > 0.0 && !ws.has_flag("Range - Fixed")).map_or(1.0, |s| s.range_mult.1);
@@ -2662,8 +2672,21 @@ pub(crate) fn fight(
                 }),
                 _ => None,
             };
-            let gun_reaches = far.map(|far| GunShot { in_range: !far, blind_for: fighter.gun_blind_for });
-            let unreachable = hides_out_of_reach(marked, gun_reaches);
+            // Its line of fire is looked at itself, not taken from what it sees: that misses
+            // a target behind its back, and lags. A gun's wall counts, too.
+            if let Some(w) = own_first {
+                let walled = marked && fighter.tactic.wall.is_some_and(|w| w.step.is_none());
+                let muzzle = matches!(arm, Arm::Gun(_)).then(|| muzzle_at.get(&id).copied().or_else(|| c.forms.weapons.get(&w).and_then(|ws| embedded_at(id, ws)))).flatten();
+                fighter.shot_trail.look(feet, dt, marked, || !walled && tactics::shot_clear(phys.as_deref_mut(), eyes, muzzle, tchest, teyes).is_some());
+            }
+            let blind_for = if own_first.is_some() { fighter.shot_trail.blind_for } else { fighter.gun_blind_for };
+            let gun_reaches = far.map(|far| GunShot { in_range: !far, blind_for });
+            // A creature that has its body gun for such a target only wants a line of fire:
+            // it goes back to where it had one, no farther and not out of sight [design; the
+            // original's stayed in the open and fired, #9851], and on until it is there.
+            let steps_back = marked && own_first.is_some() && gun_reaches.is_some_and(|s| s.in_range);
+            let stepping = steps_back && fighter.reach_hide.as_ref().and_then(|r| r.post).is_some_and(|p| flat(p.at, feet) >= tactics::AT_POST || !fighter.shot_trail.clear);
+            let unreachable = stepping || hides_out_of_reach(marked, gun_reaches);
             if !unreachable && fighter.reach_hide.take().is_some() {
                 f.stats.reach_again += 1;
                 if marked {
@@ -2677,10 +2700,6 @@ pub(crate) fn fight(
             }
             if unreachable {
                 let posted = g.awareness.tactics.posts.get(&me).map(|p| p.kind);
-                // A creature that has its body gun for such a target only wants a line of
-                // fire: it steps back until it has one, not out of sight [design; the
-                // original's lakelurk below a box car fired on, #9851].
-                let steps_back = f.melee_first.contains_key(&id) && gun_reaches.is_some_and(|s| s.in_range);
                 let rh = fighter.reach_hide.get_or_insert_with(|| {
                     f.stats.reach_hides += 1;
                     info!("npc combat: {me_name} cannot reach {target_name} ({away:.0} units away): {}", if steps_back { "it looks for a line of fire" } else { "it hides from it" });
@@ -2688,8 +2707,15 @@ pub(crate) fn fight(
                 });
                 // Does its target have a line of fire on it where it stands?
                 let at_spot = rh.post.is_some_and(|p| flat(p.at, feet) < tactics::AT_POST);
+                if steps_back {
+                    // Hurt or seen is no reason to go elsewhere; no line there is.
+                    rh.health = health;
+                    if at_spot && blind_for >= GUN_BLIND_HIDE {
+                        (rh.post, rh.search_in) = (None, 0.0);
+                    }
+                }
                 rh.look_in -= dt;
-                if at_spot && rh.look_in <= 0.0 {
+                if at_spot && !steps_back && rh.look_in <= 0.0 {
                     rh.look_in = tactics::HIDE_LOOK_EVERY;
                     let chest = (eyes[2] - feet[2]) * CHEST;
                     rh.seen = crate::detection::clear_sight(phys.as_deref_mut(), teyes, [feet[0], feet[1], feet[2] + chest]);
@@ -2705,11 +2731,16 @@ pub(crate) fn fight(
                         let mut avoid: Vec<V3> = g.awareness.tactics.posts.iter().filter(|(k, _)| **k != me).map(|(_, p)| p.at).collect();
                         avoid.extend(rh.given_up.iter().copied());
                         let chest = (eyes[2] - feet[2]) * CHEST;
+                        let eye = eyes[2] - feet[2];
+                        let mut line = |p: V3| tactics::shot_clear(phys.as_deref_mut(), [p[0], p[1], p[2] + eye], None, tchest, teyes).is_some();
+                        let back = if steps_back { fighter.shot_trail.back(feet, &mut line) } else { None };
                         let found = match (nav, space) {
-                            (Some(nav), Some(space)) => (!steps_back).then_some(()).and_then(|()| tactics::find_hide(nav, space, feet, teyes, tactics::HIDE_RADIUS, &avoid, |want, inward| {
+                            _ if back.is_some() => back.map(|at| (at, PostKind::Withdraw)),
+                            (Some(nav), Some(space)) if steps_back => tactics::line_point(nav, space, feet, tfeet, line).map(|at| (at, PostKind::Withdraw)),
+                            (Some(nav), Some(space)) => tactics::find_hide(nav, space, feet, teyes, tactics::HIDE_RADIUS, &avoid, |want, inward| {
                                 let (spot, _) = tactics::spot_with_room(nav, phys.as_deref_mut(), space, want, inward)?;
                                 (!crate::detection::clear_sight(phys.as_deref_mut(), teyes, [spot[0], spot[1], spot[2] + chest])).then_some(spot)
-                            }))
+                            })
                             .map(|at| (at, PostKind::Hide))
                             .or_else(|| tactics::withdraw_point(nav, space, feet, tfeet, tactics::WITHDRAW_STEP, &avoid).map(|at| (at, PostKind::Withdraw))),
                             _ => None,
@@ -2724,7 +2755,13 @@ pub(crate) fn fight(
                                     info!("npc combat: {me_name} hides from {target_name}, out of its reach, {:.0} units away", flat(at, feet));
                                 }
                                 rh.post = Some(Post { at, kind, run: true });
+                                if steps_back {
+                                    // Judged afresh there.
+                                    fighter.tactic.wall = None;
+                                    fighter.shot_trail.blind_for = 0.0;
+                                }
                             }
+                            None if steps_back => info!("npc combat: {me_name} has no line of fire on {target_name}, out of its reach, nor a place near with one: it stands"),
                             None => info!("npc combat: {me_name} has nowhere to hide from {target_name}, out of its reach, and nowhere to go"),
                         }
                     }
@@ -4031,6 +4068,7 @@ pub(crate) fn fight(
             f.own_strike.remove(&id);
             f.melee_first_shot.remove(&id);
             f.melee_first.remove(&id);
+            g.awareness.tactics.gun_if_unreached.remove(&FormId(id));
             g.awareness.engage.remove(&FormId(id));
             g.awareness.aiming.remove(&FormId(id));
             g.awareness.pace.remove(&FormId(id));
@@ -5394,6 +5432,7 @@ mod tests {
             hide_moves: 0,
             reach_hide: None,
             gun_blind_for: 0.0,
+            shot_trail: Default::default(),
             range_held: None,
             opened_fire: true,
             maneuver_until: 0.0,

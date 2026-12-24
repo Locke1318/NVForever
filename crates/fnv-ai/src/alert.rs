@@ -727,7 +727,11 @@ impl Ai {
             });
             let close_in = (!sees && engage.is_some())
                 || engage.is_some_and(|(stop, resume)| away > if holding { resume } else if keeps_pace { stop * STOP_SHORT } else { stop });
-            let stop = if sees { engage.map_or(0.0, |e| e.0) } else { away * BLIND_CLOSE_SHARE };
+            // One that has a gun for a target out of its reach goes on as if it saw it, so
+            // its tries count (§24): what stops it below the target often hides the target
+            // from it as well, and it is to fire while it still knows of it [design, #9851].
+            let counts = sees || game.awareness.tactics.gun_if_unreached.contains(&actor);
+            let stop = if counts { engage.map_or(0.0, |e| e.0) } else { away * BLIND_CLOSE_SHARE };
             let going = a.activity == Activity::Travelling;
             // Getting nowhere, its target still beyond its strike and no way to it that
             // would end within reach: out of reach as well, seen or not (§24). One held by

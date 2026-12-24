@@ -288,6 +288,10 @@ pub struct Tactics {
     /// Fighters whose target is out of their reach ([`OutOfReach`], set by the AI's chase,
     /// `fnv_ai::alert`): the combat AI has them hide instead of closing in (§24).
     pub out_of_reach: BTreeMap<FormId, OutOfReach>,
+    /// Creatures that go for their own attack first and take a gun up at a target out of
+    /// its reach (set by the combat AI, combat-ai.md §19): the tries of their chase count
+    /// while they do not see it too (§24).
+    pub gun_if_unreached: BTreeSet<FormId>,
     /// Confidence levels gained in this fight.
     pub boosts: BTreeMap<FormId, u8>,
     /// Complete searches each actor has made for each alarm owner.
@@ -308,6 +312,7 @@ impl Tactics {
         self.posts.remove(&actor);
         self.flights.remove(&actor);
         self.out_of_reach.remove(&actor);
+        self.gun_if_unreached.remove(&actor);
         self.boosts.remove(&actor);
         self.searched.retain(|(a, _), _| *a != actor);
         self.started.remove(&actor);

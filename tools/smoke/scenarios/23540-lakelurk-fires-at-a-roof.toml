@@ -1,10 +1,10 @@
 [[scenario]]
 name = "lakelurk-fires-at-a-roof"
 source = "issue #9851 (docs/design/combat-ai.md §19, Melee Only): the original's lakelurk, the player on a box car it could not get onto, took up its own attack first and its ranged one again after some seconds, then kept firing [observed: capture p53c_lurk_centaur_9836, 2026-12-24]"
-note = "The set-up of the original's capture: the god-mode player on a box car (DLCPittBoxCar01, 0xFF000000, about 336 high) placed on flat ground, a lakelurk (0xFF000001) on the ground 600 units off in plain view. The box is not in the navmesh: it stops the lakelurk at its end and hides the player from it there. The roof of Goodsprings' store, the place before, hid the player at the wrong moments (run of 2026-12-24)"
+note = "The area is cleared first (killall): a radscorpion there drew the lakelurk. The set-up of the original's capture: the god-mode player on a box car (DLCPittBoxCar01, 0xFF000000, about 336 high) placed on flat ground, a lakelurk (0xFF000001) on the ground 600 units off in plain view. The box is not in the navmesh: it stops the lakelurk at its end and hides the player from it there. The roof of Goodsprings' store, the place before, hid the player at the wrong moments (run of 2026-12-24)"
 areas = ["combat", "ai", "creatures"]
 paths = ["engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/body_weapons.rs", "crates/fnv-combat/src/body_weapon.rs", "crates/fnv-ai/src/alert.rs"]
-env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2:call:player:PlaceAtMe:DLCPittBoxCar01:1,2.5:moveto:player:0x0013DA13:851:228:460,4:call:player:PlaceAtMe:NVCrLakelurk:1,4.1:moveto:0xFF000001:0x0013DA13:1451:228:40,5.5:combat:0xFF000001:player" }
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_SCRIPT = "2:call:player:PlaceAtMe:DLCPittBoxCar01:1,2.5:moveto:player:0x0013DA13:851:228:460,4:call:player:PlaceAtMe:NVCrLakelurk:1,4.1:moveto:0xFF000001:0x0013DA13:1451:228:40,5.5:combat:0xFF000001:player" }
 args = ["--cell", "Goodsprings", "--pos=37000,-117160,6096", "--heading", "90", "--play", "--hour", "12", "--no-voice", "--no-messages"]
 run_seconds = 40
 order = [[

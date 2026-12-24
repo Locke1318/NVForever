@@ -9555,6 +9555,24 @@ fn a_chase_held_below_an_unseen_target_is_out_of_reach() {
     assert_eq!(reach_events(&s), vec![fnv_ai::alert::ReachWhy::Stalled]);
 }
 
+/// A creature with a gun for such a target finds out by its tries, unseen too, well before
+/// (it is to fire while it still knows of the player); on open ground it never does.
+#[test]
+fn a_creature_with_a_gun_for_it_counts_its_tries_unseen() {
+    let f = fixture();
+    let chase = |height: f32| {
+        let mut s = sim(&f, &[R_SB_NOTHING]);
+        s.run(1.0);
+        s.game.awareness.tactics.gun_if_unreached.insert(FormId(R_SB_NOTHING));
+        let t = unseen_chase(&mut s, [10500.0, 10900.0, height], 10.0, false, &mut Held);
+        (t, reach_events(&s))
+    };
+    let (t, why) = chase(336.0);
+    assert!(t.is_some_and(|t| t <= 5.0), "{t:?}");
+    assert_eq!(why, vec![fnv_ai::alert::ReachWhy::WayEndsShort]);
+    assert_eq!(chase(0.0), (None, vec![]));
+}
+
 /// Held as long on the way to a target on its own ground (a crowd of comrades in front of
 /// it, a chair), or waiting at a door, it is not.
 #[test]
