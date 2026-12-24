@@ -26,6 +26,9 @@
 //!   it was asked for in the same moment, and the sound keys passed meanwhile play when
 //!   it is drawn [design: the request comes with the Enable, and the player watches the
 //!   object appear; VMS15's bomber rises out of the lake, `Forward`].
+//! - **A conversation through a talking activator** holds the groups played once that
+//!   are under way when it opens, and lets them go on when it closes ([`hold_for_talk`],
+//!   #9466) [design: activators.md §5].
 //! - **Drawn again** (after a load, or streamed back in): an object no request waits for
 //!   shows the last group a script asked of it (`fnv_game::anims::ObjectAnims::asked`,
 //!   saved with the game): a group played once at its end, a loop from its start
@@ -97,6 +100,8 @@ pub struct GroupRig {
     /// `SetAnimSequenceFrequency`, so clearing overrides restores the clip's own
     /// frequency while unmodded vanilla frames do zero per-rig work [design].
     freq_overridden: bool,
+    /// Its group stands still for a conversation ([`hold_for_talk`]).
+    talk_held: bool,
 }
 
 impl GroupRig {
@@ -112,6 +117,7 @@ impl GroupRig {
             last: None,
             run_time: false,
             freq_overridden: false,
+            talk_held: false,
         }
     }
 
@@ -191,6 +197,8 @@ pub struct ObjectAnims {
     waiting: HashMap<u32, (AnimRequest, f32)>,
     /// The last request logged per reference (a script repeating it is not logged again).
     logged: HashMap<u32, (u16, i32)>,
+    /// A conversation through a talking activator was open last frame.
+    talk: bool,
     stats: Stats,
 }
 
@@ -271,6 +279,24 @@ fn describe(clip: &Clip) -> String {
     format!("{} ({}, {:.2} s)", clip.name, if clip.cycle_type == CLAMP { "once" } else { "loop" }, clip.length())
 }
 
+/// A conversation through a talking activator opened (`open`) or closed: the groups played
+/// once that are under way stand still, or go on. Scripts time such a conversation to a
+/// moment of an object's group: Dead Money's vault screen shows Elijah for a moment of
+/// its `Left`, and the terminal's script opens the talk within them (#9466).
+fn hold_for_talk<'a>(open: bool, rigs: impl Iterator<Item = (Mut<'a, GroupRig>, Mut<'a, Playing>)>) -> u32 {
+    let mut n = 0;
+    for (mut rig, mut p) in rigs {
+        if open && rig.current.is_some() && p.cycle_type == CLAMP && !p.held && !clamped_ended(&p) {
+            (p.held, rig.talk_held) = (true, true);
+            n += 1;
+        } else if !open && rig.talk_held {
+            (p.held, rig.talk_held) = (false, false);
+            n += 1;
+        }
+    }
+    n
+}
+
 /// Take the game's requests and play them; follow each playing group's end, its queued
 /// successor and its sound keys. The sound keys of an object in the place staged behind a
 /// seamless door are not sent: nobody hears that place, whose coordinates the listener's
@@ -293,6 +319,14 @@ pub fn drive(
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     let game = &mut rt.game;
     game.anims.driven = true;
+    let talk = game.dialogue.as_ref().is_some_and(|c| c.through.is_some());
+    if st.talk != talk {
+        st.talk = talk;
+        let n = hold_for_talk(talk, rigs.iter_mut().filter_map(|(_, r, p, ..)| Some((r, p?))));
+        if n > 0 {
+            info!("playgroup: {n} group(s) {} the conversation through a talking activator", if talk { "stand still for" } else { "go on after" });
+        }
+    }
     let requests = std::mem::take(&mut game.anims.requests);
     // The rigs by reference and the drawn actors are needed only for a script's requests
     // and resets, so most frames build neither (#1994: they were built every frame over
@@ -743,6 +777,55 @@ mod tests {
         let rig = app.world().get::<GroupRig>(root).unwrap();
         assert!(rig.current.is_none());
         assert_eq!(rig.selected_clip(), Some(0), "the final pose still belongs to Forward");
+    }
+
+    #[test]
+    fn a_conversation_through_a_talking_activator_holds_a_group_played_once() {
+        let mut app = test_app();
+        let (once, looped, ended) = (0x0001_0011, 0x0001_0012, 0x0001_0013);
+        let mut roots = Vec::new();
+        for (id, clip) in [(once, make_clip("Left", 0.0, 2.0, 1.0, CLAMP)), (looped, make_clip("Left", 0.0, 9.0, 1.0, 0)), (ended, make_clip("Left", 0.0, 0.5, 1.0, CLAMP))] {
+            let rig = GroupRig::new(id, make_model(vec![clip], None), "test.nif", HashMap::new());
+            roots.push(app.world_mut().spawn((rig, GlobalTransform::default())).id());
+            queue_play_group(&mut app, id, 5, "Left");
+        }
+        let time = |app: &App, i: usize| app.world().get::<Playing>(roots[i]).unwrap().time;
+        let talk = |app: &mut App, through: Option<u32>| {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            script.rt.as_mut().unwrap().game.dialogue = through.map(|t| fnv_game::dialogue::Conversation {
+                actor: FormId(0x99),
+                through: (t != 0).then_some(FormId(t)),
+                line: None,
+                choices: Vec::new(),
+                topic_list: false,
+                lines: 0,
+                then: None,
+                ending: false,
+            });
+        };
+        step_app(&mut app, 1.0);
+        // Face to face: everything plays on.
+        talk(&mut app, Some(0));
+        step_app(&mut app, 0.25);
+        assert!((time(&app, 0) - 1.25).abs() < 1e-4);
+        talk(&mut app, None);
+        step_app(&mut app, 0.0);
+        // Through an intercom: the one under way stands still, the loop goes on.
+        talk(&mut app, Some(0x77));
+        step_app(&mut app, 3.0);
+        step_app(&mut app, 3.0);
+        assert!((time(&app, 0) - 1.25).abs() < 1e-4, "{}", time(&app, 0));
+        assert!(!app.world().get::<Playing>(roots[1]).unwrap().held);
+        assert!(!app.world().get::<GroupRig>(roots[2]).unwrap().talk_held);
+        let playing = |app: &App| app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.anims.playing(FormId(once));
+        assert_eq!(playing(&app), Some(5), "scripts still see it play");
+        // Over: it plays to its end.
+        talk(&mut app, None);
+        step_app(&mut app, 0.5);
+        assert!((time(&app, 0) - 1.75).abs() < 1e-4, "{}", time(&app, 0));
+        step_app(&mut app, 0.5);
+        step_app(&mut app, 0.1);
+        assert_eq!(playing(&app), None);
     }
 
     #[test]
