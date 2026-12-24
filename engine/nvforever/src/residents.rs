@@ -1833,6 +1833,11 @@ pub struct Residents {
     startup: Vec<(bool, String)>,
     /// The residents drawn under the start's loading screen.
     start: StartPlacing,
+    /// The landscapes under the actors simulated without collision (co-op, #9598).
+    pub(crate) land: fnv_world::land::HeightCache,
+    /// Seconds spent in `Core::process_levels` and `Core::think`, for the co-op host's
+    /// cost line (`coop::areas`).
+    pub(crate) ai_seconds: f64,
 }
 
 /// Standalone packages own their simulation; in play mode `SimState` owns it
@@ -1877,15 +1882,18 @@ impl Residents {
         Some((a.walker.space, a.walker.feet, a.walker.heading))
     }
 
-    /// The furniture actor `id` is being put on at once (wanted so and not on it yet):
+    /// Who is being put on furniture at once (wanted so and not on it yet), and on which:
     /// drawn but without `OnFurniture` for a frame or two, a co-op host sends it as on
     /// it, not as off (`coop::sent_furniture`) [design].
-    pub fn being_put_on(&self, id: u32) -> Option<u32> {
-        let r = self.core.list.iter().find(|r| r.actor.0 == id)?;
-        match r.seat {
-            Seat::Wanted(f, true) => Some(f),
-            _ => None,
-        }
+    pub fn being_put_on(&self) -> HashMap<u32, u32> {
+        self.core
+            .list
+            .iter()
+            .filter_map(|r| match r.seat {
+                Seat::Wanted(f, true) => Some((r.actor.0, f)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The furniture actor `id`'s AI has it on where it stands (a seat, a bed, a cross),
@@ -1919,7 +1927,7 @@ impl Residents {
                 (keep(r.actor.0, w.space, w.feet) && simulated(world, streamer, None, w.space, w.feet)).then(|| {
                     // Not under the land (`actor_feet::on_the_land`).
                     let land = match w.space {
-                        Space::World(ws) => crate::actor_feet::land_height_in(world, ws, w.feet[0], w.feet[1]),
+                        Space::World(ws) => crate::actor_feet::land_height_in(&self.land, world, ws, w.feet[0], w.feet[1]),
                         Space::Interior(_) => None,
                     };
                     (r.actor.0, r.base, w.space, crate::actor_feet::on_the_land(w.feet, land), w.heading, a.activity == Activity::Travelling && w.moving)
@@ -2274,7 +2282,7 @@ impl Residents {
             startup.push((true, format!("test aid {START_PLACE_AID}=0: the start's residents are drawn after its loading screen, {SPAWNS_PER_FRAME} a frame")));
         }
         let start = StartPlacing { on: under_screen, game_frames: 0, placed: 0, told: false };
-        Ok(Residents { own, core, remote: None, all, started: false, warned: false, startup, start })
+        Ok(Residents { own, core, remote: None, all, started: false, warned: false, startup, start, land: Default::default(), ai_seconds: 0.0 })
     }
 
     pub(crate) fn clear_pilot_draws(&mut self, world: &mut bevy::prelude::World) {
@@ -4859,7 +4867,7 @@ fn drawn_in(world: &WorldData, streamer: &Streamer, staged: Option<&Streamer>, s
 }
 
 /// Whether a place is in the cells `streamer` draws.
-fn in_cells(world: &WorldData, streamer: &Streamer, space: Space, feet: [f32; 3]) -> bool {
+pub(crate) fn in_cells(world: &WorldData, streamer: &Streamer, space: Space, feet: [f32; 3]) -> bool {
     match (space, streamer.interior) {
         (Space::Interior(c), Some(i)) => c == i,
         (Space::World(w), None) => w == world.world && streamer.loaded.contains_key(&fnv_world::cell_of(feet[0], feet[1])),
@@ -5122,7 +5130,7 @@ pub fn drive(
                 res.core.take_cells(&world, &streamer, staged, sim.refs);
             }
             let remote = res.remote.as_ref();
-            let core = &mut res.core;
+            let (core, ai_seconds) = (&mut res.core, &mut res.ai_seconds);
             let (phys, blocks) = (phys.as_deref_mut(), blocks.as_deref_mut());
             let (world_ref, streamer_ref) = (&*world, &*streamer);
             let (assets, actors_ref) = (&models.data, actor_world.as_deref());
@@ -5154,6 +5162,7 @@ pub fn drive(
                     core.follow(&mut rt.game, remote, phys, blocks, now);
                     return starting.then(|| core.start_bodies(&rt.game));
                 }
+                let began = std::time::Instant::now();
                 let span = info_span!("ai::process_levels").entered();
                 core.process_levels(&rt.game, world_ref, streamer_ref, staged);
                 drop(span);
@@ -5161,6 +5170,7 @@ pub fn drive(
                 let span = info_span!("ai::think").entered();
                 let restored = rt.restored_from_save;
                 core.think(&mut rt.game, false, restored, &nav, &world, &streamer, &mut doors, phys.as_deref_mut(), blocks, dt, now, waited, picture);
+                *ai_seconds += began.elapsed().as_secs_f64();
                 core.place_scripted(phys);
                 drop(span);
                 starting.then(|| core.start_bodies(&rt.game))
