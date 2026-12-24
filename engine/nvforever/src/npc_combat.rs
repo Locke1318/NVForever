@@ -3545,6 +3545,7 @@ pub(crate) fn fight(
                                 };
                                 let mag = match timed.reload_len.filter(|_| magazine) {
                                     Some(len) => format!("has a magazine of {} and reloads in {len:.2} s", cycle.clip_size),
+                                    None if turns => format!("has no reload clip in its rig: a magazine of {} to take turns with its other body guns", cycle.clip_size),
                                     None => "has no reload clip in its rig: no magazine".to_string(),
                                 };
                                 info!("npc combat: {me_name}'s body gun {} {pace}; {mag}", ws.edid.as_deref().unwrap_or("?"));
