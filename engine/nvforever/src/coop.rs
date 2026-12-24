@@ -5136,21 +5136,29 @@ fn lines_out(speech: &[fnv_game::game::Speech], player: impl Fn(FormId) -> Optio
         .collect()
 }
 
+/// How long after the host's last update (seconds) a line whose time has run out here goes
+/// on being said while the host has not taken it off its list: two updates
+/// ([`net::LINES_EVERY`]) and a little, for a lost one [design].
+const LINE_LINGER: f32 = 0.6;
+
 /// The host's lines as a guest says them, `ago` seconds after they came: each with the
-/// time it has left (those over are gone), this player (`me`) for its own id, the
-/// others' puppets for theirs.
+/// time it has left, this player (`me`) for its own id, the others' puppets for theirs.
+/// One whose time is up stays, with none left, as long as the host goes on listing it
+/// ([`LINE_LINGER`]): the host ends it. A line the host holds at its end (Click to Continue
+/// Dialogue, a menu over it) comes with next to no time left in every update; dropped as it
+/// ran out, it was said again for one frame at each, four times a second (#9599).
 fn lines_in(lines: &[net::LineView], ago: f32, me: Option<u8>) -> Vec<fnv_game::game::Speech> {
     use net::LineView as L;
     let map = |r: u32| if me.is_some_and(|m| r == L::guest(m)) { FormId::PLAYER_REF } else { FormId(r) };
     lines
         .iter()
-        .filter(|l| l.remaining - ago > 0.0)
+        .filter(|l| l.remaining - ago > 0.0 || ago < LINE_LINGER)
         .map(|l| fnv_game::game::Speech {
             speaker: map(l.speaker),
             target: (l.target != 0).then(|| map(l.target)),
             topic: FormId(l.topic),
             info: FormId(l.info),
-            remaining: (l.remaining - ago) as f64,
+            remaining: (l.remaining - ago).max(0.0) as f64,
             say_to: l.has(L::SAY_TO),
             greeting: l.has(L::GREETING),
             farewell: false,
@@ -7162,6 +7170,37 @@ mod tests {
         let host_grunt = speech(FormId::PLAYER_REF.0, None, 1.0);
         let stand_in_line = speech(stand_in.0, None, 1.0);
         assert!(lines_out(&[host_grunt, stand_in_line], |r| (r == stand_in).then_some(1)).is_empty());
+    }
+
+    /// A line the host holds at its end (Click to Continue Dialogue: its player has not
+    /// clicked) is heard once by a guest, not begun again at each of the host's updates
+    /// (#9599); it ends when the host says so, or when the host is not heard. A guest who
+    /// comes to it then does not begin it.
+    #[test]
+    fn a_line_the_host_holds_at_its_end_is_heard_once() {
+        let mut held = speech(0x0010_4C3A, Some(FormId::PLAYER_REF.0), 1e-6);
+        let mut g = bare_game();
+        // How often the line is begun over `seconds` of updates 0.25 s apart, 60 frames a
+        // second, the first update with `first` seconds left.
+        let begun = |g: &mut fnv_game::Game, held: &mut fnv_game::game::Speech, first: f64| {
+            let (mut times, mut said) = (0, false);
+            for frame in 0..120 {
+                let (update, ago) = (frame / 15, (frame % 15) as f32 / 60.0);
+                held.remaining = (first - update as f64 * 0.25).max(1e-6);
+                g.set_remote_speech(lines_in(&lines_out(std::slice::from_ref(held), |_| None), ago, Some(1)), |_| false);
+                let now = g.speech.iter().any(|s| s.remote);
+                times += usize::from(now && !said);
+                said = now;
+            }
+            (times, said)
+        };
+        assert_eq!(begun(&mut g, &mut held, 0.6), (1, true));
+        // The host's player clicked: over at once.
+        g.set_remote_speech(lines_in(&[], 0.0, Some(1)), |_| false);
+        assert!(g.speech.is_empty());
+        assert_eq!(begun(&mut g, &mut held, 0.0), (0, false), "first heard at its end");
+        // The host not heard any more: a line does not stay up for good.
+        assert!(lines_in(&lines_out(&[held], |_| None), LINE_LINGER, Some(1)).is_empty());
     }
 
     fn placed(id: u32, disabled: bool) -> fnv_sim::refs::PlacedRef {
