@@ -18,8 +18,7 @@ const RACE_ID: u32 = 0x0000_0019;
 const PA_BODY_ID: u32 = 0x0000_0821;
 const PA_HELM_ID: u32 = 0x0000_0822;
 const NORMAL_ARMOR_ID: u32 = 0x0000_0823;
-// FalloutNV.esm's PowerArmorTraining [hypothesis: the number; to confirm with
-// `fnvtool esm decode`].
+// FalloutNV.esm's PowerArmorTraining [observed: `fnvtool esm decode`].
 const PAT_PERK_ID: u32 = 0x0005_8FDF;
 
 struct Fixture {

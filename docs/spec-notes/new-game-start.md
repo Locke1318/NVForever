@@ -9,11 +9,11 @@ program. The game files it cites are the ones the player provides in their own g
 A new game's start quest, when `sCharGenQuest` is not set to something else, is form
 `00102037`.
 
-- [observed: `fnvtool script decompile --form 00102037` of FalloutNV.esm] Its stage scripts
-  are those of the opening, quest `VCG00` (crates/fnv-game/tests/showoff_quest_imod_events.rs).
+- [observed: `fnvtool esm decode` and `fnvtool script decompile` of FalloutNV.esm] It is the
+  quest `VCG00`, and its stage scripts are those of the opening (crates/fnv-game/tests/showoff_quest_imod_events.rs).
 - [documented: GECK Wiki, "INI Settings"] `SCharGenQuest` default value is `00102037`.
 - [documented: `Fallout_default.ini` in the player's game folder] `SCharGenQuest=00102037`.
-- [observed: the same tool] `00104C1C` is `VCG01`, the quest after the opening, not the
+- [observed: `fnvtool script decompile`] `00104C1C` is `VCG01`, the quest after the opening, not the
   opening itself.
 - [observed: `fnvtool esm decode` of FalloutNV.esm] It has no form `001FFFF8`, the start
   quest Tale of Two Wastelands' install guide gives (`TTW_QUEST` in

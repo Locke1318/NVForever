@@ -30,7 +30,12 @@ are in scripts.md §7.6 and layer5-captures.md §9.3 a. This note is what play a
   does not copy them (LEGAL.md, #2982).
 - **Amounts.** Killing Kilborn beside the gate raised NCR infamy by 30 [observed:
   disguises.md]; a murder at Cottonwood Cove took Legion infamy from 0 to 60 [observed:
-  observer check 203; hypothesis: two of the victim's factions name that reputation].
+  observer check 203, victim NVCCLegionary4REF]. The original may add the amount once for
+  each of the victim's factions that names the reputation [hypothesis: that victim's
+  factions are still to be read]; a person at the Cove can have two such factions
+  (NVCCAureliusREF: VCaesarsLegionFaction and VCaesarsLegionCCoveFaction) [observed:
+  FalloutNV.esm]. Ours adds it once per reputation. The GECK wiki's Reputation page says nothing on infamy for thefts
+  or kills.
   A kill while undetected added none [observed: `w6d8p2_34` below, whose seen half was not
   detected either, so it shows no difference]. That a seen theft gives 2, that being seen
   decides, and that kills in self-defence count is [hypothesis: observer check

@@ -8,7 +8,8 @@ Spec: #9672, [vats-classic.md](../../design/vats-classic.md) §1, §7 and §9
 NVForever's classic style stops the world while targets are chosen, multiplies a hit on the
 player by `fVATSPlayerDamageMult` while the queued attacks play, taking 0.75 when the load
 order has no such setting, and charges a melee special attack its record's AP as the whole
-cost [hypothesis, all three].
+cost [hypothesis, all three; that the setting multiplies the damage the player takes in V.A.T.S.
+is documented: GECK wiki, "VATS Settings"].
 
 1. In the console or a probe, read this one setting: `GetNumericGameSetting
    fVATSPlayerDamageMult`.

@@ -214,8 +214,9 @@ const SETTINGS: &[(&str, f32)] = &[
     ("fVATSSpreadMult", 0.5),
     ("iVATSConcentratedFireBonus", 5.0),
     // The classic VATS style (docs/design/vats-classic.md §3, §7): the distance
-    // [observed 2026-11-08: vats.engage, ext-showoff.md], the damage share [hypothesis:
-    // observer check 9672-vats-playback-damage].
+    // [observed 2026-11-08: vats.engage, ext-showoff.md], what the damage share
+    // does [documented: GECK wiki, "VATS Settings"], its value [hypothesis: observer check
+    // 9672-vats-playback-damage].
     ("fVATSMaxEngageDistance", 5000.0),
     ("fVATSPlayerDamageMult", 0.75),
 ];

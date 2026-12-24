@@ -199,8 +199,8 @@ Settings]. A tagged skill gains `fAVDTagSkillBonus` (15) [documented].
 | 16 | Health | the maximum health of combat-rules.md §9 | as there |
 | 17 | Melee Damage | `fAVDMeleeDamageStrengthMult` (0.5) × (`fAVDMeleeDamageStrengthOffset` (0) + Strength), rounded down | the form [documented: Weapon Damage Formula]; the rounding [observed: o43a, 2026-12-13, #4363: on the player, Strength 1 to 10 read 0, 1, 1, 2, 2, 3, 3, 4, 4, 5 with GetAV and GetPermanentActorValue alike; Strength 6 damaged by 3 read 1, restored 3; settings 0.5 and 0] |
 | 56 | Unarmed Damage | `fAVDUnarmedDamageBase` (0.5) + `fAVDUnarmedDamageMult` (0.05) × Unarmed | [documented: Weapon Damage Formula] |
-| 19 | Poison Resistance | (Endurance − 1) × 5 | "derived from Endurance" [documented: Stats Tab - NPC]; the figures [hypothesis: observer check 9672-poison-and-rad-resistance; no setting in the masters] |
-| 20 | Rad Resistance | (Endurance − 1) × 2 | as Poison Resistance, the figures too [hypothesis: the same check] |
+| 19 | Poison Resistance | (Endurance − 1) × 5 | the share of poison damage ignored, derived from Endurance [documented: Stats Tab - NPC]; the figures [hypothesis: no GECK wiki page gives any; observer check 9672-poison-and-rad-resistance; no setting in the masters] |
+| 20 | Rad Resistance | (Endurance − 1) × 2 | as Poison Resistance, for radiation; the figures too [hypothesis: the same check] |
 | 21 | Speed Multiplier | ACBS "Speed Multiplier" (percent) | [documented: xEdit; Stats Tab pages, "Speed Mult %"] |
 | 22 | Fatigue | ACBS "Fatigue" | creatures [documented: Stats Tab - Creatures]; NPCs [hypothesis: the page calls the field unused] |
 | 23 | Karma | ACBS "Karma" of the actor's own record | [documented: xEdit; GetBaseKarma] |

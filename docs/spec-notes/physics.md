@@ -4124,8 +4124,8 @@ units). Code: `crates/fnv-phys/src/debug_lines.rs` (the segments, feature `debug
 on by default), `engine/nvf-play/src/collision_view.rs` (drawing, Bevy gizmos).
 
 - **Switch**: the console's `tcg` (ToggleCollisionGeometry), the original's console
-  command for a colour-coded view of collision geometry [hypothesis:
-  observer check 9672-console-tcg-and-opening-film; the command is not in our function
+  command for a colour-coded view of collision geometry [documented:
+  GECK wiki, Category:Designer Debug Tools; the command is not in our function
   catalogue]. `tcg <radius>` switches
   it on with that radius. At start: `NVF_COLLISION_VIEW=1` (default radius) or
   `=<radius>` (game units, above 1). The original colours by the layer a modeller gave a

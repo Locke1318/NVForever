@@ -5,7 +5,8 @@ Needs: Tale of Two Wastelands, or one of the three lines of FalloutNV.esm whose 
 Speech Challenge flag; a person at the keyboard; screenshots
 Spec: #9672, #3406, [dialogue.md](../../spec-notes/dialogue.md) §3.3 and §7 item 19
 
-NVForever shows "[Speech NN%]", rounded to the nearest whole percent, before the line. After a
+The GECK wiki has the row show a percentage chance to succeed, for the Speech skill only
+[documented: Category:Dialogue], and says nothing of a second try. NVForever shows "[Speech NN%]", rounded to the nearest whole percent, before the line. After a
 failure it marks the line as said without running its result script, so a Say Once line does not
 come back and any other is dimmed [hypothesis].
 

@@ -328,8 +328,8 @@ special moves next" (perk-audit-2026-10-23 §3.6).
 ### 11.1 Knockdown Chance (52)
 
 [observed: the entries] Super Slam Set 0.15 and 0.30 (conditions on tab 0: IsWeaponInList
-and GetWeaponAnimType, which tell the two chances apart [hypothesis: the higher is for
-two-handed weapons; to confirm in the PERK's conditions]; the conditions want the weapon in WeaponListMeleeALL or
+and GetWeaponAnimType, which gives two-handed melee weapons the higher chance and unarmed
+and one-handed ones the lower [observed: PERK 0x0014609E]; the conditions want the weapon in WeaponListMeleeALL or
 WeaponsAutomaticMeleeLIST, which the Fists are not in [observed: the FLSTs], so bare fists
 get no roll), And Stay Back Set 0.1 (IsWeaponInList on tab 0, the shotguns), Elijah's Last Words Set 0.25 (Melee on tab 1).
 

@@ -317,8 +317,8 @@ GameSettings; observed: `iSpeechChallengeDifficultyVeryEasy` 10, `Easy` 40, `Ave
   [documented: GECK wiki Speech Formula (Fallout 3)] and reports `1.0` (`100%`) [hypothesis].
 - Choice display: the choice carries `Challenge::chance` even when `KNAM` is absent
   (resolving `AVSpeech` 0x000004BB when present, else `"Speech"` [design]) and `nvf-play`
-  shows `[Speech NN%]` [documented: GECK wiki Category:Dialogue "Speech Challenge", a
-  percentage chance; hypothesis: the label's form and nearest-percent rounding, §7 item 19,
+  shows `[Speech NN%]` [documented: GECK wiki Category:Dialogue "Speech Challenge", the
+  row shows a percentage chance, for Speech only; hypothesis: the label's form and nearest-percent rounding, §7 item 19,
   observer check 9672-fallout-3-speech-challenges].
 - On pass: counts `Speech Successes`, awards `iXPRewardSpeechChallenge<class>` XP, and
   speaks the challenge line.

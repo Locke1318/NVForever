@@ -5,9 +5,10 @@ Needs: the original started from its main menu; a person at the keyboard; two sc
 Spec: #9672, [physics.md](../../spec-notes/physics.md) §9,
 [new-game-start.md](../../spec-notes/new-game-start.md)
 
-NVForever takes `tcg` (ToggleCollisionGeometry) for the console command that draws the collision
-shapes in colours, and plays the opening film before anything of a new game is played
-[hypothesis, both].
+The console's `tcg` (ToggleCollisionGeometry) shows the collision shapes in colours [documented:
+GECK wiki, Category:Designer Debug Tools]; which colour stands for what is not known, and
+NVForever's are its own. NVForever plays the opening film before anything of a new game is
+played [hypothesis].
 
 1. Choose New. Does the film run before the first scene with the player in it? Does anything come
    between the menu and the film (a loading screen, a black screen)? Can it be skipped, and with

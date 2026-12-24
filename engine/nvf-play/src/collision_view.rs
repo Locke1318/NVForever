@@ -4,8 +4,8 @@
 //! physics sees.
 //!
 //! - **Switch**: the console's `tcg` (ToggleCollisionGeometry), the original's command
-//!   for a view of the collision shapes in colours [hypothesis: observer check
-//!   9672-console-tcg-and-opening-film]; `tcg <radius>` switches it on with that radius. The original
+//!   for a view of the collision shapes in colours [documented: GECK wiki,
+//!   Category:Designer Debug Tools]; `tcg <radius>` switches it on with that radius. The original
 //!   colours by the layer a modeller gave the shape; ours colour by what the shape is in
 //!   our physics [design]. At start: `NVF_COLLISION_VIEW` (`1` the default radius, a
 //!   number above 1 that radius in game units).

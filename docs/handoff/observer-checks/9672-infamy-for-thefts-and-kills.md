@@ -19,8 +19,12 @@ included; nothing else gives infamy. The 30 for a kill is [observed] once
 5. Kill one undetected (Sneak 100, one silenced shot, everybody's `GetDetected` 0).
 6. Let a settler attack first (`StartCombat player`) and kill it, detected.
 7. Hit one without killing it; pick an owned lock; trespass; each detected.
-8. One kill at Cottonwood Cove: list the victim's factions that name RepNVCaesarsLegion, and see
-   whether the infamy is 30 for each of them.
+8. **Once per faction?** Two kills, each detected and from a fresh load: a victim with one
+   faction that names RepNVCaesarsLegion, and one with two. NVCCAureliusREF has two
+   (VCaesarsLegionFaction and VCaesarsLegionCCoveFaction) [observed: FalloutNV.esm]; the victim
+   that gave 60 was NVCCLegionary4REF, whose factions are still to be read. `GetReputation RepNVCaesarsLegion 0` before and after each. Is the
+   second twice the first? [hypothesis: the amount is added once for every such faction; ours adds it once per
+   reputation]. Name the victims and their factions.
 
 Report the change for each. Observer check
 6091-companions-scripted-fights-and-console-reputation, step 4, asks the same of hostile Powder

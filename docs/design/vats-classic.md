@@ -177,8 +177,9 @@ GetVATSValue). One set of rules for both styles.
 ## 7. Damage while the attacks play
 
 A hit on the player is multiplied by `fVATSPlayerDamageMult` while the classic style's
-attacks play: 0.75 without the setting [hypothesis: the value and the
-role; observer check 9672-vats-playback-damage]. Not while targets are chosen
+attacks play: 0.75 without the setting [documented: GECK wiki, "VATS
+Settings", that it multiplies the damage the player takes in V.A.T.S.; hypothesis: the value,
+and that playback is when, observer check 9672-vats-playback-damage]. Not while targets are chosen
 [design: owner]. Dead Eye does not apply it, as before.
 
 ## 8. The cameras while the attacks play

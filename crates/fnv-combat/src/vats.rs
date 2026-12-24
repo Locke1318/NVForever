@@ -747,9 +747,9 @@ pub struct ClassicTuning {
     /// [observed 2026-11-08: vats.engage, 5000 with the base game and its add-ons;
     /// docs/spec-notes/ext-showoff.md].
     pub max_engage: f32,
-    /// `fVATSPlayerDamageMult`: the share of a hit's damage the player takes while the
-    /// queued attacks play [hypothesis: the value and the role; observer check
-    /// 9672-vats-playback-damage].
+    /// `fVATSPlayerDamageMult`: the share of a hit's damage the player takes in V.A.T.S.
+    /// [documented: GECK wiki, "VATS Settings"], here while the queued attacks play
+    /// [hypothesis: that time, and the value; observer check 9672-vats-playback-damage].
     pub player_damage_mult: f32,
 }
 
