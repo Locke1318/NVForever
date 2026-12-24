@@ -13,9 +13,11 @@
 //!   group replaces it [hypothesis: as the NIF cycle types]. The start flag
 //!   [documented: GECK wiki PlayGroup]: 1 and 2 start at once from the beginning (no
 //!   activator sequence marks a loop start, so 2 is as 1 [observed: activators.md §5]);
-//!   0 lets what plays finish: a group played once until its end, a loop (the object's
-//!   own idle included) until its cycle ends. A loop asked for again while it plays
-//!   goes on [design].
+//!   0 lets a group played once finish; over a loop it starts at once, as 1 does
+//!   [observed: original game, 2026-12-24, #8288: about 0.2 s after the call at several
+//!   points of a 25 s and a 9 s loop, the same with flag 1; hypothesis: the object's own
+//!   idle loop is taken the same way]. A loop asked for again while it plays goes on
+//!   [design].
 //! - **What the rules see**: the engine tells `fnv_game` (`ObjectAnims::set_playing`)
 //!   when a group cannot be played (no such sequence, the object not drawn) and when one
 //!   played once ends; `IsAnimPlaying` answers from that.
@@ -416,14 +418,18 @@ pub fn drive(
             st.stats.already += 1;
             continue;
         }
-        // Flag 0: what plays finishes first (a group played once that has not ended, or
-        // any loop, the idle included).
-        let busy = playing.as_deref().is_some_and(|p| !clamped_ended(p) && !p.held);
+        // Flag 0: a group played once that has not ended finishes first; a loop does not
+        // (module notes). One started this frame is not on the entity yet: its rig tells.
+        let busy = if started.contains(&root) {
+            rig.current.and_then(|(_, c)| rig.clip(c)).is_some_and(|c| c.cycle_type == CLAMP)
+        } else {
+            playing.as_deref().is_some_and(|p| p.cycle_type == CLAMP && !clamped_ended(p) && !p.held)
+        };
         if r.start == Start::Normal && busy {
             rig.next = Some((r.group, i));
             st.stats.queued += 1;
             if fresh {
-                info!("playgroup: {who} plays {desc}, flag 0: after {} ends its cycle", playing.as_deref().map(|p| p.name.as_str()).unwrap_or("-"));
+                info!("playgroup: {who} plays {desc}, flag 0: after {} ends", rig.current.and_then(|(_, c)| rig.clip(c)).map_or("-", |c| c.name.as_str()));
             }
             continue;
         }
@@ -447,7 +453,6 @@ pub fn drive(
         let t = p_ref.sequence_time();
         let p_start = p_ref.start;
         let ended = clamped_ended(p_ref);
-        let wrapped = rig.last.is_some_and(|(_, c)| c != cycles);
         // Sound keys of the group playing, passed since last frame.
         if let (Some((_, i)), Some((t0, c0)), false) = (rig.current, rig.last, crate::world::in_staged_place(&staged, root)) {
             if let Some(clip) = rig.clip(i) {
@@ -465,7 +470,7 @@ pub fn drive(
         }
         rig.last = Some((t, cycles));
         if let Some((g, i)) = rig.next {
-            if ended || wrapped {
+            if ended {
                 start(&mut commands, root, &mut rig, g, i, StartAt::Start, mats.map(|m| m.into_inner()), game);
                 st.stats.started += 1;
                 if let Some(c) = rig.clip(i) {
@@ -743,6 +748,40 @@ mod tests {
         let rig = app.world().get::<GroupRig>(root).unwrap();
         assert!(rig.current.is_none());
         assert_eq!(rig.selected_clip(), Some(0), "the final pose still belongs to Forward");
+    }
+
+    /// Flag 0 over a loop starts the group at once [observed: original game, 2026-12-24,
+    /// #8288: a pulse field's closing clip over its long open loop]; over a group played
+    /// once it waits for its end, also when that one was started in the same frame.
+    #[test]
+    fn flag_0_starts_at_once_over_a_loop_and_waits_for_a_group_played_once() {
+        let ask = |app: &mut App, on: u32, group: u16, name: &str| {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            let game = &mut script.rt.as_mut().unwrap().game;
+            game.anims.requests.push(AnimRequest { on: FormId(on), group, name: Some(name.to_string()), start: Start::Normal });
+        };
+        let mut app = test_app();
+        let ref_id = 0x0001_0005;
+        let open = make_clip("Forward", 0.0, 25.0, 1.0, 0);
+        let close = make_clip("Backward", 0.0, 2.0, 1.0, CLAMP);
+        let left = make_clip("Left", 0.0, 1.0, 1.0, CLAMP);
+        let rig = GroupRig::new(ref_id, make_model(vec![open, close, left], None), "test.nif", HashMap::new());
+        let root = app.world_mut().spawn((rig, GlobalTransform::default())).id();
+        let shown = |app: &App| app.world().get::<Playing>(root).unwrap().name.clone();
+
+        ask(&mut app, ref_id, 3, "Forward");
+        step_app(&mut app, 6.0);
+        assert_eq!(shown(&app), "Forward");
+        // Two in one frame: the first starts over the loop, the second waits for it.
+        ask(&mut app, ref_id, 4, "Backward");
+        ask(&mut app, ref_id, 5, "Left");
+        step_app(&mut app, 0.5);
+        assert_eq!(shown(&app), "Backward", "not after the 19 s left of the loop");
+        step_app(&mut app, 1.0);
+        assert_eq!(shown(&app), "Backward");
+        step_app(&mut app, 1.0);
+        step_app(&mut app, 0.1);
+        assert_eq!(shown(&app), "Left");
     }
 
     #[test]
