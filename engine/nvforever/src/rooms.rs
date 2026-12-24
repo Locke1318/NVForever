@@ -40,10 +40,15 @@
 //! - **No room**: with the camera in no room (outside the boxes, in a cell without rooms,
 //!   or with no player camera), everything is drawn: never the void.
 //! - **Occlusion planes** (§3.2, `occlusion.rs`), in interiors (outdoors only with
-//!   `--occlusion-planes-outdoors`, see `occlusion.rs`): a mesh
-//!   wholly in the volume a plane hides from the eye is hidden too, and a portal wholly
-//!   in it is not followed. Multibounds are not used: each mesh is tested by its own
-//!   bounds (which references are multibounds in New Vegas is open, §13).
+//!   `--occlusion-planes-outdoors`, see `occlusion.rs`): a portal wholly in the volume a
+//!   plane hides from the eye is not followed. The original tests multibounds, not single
+//!   objects [documented: level-design.md §3.2]. In a cell with rooms the room is taken as
+//!   the multibound of what lies in it (its marker carries `XMBO`) [hypothesis, #9496]: a
+//!   mesh is hidden when every room it belongs to lies wholly in one plane's volume, and
+//!   what is in the unbounded space never is. Tested one by one, wall pieces of the room
+//!   the camera stood in were hidden by a plane that reaches past its own wall (Project
+//!   Purity, 0x0A07E6B4). In a cell without rooms each mesh is still tested by its own
+//!   bounds [engineering choice: which references are multibounds there is open, §13].
 //!
 //! A culled mesh is moved to render layer [`CULL_LAYER`], which no camera or light sees;
 //! the meshes this module hides are marked [`RoomHidden`] with the layers they had and get
@@ -106,6 +111,14 @@ impl RoomBox {
     pub fn contains(&self, p: Vec3, grow: f32) -> bool {
         let l = self.rot.transpose() * (p - self.center);
         l.x.abs() <= self.half.x + grow && l.y.abs() <= self.half.y + grow && l.z.abs() <= self.half.z + grow
+    }
+
+    /// The box's corners (game space).
+    fn corners(&self) -> [Vec3; 8] {
+        std::array::from_fn(|i| {
+            let side = |bit: usize| if i & bit == 0 { -1.0 } else { 1.0 };
+            self.center + self.rot * (self.half * Vec3::new(side(1), side(2), side(4)))
+        })
     }
 
     /// Whether the box grown by `grow` touches the world box `min`–`max` (game space):
@@ -228,6 +241,30 @@ impl InRooms {
     /// Whether the mesh is in one of the spaces `visible` holds (`None`: the unbounded).
     pub fn seen_in(&self, visible: &HashSet<Option<usize>>) -> bool {
         (self.1 && visible.contains(&None)) || self.0.iter().any(|i| visible.contains(&Some(*i)))
+    }
+}
+
+/// The occlusion planes' volumes this frame and what they hide among the rooms (module
+/// notes, "Occlusion planes").
+struct PlaneCull {
+    shadows: Vec<Shadow>,
+    /// Per room of the interior: its whole box lies in one plane's volume. Empty in a cell
+    /// without rooms.
+    rooms: Vec<bool>,
+}
+
+impl PlaneCull {
+    fn new(shadows: Vec<Shadow>, rooms: &[RoomBox]) -> PlaneCull {
+        let rooms = rooms.iter().map(|r| shadows.iter().any(|s| s.hides_points(&r.corners()))).collect();
+        PlaneCull { shadows, rooms }
+    }
+
+    /// Whether the planes hide a mesh of these spaces and bounds.
+    fn hides(&self, spaces: &InRooms, bounds: &GameBounds) -> bool {
+        if self.rooms.is_empty() {
+            return self.shadows.iter().any(|s| s.hides_box(bounds.0, bounds.1));
+        }
+        !spaces.1 && !spaces.0.is_empty() && spaces.0.iter().all(|&i| self.rooms.get(i).is_some_and(|hidden| *hidden))
     }
 }
 
@@ -617,6 +654,7 @@ fn cull(
     // Every room whose box holds the eye: boxes may overlap (module notes).
     let starts: Vec<usize> = eye.map(|p| rooms.rooms.iter().enumerate().filter(|(_, r)| r.contains(p, 0.0)).map(|(i, _)| i).collect()).unwrap_or_default();
     let start = starts.first().copied();
+    let planes = PlaneCull::new(shadows, &rooms.rooms);
     let mut blocked = 0;
     let visible = match (rooms.off || rooms.cycled_off, cam, start) {
         (false, Some((c, gt)), Some(_)) => {
@@ -625,7 +663,7 @@ fn cull(
             let bevy_from_game = crate::world::game_to_bevy().to_matrix();
             let clip_from_game = c.clip_from_view() * gt.to_matrix().inverse() * bevy_from_game;
             let spaces: Vec<Space> = starts.iter().map(|i| Some(*i)).collect();
-            Some(visible_spaces(&rooms.portals, &rooms.links, &spaces, &clip_from_game, &shadows, &mut blocked))
+            Some(visible_spaces(&rooms.portals, &rooms.links, &spaces, &clip_from_game, &planes.shadows, &mut blocked))
         }
         _ => None,
     };
@@ -642,7 +680,7 @@ fn cull(
             }
         }
         let in_view = visible.as_ref().is_none_or(|v| in_rooms.seen_in(v));
-        let behind_plane = in_view && shadows.iter().any(|s| s.hides_box(bounds.0, bounds.1));
+        let behind_plane = in_view && planes.hides(&in_rooms, &bounds);
         let show = in_view && !behind_plane;
         if !show {
             hidden += 1;
@@ -665,16 +703,16 @@ fn cull(
         rooms.frames_culled += 1;
         rooms.most_hidden = rooms.most_hidden.max(hidden);
     }
-    if !shadows.is_empty() {
+    if !planes.shadows.is_empty() {
         rooms.frames_planes += 1;
         rooms.most_plane_hidden = rooms.most_plane_hidden.max(by_planes);
         rooms.most_portals_blocked = rooms.most_portals_blocked.max(blocked);
     }
-    let plane_state = (shadows.len(), by_planes, blocked);
+    let plane_state = (planes.shadows.len(), by_planes, blocked);
     if !rooms.planes.is_empty() && rooms.planes_logged != Some(plane_state) && now - rooms.planes_last_log >= 1.0 {
         rooms.planes_logged = Some(plane_state);
         rooms.planes_last_log = now;
-        info!("occlusion: {} planes in front, {by_planes} of {} meshes hidden by planes, {blocked} portals not followed", shadows.len(), total);
+        info!("occlusion: {} planes in front, {by_planes} of {} meshes hidden by planes, {blocked} portals not followed", planes.shadows.len(), total);
     }
     if rooms.rooms.is_empty() {
         rooms.visible = visible;
@@ -821,6 +859,29 @@ mod tests {
         let v = visible_spaces(&portals, &[], &[Some(0)], &camera(), &shadows, &mut blocked);
         assert!(v.contains(&Some(1)) && !v.contains(&Some(3)));
         assert_eq!(blocked, 1);
+    }
+
+    /// Project Purity's corridor (#9496): a plane that reaches past its own wall into the
+    /// camera's room hides no wall piece of that room, only the rooms wholly behind it.
+    #[test]
+    fn a_plane_hides_whole_rooms_not_the_pieces_of_a_room_in_view() {
+        let wall = Plane::new(1, Vec3::new(100.0, 0.0, 0.0), Mat3::IDENTITY, Vec3::new(0.5, 80.0, 80.0));
+        let shadows = || wall.shadow_from(Vec3::ZERO).into_iter().collect::<Vec<Shadow>>();
+        // The camera's room reaches past the plane; the second lies wholly behind it, turned.
+        let turned = RoomBox { rot: Mat3::from_rotation_z(0.5), ..room(2, [600.0, 0.0, 0.0], [100.0, 100.0, 50.0]) };
+        let rooms = [room(1, [150.0, 0.0, 0.0], [200.0, 100.0, 100.0]), turned];
+        let cull = PlaneCull::new(shadows(), &rooms);
+        assert_eq!(cull.rooms, [false, true]);
+        let piece = GameBounds(Vec3::new(200.0, -10.0, -10.0), Vec3::new(220.0, 10.0, 10.0));
+        assert!(cull.shadows[0].hides_box(piece.0, piece.1), "the piece alone lies behind the plane");
+        assert!(!cull.hides(&InRooms(vec![0], false), &piece), "a piece of the camera's room is drawn");
+        assert!(cull.hides(&InRooms(vec![1], false), &piece));
+        assert!(!cull.hides(&InRooms(vec![0, 1], false), &piece), "a wall both rooms share");
+        assert!(!cull.hides(&InRooms(vec![1], true), &piece), "one that reaches into the unbounded space");
+        assert!(!cull.hides(&InRooms(Vec::new(), true), &piece), "one in no room");
+        // Without rooms in the cell, by its own bounds.
+        let bare = PlaneCull::new(shadows(), &[]);
+        assert!(bare.hides(&InRooms(Vec::new(), true), &piece));
     }
 
     #[test]

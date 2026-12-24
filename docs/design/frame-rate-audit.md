@@ -350,6 +350,8 @@ logged every 5 s: in the sewers 16.67 ms both ways (the run held at 60 Hz, so no
 measurable), in an earlier unlocked run 5.0 against 5.0 ms; at Primm (outdoors switch)
 5.9–6.4 ms on against 5.8–6.6 ms off. No measurable gain at these counts: as with rooms,
 hiding a third to a half of the meshes is not what these frames are bound by.
+Since #9496 a cell with rooms (Vault 21, RocketLabMid) tests whole rooms against the
+planes, not single meshes, so the planes hide fewer there; not counted again.
 
 ## 4. Left to do
 
