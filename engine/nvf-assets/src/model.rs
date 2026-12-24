@@ -1649,6 +1649,7 @@ impl PlaneCells {
     fn insert(&mut self, e: Extent) {
         match self {
             Self::One(first) => *self = Self::Few(vec![*first, e]),
+            // [design]: up to here a scan is cheaper than a grid. Only speed depends on it.
             Self::Few(v) if v.len() < 32 => v.push(e),
             Self::Few(v) => {
                 let mut grid = HashMap::new();
