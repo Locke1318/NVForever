@@ -9007,6 +9007,7 @@ impl<'a> Game<'a> {
             if self.menu.is_none() && !self.boxes.is_empty() {
                 self.open_menu(menus::MESSAGE);
             }
+            crate::functions::ui::open_next_char_menu(self);
             return Some(m);
         }
         if m == menus::BOOK {
@@ -9017,6 +9018,7 @@ impl<'a> Game<'a> {
             if self.menu.is_none() && !self.boxes.is_empty() {
                 self.open_menu(menus::MESSAGE);
             }
+            crate::functions::ui::open_next_char_menu(self);
             return Some(m);
         }
         if m == menus::MESSAGE && answer_box && !self.boxes.is_empty() {
@@ -9047,6 +9049,8 @@ impl<'a> Game<'a> {
             // A synchronous menu-close handler may already have opened it.
             self.show_tutorial(tutorial);
         }
+        // A request of the character menu that waited for this one (#9265).
+        crate::functions::ui::open_next_char_menu(self);
         Some(m)
     }
 

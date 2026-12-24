@@ -209,6 +209,11 @@ pieces with the character-creation menus (chargen.md).
   Attributes page"]. NVForever opens it as menu 1048 [hypothesis: the MenuMode code is
   not captured]. When a perk's stage opens a menu during Done, that menu takes the
   level-up menu's place (`nvf_play::chargen::finish`).
+- **More than one such perk at one level-up** (the Perks per Level tweak above 1, e.g.
+  Tag! with Intense Training): each perk's page opens in turn, in the order the stages ran
+  (the perks by FormID), the next one when the one before closes; a request of the character menu made while an earlier one
+  waits is queued (`fnv_game::functions::ui::request_char_menu`, #9265) [design: vanilla
+  takes one perk a level, so the original never shows this case].
 - **The attributes page**: title "ATTRIBUTES: 0/1 Points Assigned", then "1/1"; counter
   "Distribute 1 Point" in the body font, gone at 1/1 ("Distribute 2 Points"
   [hypothesis]); Reset and Done, Done dim until every point is given; no Back. Seven
