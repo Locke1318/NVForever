@@ -1215,3 +1215,10 @@ pub fn button<'a>(_kind: Kind, atoms: impl egui::IntoAtoms<'a>) -> egui::Button<
 pub fn selectable<'a>(_kind: Kind, selected: bool, atoms: impl egui::IntoAtoms<'a>) -> egui::Button<'a> {
     egui::Button::selectable(selected, atoms)
 }
+
+/// A button that opens a menu ("More", "…"). Every one is made here, never with `ui.menu_button`
+/// (`clippy.toml` refuses that). Draws the same.
+#[allow(clippy::disallowed_methods)]
+pub fn menu_button<'a>(ui: &mut egui::Ui, text: impl egui::IntoAtoms<'a>, content: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+    ui.menu_button(text, content).response
+}
