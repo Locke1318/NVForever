@@ -517,9 +517,17 @@ impl Game<'_> {
     /// has only those already in a fight, and the player as in the last one (#9893). A living
     /// foe that comes out at nothing (no damage known for its attack) is one we cannot rate,
     /// not a minimal threat: left out, and `None` with no other [design].
+    ///
+    /// `None` too, so a call, with a bare-handed player among the foes [observed: capture job
+    /// p53G, 2026-12-24, #9892, combat-groups.md §1: a player with no weapon had the
+    /// attacker's comrade called in 3 of 3 trials, as one with a pistol had; that it is done
+    /// by not rating such a player: design]. By its damage it would be the weakest foe of all.
     fn alarm_ratio(&mut self, actor: FormId) -> Option<f64> {
         let group = self.combat_group(actor);
         let foes: BTreeSet<FormId> = group.iter().flat_map(|m| self.foes_of(*m)).filter(|f| !self.is_dead(*f)).collect();
+        if foes.iter().any(|&f| (f == FormId::PLAYER_REF || self.is_coop_player(f)) && self.weapon_now(f).is_none()) {
+            return None;
+        }
         let mine: Vec<Strength> = group.into_iter().map(|m| self.strength_now(m)).collect();
         let theirs: Vec<Strength> = foes.into_iter().map(|f| self.strength_now(f)).filter(|s| s.health * s.dps > 0.0).collect();
         group_threat_ratio(&mine, &theirs)
