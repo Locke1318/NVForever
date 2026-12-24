@@ -12,6 +12,27 @@ discovery, SplitMix64 mixing, per-session seed derivation, skip counters, empty 
 path, and shared `WorldIndex` consumer wiring) are tagged `[design]`; uncaptured
 third-party DLL runtime details remain `[hypothesis]`.
 
+The cell conditions and transforms of §2 (#9537) were read in the `.ini` files of these 15
+packs (the version is the downloaded file's):
+
+| Pack | Version | Page |
+|---|---|---|
+| Another Millenia Shop Add-on NV | 1.6 | nexusmods.com/newvegas/mods/81057 |
+| Classic - Brahmin Carts | 1.0 | nexusmods.com/newvegas/mods/87184 |
+| Fully Functional Sinks (file: Usable Sinks) | 1.0 | nexusmods.com/newvegas/mods/88459 |
+| Hit - Drugs - Base Object Swapper support | 1 | nexusmods.com/newvegas/mods/87569 |
+| Irradiated Food and Drink | 1.0 | nexusmods.com/newvegas/mods/84301 |
+| Lootable Statics Compatibility Edition | 1.9 | nexusmods.com/newvegas/mods/83946 |
+| Lumen Essence 2.0 | 2.0 | nexusmods.com/newvegas/mods/81060 |
+| Mental Stability System | 3.0.1 | nexusmods.com/newvegas/mods/87258 |
+| Mesh Replacer - Billiards | 1.01 | nexusmods.com/newvegas/mods/89296 |
+| No Useless Beds - ESPless | 1.1 | nexusmods.com/newvegas/mods/86506 |
+| Physically Based Vehicles | 1.2 | nexusmods.com/newvegas/mods/87590 |
+| Quality FX | 1.1 | nexusmods.com/newvegas/mods/88929 |
+| Real Campfires | 1 | nexusmods.com/newvegas/mods/84714 |
+| Simple Diseases Immuno Boosters World Spawns BOS | 1.0 | nexusmods.com/newvegas/mods/88552 |
+| Usable Fungus Stalks (Base Object Swapper) | 1 | nexusmods.com/newvegas/mods/87973 |
+
 ## 1. File discovery and precedence
 
 - `[observed: installed Data/BaseObjectSwapper/*.ini packs]` Swap packs live as `.ini`
@@ -38,9 +59,9 @@ third-party DLL runtime details remain `[hypothesis]`.
     semantics (`[observed: installed Data/BaseObjectSwapper/*.ini packs]`).
   - `[References]` — swaps a specific placed reference by its reference FormID.
   - `[Forms|CellEditorID]` — the section's rules hold in one cell only.
-    `[observed: installed Data/BaseObjectSwapper/*.ini packs]` One pack has two such
-    sections. Both names are EditorIDs of base-game exterior cells, and each of those
-    cells holds exactly one reference of the form its rule swaps.
+    `[observed: BrahminCart.ini of Classic - Brahmin Carts 1.0]` The pack has two such
+    sections, for `CaravanSacked01` and `CaravanSacked02`. Both are base-game exterior
+    cells, and each holds exactly one reference of the form its rule swaps, `NVWoodCart`.
     `[design]` `[References|…]` takes the same condition, and the cell may be written as
     `0xHEX~Plugin.esm` too. A persistent reference counts as being in the exterior cell
     around its authored position. A condition that names something other than a cell (a
@@ -72,13 +93,15 @@ third-party DLL runtime details remain `[hypothesis]`.
     `chanceR`).
   - **Transforms (column 3, optional)**:
     `[observed: installed Data/BaseObjectSwapper/*.ini packs]` `NONE` (case-insensitive), or
-    `name(numbers)` calls separated by commas. No installed pack has a filter here.
+    `name(numbers)` calls separated by commas. None of the 15 packs has a filter here.
     - `posA(x,y,z)` is the position itself and `rot(x,y,z)` the rotation itself, in
-      degrees. [observed: the two rules that use them, against the references they swap]
+      degrees. [observed: the two rules of Classic - Brahmin Carts 1.0, against the
+      `NVWoodCart` references in `CaravanSacked01` and `CaravanSacked02`]
       Each rule's angles, read as degrees, are within 5 degrees of its reference's own,
       and its position is within 40 units of the reference's own.
     - `scale(s)` is taken as the scale itself `[hypothesis]`: every reference the packs
-      scale has scale 1, so a factor on the reference's own scale would look the same.
+      scale (those two, and `HitDrugsBOS.ini` of Hit - Drugs) has scale 1, so a factor on
+      the reference's own scale would look the same.
     - `[design]` A transform a rule does not name keeps the reference's own value. A call
       with another name is left out and noted in the log, and the swap still happens. A
       known call with wrong arguments skips the line (`skipped_malformed`), as does text
