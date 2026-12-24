@@ -4252,11 +4252,12 @@ pub struct GameEnv<'g, 'a> {
 
 impl fnv_script::compile::Env for GameEnv<'_, '_> {
     fn form(&self, editor_id: &str) -> Option<fnv_script::compile::FormInfo> {
-        let id = *self.g.data.edids.get(&editor_id.to_ascii_lowercase())?;
+        // A plugin's form, else one a code mod registered under this name (#6540).
+        let id = self.g.data.by_edid(editor_id)?;
         self.info(id.0)
     }
     fn info(&self, form: u32) -> Option<fnv_script::compile::FormInfo> {
-        let sig = *self.g.data.sigs.get(&FormId(form))?;
+        let sig = self.g.data.sig(FormId(form))?;
         Some(fnv_script::compile::FormInfo { form, sig })
     }
     fn editor_id(&self, form: u32) -> Option<String> {
