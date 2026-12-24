@@ -54,12 +54,20 @@
 //!   the host's own choices, and a greeting of the host's that opens no conversation (it takes
 //!   leave, for the host's story) is said and then those are offered
 //!   ([`Game::party_services_talk`]) instead of "nothing to say".
-//! - **Lines that would act on the host are left out** ([`Game::party_host_only`]): a doctor's
-//!   heal and cure, the repair, recipe, casino, barber and surgeon menus act on, or open on, the
-//!   screen of the game that runs the line, which here is the host's, so a guest is not offered
-//!   them [design]. A guest without Party mode is not offered them either on this branch
-//!   (`guest_lines` has trade, Caravan and chips); running a guest's doctor and repair on its
-//!   own game is the guest-services follow-up.
+//! - **Lines that would act on the host are left out** ([`Game::party_host_only`]): the
+//!   repair, recipe, casino, barber and surgeon menus open on the screen of the game that runs
+//!   the line, which here is the host's, so a guest is not offered them [design].
+//! - **A doctor's services are the guest's own** ([`Game::coop_services`], #9275): a heal, a
+//!   cure, a rad removal and an implant (a perk the line gives) are offered as the host's
+//!   world offers them (its conditions read the guest's items and perks), and picking one runs
+//!   it on the guest's game as without Party mode: the guest pays, is healed or gets the perk,
+//!   and the doctor's procedure runs there. Such a line that says Goodbye ends the talk there
+//!   and the host is told. The host refuses to run one itself: it would heal the
+//!   host and run the doctor's procedure on the host's player [design]. The same list holds a Strip casino's weapon
+//!   check at the door (the Tops greeter's lines, [`Services::lines`](crate::coop_services::Services::lines)),
+//!   so a Party-mode guest is offered that too and is frisked in its own game, its weapons held
+//!   by its own checkpoint (`Game::coop_check_in`), as without Party mode; the host refuses to
+//!   run it, as it would frisk the host's player [design].
 //! - **The host checks every request** ([`Game::party_open`], [`Game::party_pick`]): the
 //!   NPC is within [`TALK_REACH`] of that guest's actor (a pick: within [`PICK_REACH`], the
 //!   distance a talk may stretch to), nobody else is in a conversation with it, the choice
@@ -546,8 +554,10 @@ pub(crate) fn opens_screen_menu(calls: &BTreeMap<u16, u64>) -> bool {
     SCREEN_MENUS.iter().any(|o| calls.contains_key(o))
 }
 
-/// [`Game::party_host_only`]: the lines whose scripts call one of [`SCREEN_MENUS`], and the
-/// doctors' service lines.
+/// [`Game::party_host_only`]: the lines whose scripts call one of [`SCREEN_MENUS`]. A
+/// doctor's service lines (heal, cure, rad removal, an implant: [`Game::coop_services`]) are
+/// not here: a guest's own game runs them, as it does without Party mode ([`Game::party_choose`],
+/// #9275).
 fn host_only_lines(game: &Game) -> BTreeSet<FormId> {
     let data = game.data;
     let opens_menu = |u: crate::data::UnitId| {
@@ -555,16 +565,14 @@ fn host_only_lines(game: &Game) -> BTreeSet<FormId> {
         crate::intro::calls(&data.unit(u).program, &mut n);
         opens_screen_menu(&n)
     };
-    let mut out: BTreeSet<FormId> = data.infos.iter().filter(|(_, d)| d.begin.into_iter().chain(d.end).any(opens_menu)).map(|(i, _)| *i).collect();
-    out.extend(game.coop_services().lines.iter().copied());
-    out
+    data.infos.iter().filter(|(_, d)| d.begin.into_iter().chain(d.end).any(opens_menu)).map(|(i, _)| *i).collect()
 }
 
 impl Game<'_> {
     // ---- the host ------------------------------------------------------------------
 
-    /// The lines Party mode does not offer a guest: a service that would act on the host's
-    /// player (a doctor's heal) or open a menu on the host's screen (module notes). Found once.
+    /// The lines Party mode does not offer a guest: a menu that would open on the host's
+    /// screen (module notes). Found once.
     pub fn party_host_only(&self) -> &BTreeSet<FormId> {
         self.party.host_only.get_or_init(|| host_only_lines(self))
     }
@@ -1094,6 +1102,12 @@ impl Game<'_> {
         if let Some(r) = self.party_companion_pick(guest, at, talk.speaker, info) {
             return r;
         }
+        // A doctor's service is the guest's own game's to run (module notes): here it would heal
+        // the host and run an implant's procedure on the host's player (#9275).
+        if self.coop_services().lines.contains(&info) {
+            tracing::info!("party mode: guest {guest} asked the host to run the service line {info}: refused, its own game runs it");
+            return Reply::refused(Refusal::NotAvailable);
+        }
         let before = talk.conv.lines;
         self.party_echo_stop(guest);
         let mut lines = Vec::new();
@@ -1437,8 +1451,9 @@ impl Game<'_> {
     }
 
     /// A line of the talk is over (the engine's `finish_line`, a guest in party mode): its
-    /// own (trade, Caravan, chips) runs its end script here. One that
-    /// ends the talk (a Goodbye: a vendor's trade, #8568) ends it, leaving any menu it opened up. After any other come the line's own
+    /// own (trade, Caravan, chips, a doctor's service) runs its end script here. One that
+    /// ends the talk (a Goodbye: a vendor's trade, #8568; a doctor's paid heal or implant,
+    /// #9275) ends it, leaving any menu it opened up. After any other come the line's own
     /// choices (TCLT) that a guest may pick ([`Game::guest_choices`]), as a player alone is
     /// offered them ([`Game::build_choices`]); a line with none (a trade, a payout) brings the
     /// host's list back. Before, the list the line was picked from always came back, so a
@@ -1514,7 +1529,7 @@ impl Game<'_> {
     }
 
     /// The player picks entry `index` in a talk the host runs: a line of this game's own
-    /// (trade, Caravan, chips) is said here even if it ends the talk; its
+    /// (trade, Caravan, chips, a doctor's service) is said here even if it ends the talk; its
     /// choices come back after one that does not. Any other line is asked of the host.
     pub(crate) fn party_choose(&mut self, index: usize) -> Result<FormId, String> {
         let c = self.dialogue.as_ref().ok_or("no conversation is running")?;
@@ -1540,7 +1555,8 @@ impl Game<'_> {
             self.end_dialogue_as(ended::GOODBYE);
             return Ok(choice.info);
         }
-        // A Goodbye one too: the host would open a vendor's trade on its own screen (#8568).
+        // A Goodbye one too: the host would open a vendor's trade on its own screen (#8568) and
+        // run a doctor's service on its own player (#9275).
         if self.guest_lines().contains(&choice.info) {
             let topic_list = self.dialogue.as_ref().is_some_and(|c| c.topic_list);
             if let Some(t) = self.party.guest.as_mut() {
