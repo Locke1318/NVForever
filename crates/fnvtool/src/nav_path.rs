@@ -49,6 +49,18 @@ pub struct PathOpts {
     /// A large creature (keeps off "No Large Creatures" triangles).
     #[arg(long)]
     pub large: bool,
+    /// Harmless drops up to this height may be used where there is no other way (an
+    /// actor without Allow Falls: the load order's fJumpFallHeightMin).
+    #[arg(long)]
+    pub safe_drop: Option<f32>,
+    /// What a unit of water costs against 1 on land (an actor whose package does not
+    /// allow swimming: 50).
+    #[arg(long)]
+    pub water_cost: Option<f32>,
+    /// The most triangles one leg's search looks at before it is searched straight for
+    /// its end.
+    #[arg(long)]
+    pub max_expanded: Option<usize>,
     /// A creature that does not swim (keeps off water triangles).
     #[arg(long)]
     pub no_water: bool,
@@ -70,6 +82,9 @@ impl PathOpts {
         PathParams {
             radius: self.clearance.unwrap_or(d.radius),
             ledges: self.ledges,
+            safe_drop_max: self.safe_drop,
+            water_cost: self.water_cost.unwrap_or(d.water_cost),
+            max_expanded: self.max_expanded.unwrap_or(d.max_expanded),
             doors: !self.no_doors,
             large: self.large,
             water: !self.no_water,

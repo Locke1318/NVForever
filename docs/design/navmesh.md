@@ -137,8 +137,8 @@ AI without Allow Falls can use authored downward links within the load order's
 path smoothing run with safe drops disabled. Only an unreachable result enables a
 retry with bounded full A* and harmless drops, including when an area/door route exists
 but its triangle search cannot reach the goal. Search-limit errors are retained.
-The navigation default remains opt-in, and unrestricted ledges and
-climbs retain their existing policy. [hypothesis, #2532] Per-link height is a provisional
+The navigation default remains opt-in; unrestricted ledges and
+climbs are routed as described under #9493 below. [hypothesis, #2532] Per-link height is a provisional
 safety estimate, not a measurement of the original (observer check 214).
 
 [design, #5547: `NavGraph::drop_links`, `route_between_with`] The retry above no
@@ -147,6 +147,22 @@ goal walked the start's worldspace and every interior its load doors lead to, up
 400,000 triangles). It plans the door route again, with the drops the actor may take
 as one-way links between walkable areas of a space; each leg's A* stays in one space.
 A goal no chain of doors and drops reaches is unreachable with nothing searched.
+
+[design, #9493: `drop_links`, `search_leg`] **Doors first for every actor, and a leg that
+runs out of budget.** An actor allowed over ledges (Allow Falls) was still planned with
+one A* over every space; it goes by the door route now too, the ledges it may use (drops,
+and climbs within its reach) joining areas as the safe drops do. A leg that runs into
+`max_expanded` (400,000 triangles) no longer ends the whole path, doors and all: it is
+searched once more with the straight-line distance counting ten times (`GREED`). The
+areas already say that a way is there; the first search runs out proving which way is
+cheapest, and where the way crosses water at 50 times the cost of land (no Allow Swimming)
+that takes in the whole land on the near side. The way found may be longer than the
+cheapest. Cost: nothing for a leg found within the budget; otherwise one more search, at
+most the budget again. Synthetic worldspace of 416,000 triangles with a river 800 units
+wide across the way: 37 ms with the budget at 100,000 triangles, 115,072 searched, against
+94 ms and 234,475 for the cheapest way; both ways 49,000 units (`budget_timings`).
+[hypothesis] This is what set Dad's escort from Vault 112 to Rivet City aside (Tale of Two
+Wastelands); which leg ran out there has not been read from the game's navmesh.
 
 [design, #5547: `PathParams::fallback`, `fnv_ai::Ai::set_nav_body`, engine
 `nav_bodies.rs`] Ways are planned for an actor's own body where the engine measured
