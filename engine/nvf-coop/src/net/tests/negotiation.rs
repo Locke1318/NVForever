@@ -1065,3 +1065,52 @@ fn stealth_fields_go_only_on_the_negotiated_lane() {
         assert!(host.bad_messages(1) == 0, "the host refused nothing");
     }
 }
+
+/// #9276: the host's out-cold snapshot reaches a guest that negotiated the lane, once
+/// across its copies and replacing the last; a guest or host without it neither sends nor
+/// hears one, and the rest of the link goes on.
+#[test]
+fn out_cold_actors_go_only_on_the_negotiated_lane() {
+    use crate::out_cold::{flag, Downed};
+    let out_cold = |events: Vec<Event>| {
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::OutCold(f) => Some(f.actors),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (host_has, guest_has) in [(true, true), (false, true), (true, false)] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut guest = guest(&hub, 2);
+        if !host_has {
+            host.offer.without_feature(features::OUT_COLD);
+        }
+        if !guest_has {
+            guest.offer.without_feature(features::OUT_COLD);
+        }
+        host.set_state(state(1.0));
+        guest.set_state(state(2.0));
+        let mut clock = Instant::now();
+        let has_state = |events: &[Event]| events.iter().any(|e| matches!(e, Event::State { .. }));
+        run(&mut [&mut host, &mut guest], &mut clock, Duration::from_millis(10), |seen| has_state(&seen[0]) && has_state(&seen[1]));
+        let both = host_has && guest_has;
+        // Two Vault 22 Spore Carriers set unconscious by their ambush script, one of them
+        // also off the host's compass.
+        let downed = vec![Downed { reference: 0x000F_3D6D, flags: flag::UNCONSCIOUS }, Downed { reference: 0x000F_3D74, flags: flag::UNCONSCIOUS | flag::OFF_COMPASS }];
+        assert_eq!(host.send_out_cold(1, downed.clone(), true), both);
+        assert!(!guest.send_out_cold(0, downed.clone(), true), "a guest sends none");
+        guest.tick(clock);
+        assert_eq!(out_cold(guest.take_events()), if both { vec![downed.clone()] } else { Vec::new() }, "taken once across its copies");
+        // Two snapshots before the guest reads: only the newest waits (the carriers woke).
+        assert_eq!(host.send_out_cold(1, downed.clone(), true), both);
+        assert_eq!(host.send_out_cold(1, Vec::new(), false), both);
+        guest.tick(clock);
+        assert_eq!(out_cold(guest.take_events()), if both { vec![Vec::new()] } else { Vec::new() });
+        host.tick(clock);
+        assert!(!host.take_events().iter().any(|e| matches!(e, Event::OutCold(_))));
+        assert!(host.bad_messages(1) == 0, "the host refused nothing");
+    }
+}

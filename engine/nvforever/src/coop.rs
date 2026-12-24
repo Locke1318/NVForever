@@ -188,6 +188,7 @@ mod codemod_sync;
 mod far_combat;
 mod sneak;
 pub(crate) mod leave;
+mod out_cold;
 mod places;
 mod progress;
 mod rejoin;
@@ -411,6 +412,9 @@ pub(crate) struct Coop {
     /// A guest's: the host's newest stealth-field snapshot, waiting for `stealth::take`
     /// (#9147).
     stealth_heard: Option<nvf_coop::stealth::Fields>,
+    /// A guest's: the host's newest out-cold snapshot, waiting for `out_cold::actors`
+    /// (#9276).
+    out_cold_heard: Option<nvf_coop::out_cold::Fields>,
     /// The loopback port and secret of the lobby this game opened for split screen's player 2
     /// ([`Coop::host_local`]).
     local: Option<(u16, u64)>,
@@ -634,6 +638,7 @@ impl Coop {
             session_seen: false,
             uses_heard: Vec::new(),
             stealth_heard: None,
+            out_cold_heard: None,
             local: None,
             name,
             peers: BTreeMap::new(),
@@ -884,6 +889,11 @@ impl Plugin for CoopPlugin {
             // The host's actors' stealth fields (#9147): sent after the events were taken, and
             // a guest's put in place before the field is drawn (PostUpdate).
             .add_systems(Update, stealth::fields.after(take_events).run_if(coop_runs))
+            // The host's out-cold actors (#9276): sent after the events were taken, and a
+            // guest's put on its copies as they come (the idles and the compass read them
+            // the next frame at the latest). Always: outside a lobby it takes off what a
+            // host put on.
+            .add_systems(Update, out_cold::actors.after(take_events))
             // Like send_uses, consume pickup notices outside a lobby too, so the first
             // shared frame cannot claim an item picked up in single player.
             .add_systems(Update, loot::tick.after(replication::replicate).before(follow_looks))
@@ -3316,6 +3326,13 @@ fn take_events(
             Event::Stealth(f) => {
                 if !is_host {
                     coop.stealth_heard = Some(f);
+                }
+            }
+            // The host's out-cold and compass-hidden actors near this guest (`out_cold`,
+            // #9276): the newest only.
+            Event::OutCold(f) => {
+                if !is_host {
+                    coop.out_cold_heard = Some(f);
                 }
             }
             Event::Scene(v) => coop.scene.heard = Some((v, now)),

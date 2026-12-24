@@ -23,6 +23,9 @@ pub(super) const STEALTH: u32 = 9147;
 /// Required: a lobby where one build keeps lockouts and another does not would give a
 /// locked-out terminal a second try.
 pub(super) const LOCKOUT: u32 = 9277;
+/// The host's out-cold and compass-hidden actors (#9276, [`crate::out_cold`]): host to
+/// guest only. A guest without it draws them from its own game, as before.
+pub(super) const OUT_COLD: u32 = 9276;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -61,6 +64,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         SNEAK => Some("Guest Sneak"),
         STEALTH => Some("Stealth Fields"),
         LOCKOUT => Some("Terminal Lockout"),
+        OUT_COLD => Some("Out-Cold Actors"),
         _ => None,
     }
 }

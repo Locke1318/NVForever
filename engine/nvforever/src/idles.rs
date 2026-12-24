@@ -1080,6 +1080,15 @@ fn stops_when_fallen(source: IdleSource) -> bool {
     !matches!(source, IdleSource::Script | IdleSource::Picked)
 }
 
+/// Whether an idle stops when its actor is out cold ([`out_cold`]: set unconscious, knocked
+/// out, dead): the fidgets, which never start on one, also end on one that went out cold
+/// while it played. On a co-op guest the host's SetUnconscious comes after the actor was
+/// drawn (`coop::out_cold`, #9276): a Vault 22 Spore Carrier the host's ambush script holds
+/// went on looping its calm idle `STLookleft` [observed: the issue's guest log] [design].
+fn stops_when_out_cold(source: IdleSource) -> bool {
+    matches!(source, IdleSource::Fidget | IdleSource::HolsteredFidget | IdleSource::FurnitureFidget | IdleSource::CombatIdle | IdleSource::CalmIdle | IdleSource::Standing)
+}
+
 /// What [`drive`] reads and writes of a drawn actor.
 type Drawn = (Entity, &'static RefVisual, &'static ActorRig, Option<&'static mut ActorIdle>, Option<&'static Locomotion>, Option<&'static WeaponHold>);
 
@@ -1425,6 +1434,10 @@ pub fn drive(
         // for an idle a script asked for (`stops_when_fallen`). Before, a corpse went on
         // with its marker's or package's idle (#7043).
         if let Some(c) = idle.0.cur.as_mut().filter(|c| fallen.contains(e) && stops_when_fallen(c.source)) {
+            c.play.stop();
+        }
+        // Out cold (set unconscious too): its fidget stops ([`stops_when_out_cold`]).
+        if let Some(c) = idle.0.cur.as_mut().filter(|c| stops_when_out_cold(c.source) && out_cold(game, v.0)) {
             c.play.stop();
         }
         if stops.contains(&FormId(v.0)) || pov_stops.iter().any(|(a, _)| a.0 == v.0) {
@@ -2580,6 +2593,18 @@ mod tests {
         assert!(!out_cold(&game, EDE), "up again");
         game.extra.entry(FormId(EDE)).or_default().dead = true;
         assert!(out_cold(&game, EDE), "dead");
+    }
+
+    /// #9276: an actor set unconscious while it fidgets (a co-op guest's copy of a host's
+    /// Spore Carrier, its calm idle looping) stops the fidget; a script's idle goes on.
+    #[test]
+    fn a_fidget_stops_when_its_actor_goes_out_cold() {
+        for source in [IdleSource::Fidget, IdleSource::HolsteredFidget, IdleSource::FurnitureFidget, IdleSource::CombatIdle, IdleSource::CalmIdle, IdleSource::Standing] {
+            assert!(stops_when_out_cold(source), "{source:?}");
+        }
+        for source in [IdleSource::Script, IdleSource::Picked, IdleSource::PackageIdles, IdleSource::MarkerIdles, IdleSource::Cower] {
+            assert!(!stops_when_out_cold(source), "{source:?}");
+        }
     }
 
     #[test]

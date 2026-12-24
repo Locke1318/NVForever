@@ -191,3 +191,21 @@ the host's detection (docs/design/detection.md §12).
   `Joining::Failed(summary)` and `#6312`'s in-world notification intact while opening a
   dismissible Bevy UI dialog (`FormOver` / `FORM_Z`) showing missing/extra/out-of-order plugins
   (capped at `DIFF_CAP = 8` per section), exact host/guest builds, and actionable connection hints.
+
+## Optional out-cold actors (`#9276` optional feature `9276`) [design]
+
+- `engine/nvf-coop/features/out-cold.wire` (`9276 1 optional`), `nvf_coop::out_cold`: a
+  host-to-guest snapshot on the kind-32 lane, independent data that can safely be left out.
+  Body: a wrapping `u16` seq, a count, then up to 64 actors strictly by reference, each a
+  `u32` reference and a flags byte (bit 0 SetUnconscious's flag set in the host's game,
+  bit 1 the host's compass gives it no mark; no other bit, never none). 323 bytes at most.
+  The guard refuses one from a guest (`HostOnly`); a guest keeps only the newest
+  (`newest_only`, plus a seq check that drops repeated and late copies). Links that did not
+  negotiate it send nothing.
+- Host (`engine/nvforever/src/coop/out_cold.rs`): every 0.25 s, per guest, the living,
+  present actors in that guest's area with a flag, the 64 nearest; a changed list goes at
+  once `COPIES` times, an unchanged one once a second. Players' actors are left out.
+- Guest: listed unconscious actors get SetUnconscious's flag on its copy (no fidgets, no
+  Conscious Loop, no fight, as on the host) and lose it when no longer listed; listed
+  off-compass actors get no compass mark (`nvf_play::compass::CoopOffCompass`). No snapshot
+  for 3.5 s (an older host, the host lost): the guest's own game decides again.
