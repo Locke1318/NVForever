@@ -10,8 +10,8 @@ attack: 105 hits, most from 200 to 240 units, centre to centre [observed: campai
 `creature_blows`, 2026-12-24]. How far away the fights began is not noted there.
 
 **NVForever now.** It closes in as it breathes fire (`WeapNVFireGeckoFlame`), and uses its
-own attack once the player is within the distance it strikes from; beyond about 220 units it
-takes up the flame again [hypothesis].
+own attack once the player is within the distance it strikes from; with the player a
+little beyond that distance it takes up the flame again [hypothesis].
 
 **Steps.** One fire gecko at a time, the player standing:
 
