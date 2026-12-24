@@ -58,6 +58,26 @@ town's side.
     Two trials at the same distance differ by 11 s: the time is as uneven as between 3,200 and
     3,600 outdoors. That the reach is halved indoors as the detection distance is
     (`fSneakExteriorDistanceMult`) is a [hypothesis].
+- **A bare-handed player's attacker calls its comrades all the same** (#8021) [observed: capture
+  job `p53G_unarmed_open_8021`, 2026-12-24, save nvfairport, open ground, the player sneaking, the
+  fighter at 450 units, one comrade 2,500 units from it, slowed to 5 %, 15 s each]:
+
+  | Player | Joined, not having detected the player |
+  |---|---|
+  | no weapon at all, the save's outfit and other items kept | 3 of 3, at 1.5, 1.5 and 2.8 s |
+  | the .22 pistol, otherwise the same | 3 of 3, at 2.0, 1.5 and 2.0 s |
+  | then the whole inventory emptied: bare hands / the pistol given back | 0 of 3 / 0 of 3 |
+  | then the outfit put on again, with the pistol | 0 of 2 |
+
+  - So the weapon makes no difference here: a player without one is not too weak to be worth
+    a call.
+  - Why nobody was called after `RemoveAllItems` is not known, and dressing again did not undo
+    it. An earlier run (`p53F_unarmed_alarm_8021`, comrades behind the goods wagon) emptied the
+    inventory before every trial and saw the same: none joined in 6, with the pistol, bare hands
+    or an anti-materiel rifle. The trials after the emptying were also the last of their run, so the order
+    is not ruled out; `p53A` and `p53B` had 16 and more in a row with no such change.
+  - Behind the wagon, with outfit and pistol, both joined in one trial (1.4 and 1.6 s) and
+    neither in the other (21 s): as uneven as in §5.
 - **NVForever** [design]: an actor that starts fighting or notices a hostile alarms
   comrades within `ALARM_RADIUS`, **9,216 units** (the farthest observed pair rounded up
   to a quarter cell; 2,048 until playtest list 5 item 31, 4,096 until #972).
