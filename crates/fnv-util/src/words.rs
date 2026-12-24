@@ -246,6 +246,12 @@ fn current() -> Option<&'static Table> {
     }
 }
 
+/// Whether the chosen language has a line for `en` (English: never), for the checks that a
+/// table of words is covered.
+pub fn has_line(en: &str) -> bool {
+    current().is_some_and(|t| t.get(en).is_some())
+}
+
 /// `en` in a given table (`None`: English).
 pub fn tr_in(en: &'static str, table: Option<&Table>) -> &'static str {
     table.and_then(|t| t.get(en)).unwrap_or(en)

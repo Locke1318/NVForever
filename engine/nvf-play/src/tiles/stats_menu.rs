@@ -677,7 +677,7 @@ impl GeneralShown {
             rep_title: standing.map_or(String::new(), |s| s.title.to_string()),
             rep_name: standing.map_or(String::new(), |s| s.name.clone()),
             hint: words.switch_hint.clone(),
-            switch_word: if at.reputation { words.switch_general.clone() } else { SWITCH_REPUTATION.to_string() },
+            switch_word: if at.reputation { words.switch_general.clone() } else { fnv_util::words::tr(SWITCH_REPUTATION).to_string() },
         }
     }
 }
@@ -1991,7 +1991,7 @@ fn describe(ui: &Ui, p: &Paths, w: &Written) -> String {
         (1, _) => "page".to_string(),
         (GENERAL_TAB, true) => "General (Reputation)".to_string(),
         (GENERAL_TAB, false) => "General (General)".to_string(),
-        (tab, _) => Page::Stats.tabs()[tab].to_string(),
+        (tab, _) => Page::Stats.log_tab(tab).to_string(),
     };
     let status = s.status.as_ref().map_or(String::new(), |st| {
         let bars: Vec<String> = st.limbs.iter().map(|c| n(*c)).collect();
