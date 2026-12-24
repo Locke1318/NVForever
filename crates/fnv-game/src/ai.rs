@@ -1238,6 +1238,31 @@ impl<'a> Game<'a> {
         }
     }
 
+    /// What bears on `actor`'s package choice besides its packages, in words for a log
+    /// (#9863): what keeps it from choosing or from carrying its package out, and when the
+    /// periodic choice has it next (a time past means that the choice passes it over).
+    pub fn package_choice_state(&self, actor: FormId) -> String {
+        let e = self.extra.get(&actor);
+        let mut out: Vec<String> = [
+            (!self.present(actor), "disabled or deleted"),
+            (self.is_dead(actor), "dead"),
+            (self.ai_off(actor), "its AI off"),
+            (e.is_some_and(|e| e.out_cold()), "unconscious"),
+            (e.is_some_and(|e| e.restrained), "restrained"),
+            (self.awareness.state(actor).in_combat(), "in combat"),
+            (!self.cell_of(actor).is_some_and(|c| self.loaded_cells.contains(&c)), "its cell not loaded"),
+        ]
+        .into_iter()
+        .filter(|w| w.0)
+        .map(|w| w.1.to_string())
+        .collect();
+        out.push(match e.and_then(|e| e.package_due) {
+            Some(due) => format!("next choice in {:.0} s", due - self.time),
+            None => "no periodic choice yet".into(),
+        });
+        out.join(", ")
+    }
+
     /// Every actor the periodic choice covers chooses now, as at its turn
     /// ([`Game::update_package`]), with the packages' begin, end and change scripts; its
     /// turns in the interval stay as they were. For game time that passes while a menu

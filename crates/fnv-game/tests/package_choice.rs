@@ -391,6 +391,37 @@ fn a_package_of_hour_0_and_no_duration_is_the_night_pick() {
     assert_eq!(g.evaluate_package(n), Some(id(P_MORNING)));
 }
 
+/// #9863: the game's own periodic choice across midnight, the clock running at its time
+/// scale, for an actor whose first choice found nothing: it goes on choosing, and takes the
+/// package of hour 0 up within one interval of midnight.
+#[test]
+fn an_actor_without_a_package_chooses_again_as_its_hour_comes() {
+    let f = fixture();
+    let mut g = game(&f, Some(10.0));
+    let n = id(REF_N);
+    set(&mut g, G_SWITCH, 1.0);
+    set(&mut g, G_HOUR, 23.85);
+    g.tick();
+    assert_eq!(g.extra.get(&n).and_then(|e| e.current_package), None);
+    assert!(g.package_none_notes.contains(&n));
+    let mut taken = None;
+    for _ in 0..(60 * 60) {
+        // The engine moves the clock; time scale 30.
+        g.world.advance_hours(30.0 / 3600.0 / 60.0).unwrap();
+        g.tick();
+        if g.extra.get(&n).and_then(|e| e.current_package) == Some(id(P_MIDNIGHT)) {
+            taken = Some(g.world.calendar().unwrap().hour);
+            break;
+        }
+    }
+    let hour = taken.expect("taken up after midnight");
+    // 10 s at time scale 30 are 5 game minutes.
+    assert!((0.0..0.1).contains(&hour), "at {hour}");
+    assert!(g.package_choice_state(n).starts_with("next choice in "), "{}", g.package_choice_state(n));
+    g.extra.entry(n).or_default().ai_off = true;
+    assert!(g.package_choice_state(n).starts_with("its AI off, next choice in "), "{}", g.package_choice_state(n));
+}
+
 #[test]
 fn a_package_at_the_linked_reference_needs_one() {
     let f = fixture();
