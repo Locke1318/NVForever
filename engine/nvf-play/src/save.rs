@@ -1517,8 +1517,8 @@ fn engine_snapshot(world: &World) -> EngineSnapshot {
     e
 }
 
-/// A co-op guest's save's engine part: its own game's (`solo`), with the view and the
-/// weapon as they are now (`live`) and the map markers the character found while visiting:
+/// A co-op guest's save's engine part: its own game's (`solo`), with the view, the weapon,
+/// the chosen ammo and the hotkeys as they are now (`live`, #8971) and the map markers the character found while visiting:
 /// `now`'s claims (taken out, so its next load does not add them again) and every marker
 /// this game found by walking near it since its own game was kept (`found_here`,
 /// `DataState::found_since_kept`, cleared by `keep_solo`). The second covers a marker found
@@ -1533,9 +1533,30 @@ fn guest_engine(solo: &EngineSnapshot, live: &EngineSnapshot, now: &mut fnv_game
     let mut found = std::mem::take(&mut now.claims.markers);
     found.extend(found_here.iter().map(|&f| fnv_sim::FormId(f)));
     carry_found_markers(&mut e, found);
-    (e.third_person, e.distance, e.sneak, e.always_run, e.flashlight, e.magazine) = (live.third_person, live.distance, live.sneak, live.always_run, live.flashlight, live.magazine);
+    (e.third_person, e.distance, e.sneak, e.always_run, e.flashlight, e.magazine, e.magazine_ammo) =
+        (live.third_person, live.distance, live.sneak, live.always_run, live.flashlight, live.magazine, live.magazine_ammo);
+    e.chosen_ammo = live.chosen_ammo.clone();
+    for key in GUEST_CHARACTER_KEYS {
+        match live.extra.get(*key) {
+            Some(v) => e.extra.insert(key.to_string(), v.clone()),
+            None => e.extra.remove(*key),
+        };
+    }
     e
 }
+
+/// The save hooks' parts a co-op guest's save takes from the live game rather than from
+/// its own game as it was kept: what the player sets on their own character while
+/// visiting, which the host's world never touches (a guest runs its own game, so these
+/// resources are its own). The hotkeys (#8971): a save without them (every slot empty)
+/// has none either, and the remembered slots of gone items go with them, as they are of
+/// the same eight slots. The other parts stay its own game's: the quest list's order
+/// (`quests_listed`, as the quests themselves are), the world's state (markers found
+/// go through `carry_found_markers`, the custom map marker, the radio, the terminals, the
+/// triggers, the sky, the fall top, the residents' package progress), the reputation ranks
+/// already announced (`reputation_shown`, which go with its own game's reputation) and the
+/// menus' and HUD's (`item_places`, the `hide_hud` mark).
+const GUEST_CHARACTER_KEYS: &[&str] = &["hotkeys", "hotkeys_gone"];
 
 /// The map markers a co-op guest found while visiting go into its own game's found set:
 /// the character's knowledge of the places it has been, so fast travel to them stays when
@@ -2006,6 +2027,35 @@ mod tests {
         assert!(now.claims.markers.is_empty());
     }
 
+    /// The player's own settings on the character come from the live game: the hotkeys
+    /// (none live: none saved), the magazine's ammo with the magazine and the chosen ammo;
+    /// the world's parts stay the guest's own game's (#8971).
+    #[test]
+    fn a_guests_save_takes_its_hotkeys_and_ammo_from_the_live_game() {
+        let mut solo = EngineSnapshot::default();
+        solo.extra.insert("hotkeys".into(), serde_json::json!([{"item": 1}]));
+        solo.extra.insert("custom_map_marker".into(), serde_json::json!("own"));
+        solo.magazine = Some((0xA, 3));
+        solo.magazine_ammo = Some(0xB);
+        solo.chosen_ammo.insert(0xA, 0xB);
+        let mut live = EngineSnapshot::default();
+        live.extra.insert("hotkeys".into(), serde_json::json!([{"item": 2}]));
+        solo.extra.insert("hotkeys_gone".into(), serde_json::json!([{"item": 3}]));
+        live.extra.insert("custom_map_marker".into(), serde_json::json!("host's"));
+        live.magazine = Some((0xC, 7));
+        live.magazine_ammo = Some(0xD);
+        live.chosen_ammo.insert(0xC, 0xD);
+        let e = guest_engine(&solo, &live, &mut Default::default(), &Default::default());
+        assert_eq!(e.extra["hotkeys"], live.extra["hotkeys"]);
+        assert!(!e.extra.contains_key("hotkeys_gone"), "the remembered slots go with the hotkeys");
+        assert_eq!(e.extra["custom_map_marker"], solo.extra["custom_map_marker"], "the world's part is its own game's");
+        assert_eq!((e.magazine, e.magazine_ammo), (Some((0xC, 7)), Some(0xD)), "the magazine and its ammo as one");
+        assert_eq!(e.chosen_ammo, live.chosen_ammo);
+        live.extra.remove("hotkeys");
+        let e = guest_engine(&solo, &live, &mut Default::default(), &Default::default());
+        assert!(!e.extra.contains_key("hotkeys"), "every slot emptied while visiting: none saved");
+    }
+
     /// A failed save says so in the corner, by kind, with a short reason (#3147).
     #[test]
     fn a_failed_save_has_a_corner_message() {
@@ -2189,6 +2239,51 @@ mod tests {
         live.insert(HOSTS_ONLY);
         DataState::restore_discovered(&mut world, live);
         assert_eq!(guest_save_markers(&mut world).0, want, "a rejoin loses none and takes none of the host's");
+        drop(world);
+        for path in [first, second] {
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(path.parent().unwrap());
+        }
+    }
+
+    /// Hotkeys a co-op guest sets in the host's game are in its own save, and back after it
+    /// leaves, loads that save and joins again (#8971).
+    #[test]
+    fn a_guests_hotkeys_survive_joining_leaving_and_joining_again() {
+        use crate::hotkeys::{Hotkeys, Slot, SAVE_HOOK, SLOTS};
+        let setup = || {
+            let (mut world, path, _) = csty_save_world(fnv_save::AUTO_NAME, "");
+            world.resource_mut::<SaveHooks>().0.push(SAVE_HOOK);
+            world.init_resource::<crate::loading::Loading>();
+            world.init_resource::<Hotkeys>();
+            (world, path)
+        };
+        let saved_hotkeys = |world: &World| {
+            let writes = world.resource::<SaveWrites>();
+            let body: SaveBody = serde_json::from_slice(&writes.waiting.last().unwrap().body.to_bytes()).unwrap();
+            body.engine.extra.get("hotkeys").cloned()
+        };
+        let save = |world: &mut World| save_now(world, &SaveRequest { name: String::new(), kind: SaveKind::Auto }).unwrap();
+        let (mut world, first) = setup();
+        // Its own game with key 1 set, then it joins a host.
+        world.resource_mut::<Hotkeys>().0[0] = Some(Slot::new(0x100, 0));
+        join(&mut world);
+        // Set in the host's game: key 1 changed, key 4 added.
+        let mut want: [Option<Slot>; SLOTS] = Default::default();
+        want[0] = Some(Slot::new(0x200, 0));
+        want[3] = Some(Slot::new(0x300, 1));
+        world.resource_mut::<Hotkeys>().0 = want;
+        save(&mut world);
+        let saved = saved_hotkeys(&world).expect("the guest's save has its hotkeys");
+        // Leave: its save loads in a new run.
+        drop(world);
+        let (mut world, second) = setup();
+        (SAVE_HOOK.load)(&mut world, &saved);
+        assert_eq!(world.resource::<Hotkeys>().0, want, "back in its own game with the hotkeys set while visiting");
+        // Join again and save: the same hotkeys, nothing older.
+        join(&mut world);
+        save(&mut world);
+        assert_eq!(saved_hotkeys(&world), Some(saved), "a rejoin keeps them");
         drop(world);
         for path in [first, second] {
             let _ = std::fs::remove_file(&path);
