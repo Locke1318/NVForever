@@ -35,7 +35,8 @@ are in scripts.md §7.6 and layer5-captures.md §9.3 a. This note is what play a
   `p52i3_alexus_three_9672`, `p52i5_legionary4_two_w_9672`,
   `p52i6_fortveteran_one_w_9672`, 2026-12-24, save nvfairport, Legion infamy 0 before, a
   fresh load each, one kill by `Kill player` of a victim that was not fighting, another
-  Legion member seeing the player at that moment; the factions from FalloutNV.esm]:
+  Legion member seeing the player at that moment; the factions from
+  FalloutNV.esm's NPC_ and FACT records, by a one-off script and `fnvtool esm decode`]:
 
   | Victim | Its factions that name RepNVCaesarsLegion | Infamy |
   |---|---|---|
