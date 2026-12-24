@@ -132,6 +132,10 @@ pub mod event {
 /// in a 192 KiB thread, five times out of five (the test runs them at 384 KiB)
 /// [observed: same test].
 pub const MAX_DEPTH: u32 = 256;
+/// Malformed expressions traced in one game (`EventKind::MalformedExpression`), and the
+/// characters kept of each [design, #9619].
+const MALFORMED_SAID: usize = 1024;
+const MALFORMED_CHARS: usize = 300;
 
 /// The stack the script nesting may use on one thread before a nested run moves to a
 /// thread of its own: one level takes about 3.5 KiB (a result script) to 9 KiB (a
@@ -2498,6 +2502,11 @@ pub struct Game<'a> {
     /// What scripts asked of the engine's combat (`crate::combat::CombatRequest`), for
     /// the engine to take.
     pub combat_requests: Vec<crate::combat::CombatRequest>,
+    /// FireWeapon shots of references whose model's nodes the engine has not published
+    /// yet (the first ask publishes them): (from, weapon, frames left to wait). Each
+    /// leaves from the ProjectileNode once it is known, or from the centre when the wait
+    /// is over (`functions::fighting::fire_weapon`, #9035); not saved.
+    pub fire_waiting: Vec<(FormId, FormId, u8)>,
     /// Vetoed KillActor attempts awaiting the host's dismemberment decision. Not saved.
     pub pending_scripted_kills: Vec<crate::combat::PendingScriptedKill>,
     /// Destruction stage changes made by scripts (`DamageObject`), with their
@@ -2835,6 +2844,9 @@ pub struct Game<'a> {
     /// The dialogue line whose result script is running, for the stage offers
     /// (`crate::coop_joint::Line`).
     pub coop_line: Option<crate::coop_joint::Line>,
+    /// The innermost stage or line whose result script is running, for what it changes in a
+    /// guest's character (`crate::coop_joint::Source`). Not saved.
+    pub coop_source: Option<crate::coop_joint::Source>,
     /// Claimed stages are being replayed (`Game::replay_claims`): rewards to the player
     /// are muted.
     pub coop_replaying: bool,
@@ -2856,6 +2868,12 @@ pub struct Game<'a> {
     /// This load order's unique quest rewards, computed on first use
     /// (`Game::coop_uniques`). Not part of the saved state.
     pub coop_uniques_cache: std::sync::OnceLock<crate::coop_uniques::Uniques>,
+    /// The perks this load order's companions lend while they follow, read on first use
+    /// (`crate::coop_perks::companion_perks`). Not part of the saved state.
+    pub coop_lent_perks_cache: std::sync::OnceLock<Vec<FormId>>,
+    /// This load order's faction disguises, read on first use (`Game::coop_disguises`).
+    /// Not part of the saved state.
+    pub coop_disguises_cache: std::sync::OnceLock<Vec<crate::coop_disguises::Disguise>>,
     /// A co-op guest that chose to share quest progress this session (the join
     /// question; nvf-play `coop_progress` keeps it current).
     pub coop_joint_on: bool,
@@ -3157,6 +3175,10 @@ pub struct Game<'a> {
     /// the player's talk with either side ends it ([`Game::open_dialogue`], #9090); not
     /// saved.
     pub ai_talkers: BTreeSet<FormId>,
+    /// The talks between actors that a Dialogue package carries, by the actor whose
+    /// package it is (`crate::package_talk`, #9508); not saved: after a load the package
+    /// finds its talk going on ([`Game::begin_package_talk`]).
+    pub(crate) package_talks: BTreeMap<FormId, crate::package_talk::PackageTalk>,
     /// Co-op: the actors in a conversation with any player now (the engine sets it each
     /// frame, nvf-play `coop_talk`; empty outside a session). Only the players' hits
     /// hurt them meanwhile, or nobody's ([`Game::coop_talk_kill`]; `combat::talk_guard`).
@@ -3210,6 +3232,13 @@ pub struct Game<'a> {
     /// A line whose end script opened a menu, as (speaker, topic, info): the conversation
     /// goes on once the menu is closed ([`Game::finish_line`]). Not saved.
     pub(crate) line_after_menu: Option<(FormId, FormId, FormId)>,
+    /// The begin script of a line of the player's conversation is running (or the end script
+    /// of a Run Immediately line, which runs then too), and the line is said after it: a trade it asks for waits for the line ([`Game::barter_after_line`]).
+    /// Not saved.
+    pub(crate) line_beginning: bool,
+    /// The trades (ShowBarterMenu) the begin script of the line being said asked for: they
+    /// open when the line is over ([`Game::open_held_barter`]). Not saved.
+    pub(crate) barter_after_line: Vec<BarterRequest>,
     /// A force greet (`StartConversation player`) asked for by that end script, as
     /// (speaker, topic): it starts after the line's Add Topics
     /// ([`Game::hold_force_greet`]). Both are set and put back by each `end_line`, so
@@ -3321,6 +3350,9 @@ pub struct Game<'a> {
     /// Calls the script VM skipped as not built yet, by the name the error gives
     /// ([`fnv_script::vm::VmError::not_built_name`]; `crate::script_misses`, #7896).
     pub not_built: BTreeMap<String, u64>,
+    /// The malformed expressions already traced as `MalformedExpression` (by address).
+    /// Not part of the saved state.
+    malformed_said: std::collections::HashSet<usize>,
     /// Which unit's calls of an unimplemented function were traced (the unit by its key,
     /// shared with the unit: an `Arc<str>` orders as its text does, and checking a call
     /// against the set copies no text, where a `String` key was one copy per call of such
@@ -3399,6 +3431,9 @@ pub struct Game<'a> {
     pub(crate) choosing_package: Vec<FormId>,
     /// What the soft-lock watchdog reads of the events (`crate::softlock`). Not saved.
     pub softlock_seen: crate::softlock::Seen,
+    /// The unit whose SetPos or MoveTo last moved the player, and the function, until the
+    /// engine takes it for its log ([`functions::refs`], #9615). Not saved.
+    pub player_moved_by: Option<(std::sync::Arc<str>, &'static str)>,
 }
 
 /// A lambda in a save: the unit it is written in (by key), the lambda, the instance whose
@@ -4246,11 +4281,12 @@ pub struct GameEnv<'g, 'a> {
 
 impl fnv_script::compile::Env for GameEnv<'_, '_> {
     fn form(&self, editor_id: &str) -> Option<fnv_script::compile::FormInfo> {
-        let id = *self.g.data.edids.get(&editor_id.to_ascii_lowercase())?;
+        // A plugin's form, else one a code mod registered under this name (#6540).
+        let id = self.g.data.by_edid(editor_id)?;
         self.info(id.0)
     }
     fn info(&self, form: u32) -> Option<fnv_script::compile::FormInfo> {
-        let sig = *self.g.data.sigs.get(&FormId(form))?;
+        let sig = self.g.data.sig(FormId(form))?;
         Some(fnv_script::compile::FormInfo { form, sig })
     }
     fn editor_id(&self, form: u32) -> Option<String> {
@@ -4484,6 +4520,7 @@ impl<'a> Game<'a> {
             tweaks,
             light_campfires: false,
             combat_requests: Vec::new(),
+            fire_waiting: Vec::new(),
             pending_scripted_kills: Vec::new(),
             destruction_changes: Vec::new(),
             due_children: Vec::new(),
@@ -4593,6 +4630,7 @@ impl<'a> Game<'a> {
             coop_joint_away: false,
             coop_joint_out: Vec::new(),
             coop_line: None,
+            coop_source: None,
             coop_replaying: false,
             coop_replay_depth: 0,
             coop_presence: Default::default(),
@@ -4601,6 +4639,8 @@ impl<'a> Game<'a> {
             coop_view: Default::default(),
             coop_companion_cache: std::sync::OnceLock::new(),
             coop_uniques_cache: std::sync::OnceLock::new(),
+            coop_lent_perks_cache: std::sync::OnceLock::new(),
+            coop_disguises_cache: std::sync::OnceLock::new(),
             coop_joint_on: false,
             coop_prereqs_cache: std::sync::OnceLock::new(),
             coop_questlines_cache: std::sync::OnceLock::new(),
@@ -4681,6 +4721,7 @@ impl<'a> Game<'a> {
             say_to_unsaid: Vec::new(),
             moving_talkers: BTreeSet::new(),
             ai_talkers: BTreeSet::new(),
+            package_talks: BTreeMap::new(),
             coop_talking: BTreeSet::new(),
             coop_host_talks: BTreeMap::new(),
             conversation_held: BTreeMap::new(),
@@ -4696,6 +4737,8 @@ impl<'a> Game<'a> {
             talking_through: None,
             farewell_ending: false,
             line_after_menu: None,
+            line_beginning: false,
+            barter_after_line: Vec::new(),
             farewell_then: None,
             farewell_said: None,
             voice: None,
@@ -4726,6 +4769,7 @@ impl<'a> Game<'a> {
             unhandled: BTreeMap::new(),
             stubbed: BTreeMap::new(),
             not_built: BTreeMap::new(),
+            malformed_said: Default::default(),
             coverage: None,
             unhandled_seen: BTreeSet::new(),
             arg_unread_seen: BTreeSet::new(),
@@ -4758,6 +4802,7 @@ impl<'a> Game<'a> {
             package_scan_due: 0.0,
             choosing_package: Vec::new(),
             softlock_seen: Default::default(),
+            player_moved_by: None,
         };
         game.other.drivables = crate::drivables::DrivablesState::load(data);
         game
@@ -5058,6 +5103,8 @@ impl<'a> Game<'a> {
         }
         // Joint progression: the guests here claim it (`crate::coop_joint`).
         self.coop_joint_stage(q, stage);
+        self.party_line_set_stage();
+        let source = crate::coop_joint::Source::Stage { quest: q, stage };
         let player = Some(FormId::PLAYER_REF);
         let label = format!("QUST {q} stage {stage}");
         let mut ran = Vec::new();
@@ -5079,7 +5126,9 @@ impl<'a> Game<'a> {
                 // Its hand-outs name this stage: a guest that did it keeps its own
                 // (`crate::coop_rewards::Gift`).
                 let outer = self.coop_rewards.stage.replace((q, stage));
+                let from = self.coop_source.replace(source);
                 self.run_result(u, RunCtx { quest: Some(q), ..Default::default() });
+                self.coop_source = from;
                 self.coop_rewards.stage = outer;
             }
             if e.flags & STAGE_COMPLETE != 0 {
@@ -5111,6 +5160,9 @@ impl<'a> Game<'a> {
                     self.emit(EventKind::QuestFailed { quest: q });
                 }
             }
+        }
+        if self.coop_replaying {
+            self.player.claims.replayed(source);
         }
         if let Ok(stage) = u16::try_from(stage) {
             self.queue_code_mod_event(crate::code_mod::Event::QuestStage { quest: q, stage });
@@ -7618,6 +7670,7 @@ impl<'a> Game<'a> {
         self.frame += 1;
         // A death from a hit whose dismemberment roll did not come in its frame.
         self.run_held_deaths();
+        crate::functions::fire_waiting(self);
         // OnDeath of the actors whose dying is over (#7372).
         self.tick_dying(self.cfg.frame_seconds);
         self.sync_knvse_ini();
@@ -7675,6 +7728,8 @@ impl<'a> Game<'a> {
         self.frame_switches = Default::default();
         // The names scripts set, for the menus that read the world (#7305).
         self.sync_world_names();
+        // The icons scripts set and the player's sex, for the same menus (#9643).
+        self.sync_world_icons();
         // The world refuses power armour on an untrained player (a loaded game's flag
         // reaches it here too); the player's tweak lets anyone wear it.
         self.world.set_power_armor_training(self.player.power_armor || self.tweaks.power_armor_needs_no_training);
@@ -10651,12 +10706,14 @@ impl<'a> Game<'a> {
             // The stages it sets name this line, as a conversation's do (joint
             // progression's replay, `crate::coop_joint::Line`).
             let outer = self.coop_line.replace((info, end));
+            let from = self.coop_source.replace(crate::coop_joint::Source::Line { info, end });
             // Said by its speaker, as a conversation runs it (a co-op guest's doctor,
             // `crate::coop_services`).
             match speaker {
                 Some(sp) => self.run_info_result(sp, u, def.quest),
                 None => self.run_result(u, RunCtx { self_ref: speaker, action_ref: None, quest: def.quest }),
             }
+            self.coop_source = from;
             self.coop_line = outer;
         }
         Ok(pass)
@@ -10749,8 +10806,21 @@ impl<'a> Game<'a> {
 
     // ---- magic effects (docs/spec-notes/scripts.md §7.6) --------------------------
 
+    /// A script's `CastImmediateOnSelf`. An ingestible gets the potency and perk factors
+    /// that using it would (`crate::aid`), a spell none; nothing else of a use happens (no
+    /// addiction roll, no count of items used) [hypothesis: Lonesome Road's auto-inject
+    /// script says it casts the consumable rather than its effect so that the player's
+    /// stats count (#9784); observer check 9784-scripted-stimpak-medicine;
+    /// docs/spec-notes/aid-items.md §4].
     pub(crate) fn cast_on_self(&mut self, actor: FormId, spell: FormId) {
-        self.apply_magic_item(actor, spell, Some(actor), false);
+        let base = self.unclone(spell);
+        if self.data.sig(base) == Some(*b"ALCH") {
+            let def = self.ingestible_def(spell).unwrap_or_default();
+            let (mods, _) = self.ingest_mods(actor, &def);
+            self.apply_magic_item_with(actor, spell, Some(actor), false, &mods);
+        } else {
+            self.apply_magic_item(actor, spell, Some(actor), false);
+        }
         self.spread_area(actor, spell, Some(actor), false);
     }
 
@@ -12817,6 +12887,17 @@ impl Host for Exec<'_, '_> {
         }
         let unit = self.unit.key();
         self.game.emit(EventKind::Skipped { unit, what: what.to_string() });
+    }
+
+    fn malformed(&mut self, e: &fnv_script::ir::Expr) {
+        // The compiled scripts live as long as the game, so an expression's address names it.
+        let said = &mut self.game.malformed_said;
+        if said.len() >= MALFORMED_SAID || !said.insert(std::ptr::from_ref(e) as usize) {
+            return;
+        }
+        let d = fnv_script::decompile::Decompiler { unit: &self.unit.unit, table: &self.game.data.table, names: &fnv_script::decompile::NoNames };
+        let text = d.expr(e).chars().take(MALFORMED_CHARS).collect();
+        self.game.emit(EventKind::MalformedExpression { unit: self.unit.key(), text });
     }
 
     fn skipped_in(&mut self, stmt: &fnv_script::ir::Stmt) {

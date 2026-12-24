@@ -88,6 +88,9 @@ For one projectile (or one swing) that hits [documented unless marked]:
      unseen) [owner statement 2026-10-25: "all unseen hits from a sneaking player are
      criticals"; hypothesis: the band is judged as the hit lands, and the sneak taken
      from when the shot left].
+   - So is one on a foe in Combat with the player that has turned its back, though it
+     still knows of the player for 10 s (design/alert.md §2, #9215) [owner statement
+     2026-10-25, as above; the original: observer check 9215-fighter-that-turns-its-back].
    - Explosions are not sneak attacks [hypothesis].
 5. **Body part.** × the part's damage multiplier [design: placed after the documented
    steps].
@@ -2212,6 +2215,25 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
     reads (`fnv_extender::nvse_gaps`), whose critical part does not fall with condition; a
     rate of 2.94 a second and 2.19 a shot from criticals fit all four rows [hypothesis:
     fitted, the record's rate and the player's Critical Chance were not read].
+    **The original's card counts the player's damage perks** [observed: capture
+    `o50h_weapon_card_9474`, save nvftest, Guns 100, full condition, 2026-12-23, #9474].
+    Its box shows DAM and DPS in turn at one place, one fading into the other:
+
+    | Perks | .357 revolver | 9mm Pistol | 9mm Submachine Gun | Service Rifle |
+    |---|---|---|---|---|
+    | none | DAM 26, DPS 50 | DAM 16, DPS 55 | DAM 14, DPS 155 | DAM 18, DPS 83 |
+    | Grunt | DPS 50 | DPS 67 | DPS 194 | DAM 23 |
+    | Bloody Mess | DPS 52 | (fading) | DAM 15 | DAM 19 |
+    | Cowboy | DAM 33 | DAM 16 | DAM 14 | DAM 18 |
+    | Cowboy and Grunt | DAM 33 | DAM 20 | DAM 18 | DAM 23 |
+
+    So Calculate Weapon Damage entries with their weapon conditions count (Grunt on the
+    weapons of its list, not on the revolver; Cowboy on the revolver alone; each about a quarter
+    more on this card), in DAM and in DPS.
+    DPS rises by a little less for the pistol (55 to 67, 1.22), as it would with the
+    critical's share left as it is [hypothesis]. The card follows the
+    perk at once, with the Pip-Boy open. NVForever's card leaves perks out
+    (`pipboy::items::card_damage`), while its shots count them.
   - An NPC's weapons and armour start at the condition its leveled lists give them:
     the COED after an LVLO (the CondNV… lists, e.g. CondNVServiceRiflelLoot: a Service
     Rifle at 30 to 60 %) [documented: GECK wiki Container, "Health %"; observed: the
