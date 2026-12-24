@@ -289,3 +289,44 @@ fn a_blast_applies_the_object_effect_a_script_gave_the_explosion() {
     assert_eq!(blast_effect(&f, Some(game), Some(launcher), FormId(clone)), Some(BURNING));
     assert_eq!(blast_effect(&f, Some(game), None, FormId(clone)), None);
 }
+
+/// #6327: a guest's kill landed through a relayed hit gives the guest the kill's whole XP
+/// and the host, in the fight too, its share; the credit is whole when the engine takes it.
+#[test]
+fn a_guests_kill_by_a_relayed_hit_is_credited_with_its_xp() {
+    let mut a = app();
+    let game = |a: &mut App, f: &mut dyn FnMut(&mut fnv_game::Game<'static>)| {
+        a.world_mut().resource_scope(|world, mut script: Mut<ScriptState>| {
+            let mut sim = world.resource_mut::<SimState>();
+            with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| f(&mut rt.game));
+        });
+    };
+    game(&mut a, &mut |g| {
+        g.coop_actors.insert(SHOOTER, "Guest".into());
+    });
+    let full = std::cell::Cell::new(0.0);
+    game(&mut a, &mut |g| {
+        g.hit(TARGET, 1.0, HitInfo { attacker: Some(FormId::PLAYER_REF), location: -1, ..HitInfo::default() });
+        full.set(g.kill_xp(TARGET));
+    });
+    assert!(full.get() > 0.0, "the target is worth XP");
+    let relay = |a: &mut App, dealt: f32| {
+        let hit = RelayedHit { target: TARGET, dealt, weapon: Some(GUN), location: -1, critical: false, power: false, limb: None, more: HitMore::default() };
+        a.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
+        a.update();
+    };
+    // Two hits, as in the report: the first wounds, the second kills.
+    relay(&mut a, 400.0);
+    game(&mut a, &mut |g| assert!(!g.is_dead(TARGET) && g.take_coop_kill_credits().is_empty()));
+    let before = std::cell::Cell::new(0.0);
+    game(&mut a, &mut |g| before.set(g.player.xp));
+    relay(&mut a, 5000.0);
+    game(&mut a, &mut |g| {
+        assert!(g.is_dead(TARGET));
+        let credits = g.take_coop_kill_credits();
+        assert_eq!(credits.len(), 1, "{credits:?}");
+        assert!(credits[0].player == SHOOTER && credits[0].killer);
+        assert_eq!(credits[0].xp, full.get());
+        assert_eq!(g.player.xp - before.get(), fnv_game::coop_kills::share_of(full.get()), "the host's share");
+    });
+}
