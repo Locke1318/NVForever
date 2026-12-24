@@ -2174,6 +2174,11 @@ bloatfly and protectron folders also keep stance clips there.
   9836-fire-gecko-attack-by-distance]. Before, it stood outside the 192 units and only
   breathed fire, and a flame in use was kept wherever it suited. Guns that are no flame
   keep their distance. A Ranged Only style or SetPreventWeaponSwitch leaves it as it was.
+  A creature that has put its body weapons away (`body_weapons::BodyWeaponsAway`: its own
+  attack in use, or every arm's limb crippled) gets no embedded gun from `npc_combat`,
+  which gives one to any other creature with nothing drawn and the gun's node in its
+  skeleton. Before, the choice of its own attack was made and then undone there each
+  frame, so such a creature went on firing.
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the

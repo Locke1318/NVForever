@@ -206,7 +206,7 @@ use crate::idles::ActorIdle;
 use crate::limbs::ActorRig;
 use crate::locomotion::{Dying, Flinch, Locomotion};
 use crate::ragdoll::Corpse;
-use crate::body_weapons::{BodyMelee, BodyWeapon};
+use crate::body_weapons::{BodyMelee, BodyWeapon, BodyWeaponsAway};
 use crate::weapons::{HeldWeapon, Muzzle, WeaponHold};
 use crate::world::bevy_to_game;
 use bevy::prelude::*;
@@ -1922,7 +1922,7 @@ pub(crate) fn fight(
     motion: Option<Res<nvf_play::codemod_p4a::MotionFrame>>,
     (nav, location, mut battle, residents): Where,
     actors: Query<Fought>,
-    (held, body, body_melee): (Query<&HeldWeapon>, Query<&BodyWeapon>, Query<&ActorRig, With<BodyMelee>>),
+    (held, body, body_melee, body_away): (Query<&HeldWeapon>, Query<&BodyWeapon>, Query<&ActorRig, With<BodyMelee>>, Query<&ActorRig, With<BodyWeaponsAway>>),
     (muzzles, nodes, staged): (Query<(&Muzzle, &GlobalTransform)>, Query<&GlobalTransform>, crate::world::StagedHold),
     (mut fire, mut strike, mut anims): (MessageWriter<ActorFire>, MessageWriter<ActorStrike>, MessageWriter<PlayAttack>),
     (mut times, shooters, door): (ResMut<AttackTimes>, Option<Res<crate::use_weapon::Shooters>>, Option<Res<nvf_play::seamless::Staged>>),
@@ -1948,6 +1948,8 @@ pub(crate) fn fight(
     // Creatures with a melee body arm: they strike a target too near rather than step
     // back from it (`body_weapons.rs`).
     let strikes_near: std::collections::HashSet<u32> = body_melee.iter().map(|r| r.reference).collect();
+    // Creatures that have put their body weapons away: their own attack, no embedded gun.
+    let guns_away: std::collections::HashSet<u32> = body_away.iter().map(|r| r.reference).collect();
     let muzzle_at: HashMap<u32, V3> = muzzles.iter().map(|(m, g)| (m.reference, bevy_to_game(g.translation()).to_array())).collect();
     // A creature's embedded weapon shoots from the node its WEAP names (NNAM), where its
     // skeleton has it (module notes).
@@ -2156,8 +2158,8 @@ pub(crate) fn fight(
             // [documented: GECK wiki Combat Style] (a creature's body arms: `body_weapons`).
             let ranged_only = style.is_some_and(|s| s.weapon_restrictions == 2);
             // A creature with nothing in its hands fights with an embedded gun whose node its
-            // skeleton has (WEAP NNAM; module notes).
-            let held = weapons.get(&id).copied().or_else(|| rigs.get(&id).and_then(|rig| embedded_gun(c, g, me, &rig.skel.names)));
+            // skeleton has (WEAP NNAM; module notes), unless it chose to put it away.
+            let held = weapons.get(&id).copied().or_else(|| rigs.get(&id).filter(|_| !guns_away.contains(&id)).and_then(|rig| embedded_gun(c, g, me, &rig.skel.names)));
             let arm = arm_of(c, g, held, me, scale, melee_only, rigs.get(&id).map(|r| r.skeleton.as_str()));
             // Its strength, and its target's, for the threat ratios.
             let (health, full) = g.health_now_and_full(me);

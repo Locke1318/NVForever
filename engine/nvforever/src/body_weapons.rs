@@ -202,6 +202,13 @@ fn find_named(root: Entity, name: &str, children: &Query<&Children>, names: &Que
 #[derive(Component, Clone, Copy, Debug)]
 pub struct BodyMelee;
 
+/// On a creature's root while it has put its body weapons away: it uses its own attack, or
+/// every arm's limb is crippled. `npc_combat` then gives it no embedded gun to fire
+/// (#9836: a fire gecko that had taken up its own attack was handed its flame back and
+/// went on breathing fire).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct BodyWeaponsAway;
+
 /// One of a creature's arms.
 struct BodyArm {
     /// The body weapon; `None`: its own attack.
@@ -415,10 +422,10 @@ fn take_up(commands: &mut Commands, e: Entity, rig: &ActorRig, player: &mut Blen
             hold.body = true;
             hold.drawn = drawn;
             hold.layers(player);
-            commands.entity(e).remove::<CreatureStance>().insert((hold, BodyWeapon { reference: rig.reference, weapon }));
+            commands.entity(e).remove::<(CreatureStance, BodyWeaponsAway)>().insert((hold, BodyWeapon { reference: rig.reference, weapon }));
         }
         None => {
-            commands.entity(e).remove::<(WeaponHold, BodyWeapon)>();
+            commands.entity(e).remove::<(WeaponHold, BodyWeapon)>().insert(BodyWeaponsAway);
             if let Some(clips) = body.own.clone().filter(|_| arm.is_some()) {
                 commands.entity(e).insert(CreatureStance::new(clips, drawn));
             }
@@ -544,6 +551,10 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<BodyStats>) {
         stats.unlisted,
     );
 }
+
+#[cfg(test)]
+#[path = "body_weapons/own_attack_tests.rs"]
+mod own_attack_tests;
 
 #[cfg(test)]
 mod tests {
