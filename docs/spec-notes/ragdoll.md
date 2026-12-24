@@ -300,6 +300,25 @@ velocities [design, 2026-10-21]:
   breaking each calm spell at up to 9.7 rad/s while the trunk lay still; with the window
   rule it rested 4.4 to 7.7 s of game time after the death in 6 of 6 runs (3 of each
   scenario) [observed 2026-10-21].
+- **A short bone may turn faster** [design, #9261]. A bone that turns faster than 0.6
+  radians per second is still calm while no point of its shape moves 12 units per second:
+  its speed plus its spin times its reach, the distance from the bone to its shapes'
+  farthest point (`PhysWorld::ragdoll_reach`). 0.6 radians per second is 12 units per
+  second at the end of a bone reaching 20 units and 3 at one reaching 5, so the flat limit
+  held a small creature to a quarter of the motion a person is allowed. [observed: smoke
+  `mantis-egg-spawn`, #9261] mantis nymphs' calm spells were ended by antennae and arms
+  turning at 0.7-1.5 radians per second while they moved a unit per second. `CALM_QUIET`
+  below scales with the reach in the same way.
+- **Going nowhere** [design, #9261, #8921]. A corpse is calm at once when for 1.5 s no
+  point of it has been 8 units (`NOWHERE`) or more from where it is now, at the ends of the
+  windows, however fast it shivered there and back. The calm rule lets a bone drift 18
+  units in that time.
+- Measured on a made-up insect of 18 small bodies (`crates/fnv-phys/tests/ragdoll.rs`,
+  `a_small_insects_corpse_comes_to_rest_whatever_its_antennae_do`): of 96 drops 8 were
+  never calm within 8 s by the flat limits; with both rules all were, 95 within 4 s and one
+  after 6.25 s.
+- The rule is code of its own (`crates/fnv-phys/src/ragdoll/calm.rs`), so the tests on
+  made-up corpses are judged by what the game runs. A car wreck keeps the flat limits.
 - A ragdoll still moving at exit logs its fastest bone's speed and spin over the last
   window, the longest it stayed calm, and the bones that ended its calm spells (how
   often, and how fast).
@@ -326,7 +345,7 @@ whole slow motion and settles once the clock is back [design: the owner, 2026-11
 | The same, beyond those 4 (`MAX_AWAKE_CROWDED`) | 3 s | 0.75 s |
 | A hit's shove on a corpse at rest (`MAX_AWAKE_SHOVED`) | 1 s | 0.5 s |
 | In water (`MAX_AWAKE_IN_WATER`) | 30 s | 2 s |
-| Calm for 1.5 s (above) | then | 0.5 s; none when its fastest bone moved under 3 units/s and 0.15 rad/s over the last window (`CALM_QUIET`) |
+| Calm for 1.5 s (above) | then | 0.5 s; none when its bones all stayed under a quarter of the calm limits, 3 units/s and 0.15 rad/s, over the last window (`CALM_QUIET`) |
 
 While it **settles** (`PhysWorld::settle_ragdoll`) its bodies' damping rises from their
 own to 15 a second more (`SETTLE_DAMPING`), on linear and angular velocity, along the

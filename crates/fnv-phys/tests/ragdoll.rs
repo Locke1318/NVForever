@@ -3,6 +3,7 @@
 
 use fnv_collide::ragdoll::{JointKind, Ragdoll, RagdollBody, RagdollJoint};
 use fnv_collide::{CollisionObject, Iso, Motion, Shape};
+use fnv_phys::ragdoll::calm::{all_calm, calm_for, net_motion, Past, CALM_TIME, CALM_WINDOW};
 use fnv_phys::*;
 use fnv_world::land::SIDE;
 use std::sync::Arc;
@@ -1388,28 +1389,37 @@ fn a_living_rig_reports_its_mass_centre_and_what_it_stands_on() {
     assert!(w.ragdoll_mass_center(99).is_none() && w.ragdoll_touches(99).is_empty());
 }
 
-/// How long after it starts a ragdoll's bones all stay under 12 units/s and 0.6 rad/s,
-/// measured as the engine does (net motion over 0.25 s windows, calm for 1.5 s: ragdoll.md
-/// §4 "Rest"); `None` when not within `seconds`.
+/// What [`calm_by`] judges a corpse by.
+#[derive(Clone, Copy, PartialEq)]
+enum Rule {
+    /// The flat limits before #9261: every bone under 12 units/s and 0.6 rad/s.
+    Flat,
+    /// The game's.
+    Game,
+}
+
+/// How long after it starts a ragdoll is calm by the game's rule (ragdoll.md §4 "Rest");
+/// `None` when not within `seconds`.
 fn calm_after(w: &mut PhysWorld, id: u32, hz: f32, seconds: f32) -> Option<f32> {
-    let window = (0.25 * hz).round() as usize;
-    let mut prev = nodes(w, id);
-    let mut calm = 0.0;
+    calm_by(Rule::Game, w, id, hz, seconds)
+}
+
+fn calm_by(rule: Rule, w: &mut PhysWorld, id: u32, hz: f32, seconds: f32) -> Option<f32> {
+    let window = (CALM_WINDOW * hz).round() as usize;
+    let some = |w: &PhysWorld| nodes(w, id).into_iter().map(Some).collect::<Vec<_>>();
+    let (mut prev, mut past, mut calm) = (some(w), Past::default(), 0.0);
     for i in 1..=(seconds * hz) as usize {
         w.step();
         if i % window != 0 {
             continue;
         }
-        let now = nodes(w, id);
-        let moving = prev.iter().zip(&now).any(|(a, b)| {
-            let d = (0..3).map(|k| (a.translation[k] - b.translation[k]).powi(2)).sum::<f32>().sqrt();
-            let trace: f32 = a.rotation.iter().zip(&b.rotation).map(|(x, y)| x * y).sum();
-            let turn = ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos();
-            d / 0.25 >= 12.0 || turn / 0.25 >= 0.6
-        });
+        let now = some(w);
+        let moved = net_motion(&prev, &now, CALM_WINDOW);
+        let reach = if rule == Rule::Flat { Vec::new() } else { w.ragdoll_reach(id) };
+        let nowhere = rule != Rule::Flat && past.going_nowhere(&now, CALM_WINDOW, &reach);
+        calm = calm_for(calm, CALM_WINDOW, all_calm(&moved, &reach), nowhere);
         prev = now;
-        calm = if moving { 0.0 } else { calm + 0.25 };
-        if calm >= 1.5 {
+        if calm >= CALM_TIME {
             return Some(i as f32 / hz);
         }
     }
@@ -1657,4 +1667,96 @@ fn prismatic_sliding_axis_is_damped_not_held() {
         assert_eq!(built.motors[lin_x].damping, fnv_phys::ragdoll::JOINT_DAMPING, "friction {friction}");
         assert_eq!(built.motors[lin_x].max_force, f32::MAX, "friction {friction}");
     }
+}
+
+/// A small insect's corpse (made-up sizes and masses): a trunk, a head, two pairs of thin
+/// legs, and light arms and antennae of two short bones each, its joints with stored
+/// friction; no longer than a hand on any side.
+fn insect() -> Arc<Ragdoll> {
+    let cap = |a: [f32; 3], b: [f32; 3], radius: f32| Shape::Capsule { a, b, radius };
+    let rag = |twist: [f32; 3], plane: [f32; 3], cone: f32| JointKind::Ragdoll { twist_a: twist, plane_a: plane, twist_b: twist, plane_b: plane, cone_max: cone, plane_min: -cone, plane_max: cone, twist_min: -0.3, twist_max: 0.3 };
+    let hinge = |axis: [f32; 3], perp: [f32; 3]| JointKind::Hinge { axis_a: axis, perp_a: perp, axis_b: axis, perp_b: perp, limits: Some([-1.0, 1.0]) };
+    let mut bodies = vec![
+        body("trunk", cap([0.0, -7.0, 0.0], [0.0, 7.0, 0.0], 3.0), 4.0, [0.0, 0.0, 12.0]),
+        body("head", Shape::Sphere { radius: 2.5 }, 0.5, [0.0, 13.0, 14.0]),
+    ];
+    let mut joints = vec![joint(1, 0, [0.0, -3.0, 0.0], [0.0, 10.0, 2.0], rag(Y, Z, 0.5))];
+    for side in [-1.0f32, 1.0] {
+        for y in [-5.0f32, 2.0] {
+            let i = bodies.len();
+            bodies.push(body("thigh", cap([0.0; 3], [side * 6.0, 0.0, 0.0], 0.8), 0.2, [side * 4.0, y, 12.0]));
+            bodies.push(body("shin", cap([0.0; 3], [side * 1.0, 0.0, -9.0], 0.6), 0.1, [side * 11.0, y, 12.0]));
+            joints.push(joint(i, 0, [0.0; 3], [side * 4.0, y, 0.0], rag([side, 0.0, 0.0], Z, 0.7)));
+            joints.push(joint(i + 1, i, [0.0; 3], [side * 7.0, 0.0, 0.0], hinge(Y, Z)));
+        }
+        let arm = bodies.len();
+        bodies.push(body("arm", cap([0.0; 3], [side, 5.0, 0.0], 0.7), 0.15, [side * 3.0, 8.0, 13.0]));
+        bodies.push(body("claw", cap([0.0; 3], [0.0, 6.0, -1.0], 0.6), 0.1, [side * 4.0, 14.0, 13.0]));
+        joints.push(joint(arm, 0, [0.0; 3], [side * 3.0, 8.0, 1.0], rag(Y, Z, 0.9)));
+        joints.push(joint(arm + 1, arm, [0.0; 3], [side, 6.0, 0.0], hinge(X, Z)));
+        let feeler = bodies.len();
+        bodies.push(body("antenna 1", cap([0.0; 3], [side * 0.5, 4.0, 1.0], 0.4), 0.05, [side, 15.0, 16.0]));
+        bodies.push(body("antenna 2", cap([0.0; 3], [side * 0.5, 4.0, 0.0], 0.4), 0.05, [side * 1.6, 20.0, 17.0]));
+        joints.push(joint(feeler, 1, [0.0; 3], [side, 2.0, 2.0], rag(Y, Z, 0.8)));
+        joints.push(joint(feeler + 1, feeler, [0.0; 3], [side * 0.6, 5.0, 1.0], rag(Y, Z, 0.8)));
+    }
+    Arc::new(Ragdoll { bodies, joints, problems: vec![] })
+}
+
+fn placed(rag: &Ragdoll, heading: f32, tilt: f32, to: [f32; 3]) -> Vec<Iso> {
+    let ((sh, ch), (st, ct)) = (heading.sin_cos(), tilt.sin_cos());
+    let place = Iso { translation: to, rotation: [ch, -sh * ct, sh * st, sh, ch * ct, -ch * st, 0.0, st, ct] };
+    rag.bodies.iter().map(|b| place.compose(&b.rest())).collect()
+}
+
+
+/// #9261: a small insect's corpse comes to rest by itself within its 8 s, all but the odd
+/// one before the settle at their end would take over (6 s). By the flat limit on the spin its antennae, claws and
+/// shins, no longer than a finger, broke the calm spell again and again, and some of the
+/// corpses were never calm.
+#[test]
+fn a_small_insects_corpse_comes_to_rest_whatever_its_antennae_do() {
+    let mut never = 0;
+    let mut times = Vec::new();
+    for friction in [100.0f32, 5.0, 0.0] {
+        let mut rag = (*insect()).clone();
+        rag.joints.iter_mut().for_each(|j| j.max_friction = friction);
+        let rag = Arc::new(rag);
+        for scale in [1.0f32, 0.6] {
+            for k in 0..16 {
+                let drop = |rule: Rule| {
+                    let mut w = ground();
+                    let mut poses = placed(&rag, k as f32 * 0.83, 0.2 * k as f32, [100.0, 100.0, 34.0 + (k % 5) as f32 * 6.0]);
+                    poses.iter_mut().for_each(|p| p.translation = p.translation.map(|v| v * scale));
+                    w.add_ragdoll(&RagdollStart { scale, velocity: [40.0, 0.0, 0.0], ..start(0x10, &rag, &poses) });
+                    calm_by(rule, &mut w, 0x10, 60.0, 8.0)
+                };
+                never += usize::from(drop(Rule::Flat).is_none());
+                times.push(drop(Rule::Game).unwrap_or(f32::INFINITY));
+            }
+        }
+    }
+    times.sort_by(f32::total_cmp);
+    println!("{never} of {} never calm by the flat limits; calm after {times:?}", times.len());
+    assert!(never > 0, "the flat limits leave some moving, or the corpse shows nothing");
+    assert!(times[times.len() - 2] < 6.0 && times[times.len() - 1] <= 8.0, "{times:?}");
+}
+
+/// [`PhysWorld::ragdoll_reach`]: from the bone to its shape's farthest point, whatever its
+/// pose, at the ragdoll's scale.
+#[test]
+fn a_bones_reach_is_to_the_far_end_of_its_shape() {
+    let rag = insect();
+    for (scale, turn) in [(1.0f32, 0.0f32), (0.5, 1.2)] {
+        let mut w = ground();
+        let poses = placed(&rag, turn, turn, [100.0, 100.0, 60.0]);
+        w.add_ragdoll(&RagdollStart { scale, ..start(0x10, &rag, &poses) });
+        let reach = w.ragdoll_reach(0x10);
+        // The trunk (7 and its round end of 3, either way), the head (a ball of 2.5 round
+        // its bone), a thigh (from its bone out 6, and 0.8).
+        for (i, far) in [(0, 10.0), (1, 2.5), (2, 6.8)] {
+            assert!((reach[i] - far * scale).abs() < 0.01, "body {i} at {scale}: {reach:?}");
+        }
+    }
+    assert!(ground().ragdoll_reach(0x10).is_empty());
 }

@@ -39,6 +39,7 @@ use rapier3d::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+pub mod calm;
 mod motors;
 pub use motors::{axis_angles, BodyMode, MotorTarget, RigTouch};
 
@@ -935,6 +936,27 @@ impl PhysWorld {
     /// a body that was not built), and its velocity and sleep state.
     pub fn ragdoll_nodes(&self, form_id: u32) -> Option<Vec<Option<BodyState>>> {
         self.nodes_drawn(form_id, None)
+    }
+
+    /// How far each ragdoll body's shapes reach from its bone at most, game units, in body
+    /// order (0 for a body that was not built): the farthest point of the spheres round its
+    /// colliders. Empty without a ragdoll.
+    pub fn ragdoll_reach(&self, form_id: u32) -> Vec<f32> {
+        let Some(r) = self.ragdolls.get(&form_id) else { return Vec::new() };
+        let of = |b: &Option<RigidBodyHandle>, local: &Iso| {
+            // The bone, in the body's frame.
+            let bone = vec3(local.inverse().translation) * self.k;
+            let body = b.and_then(|h| self.w.bodies.get(h))?;
+            let colliders = body.colliders().iter().filter_map(|&h| self.w.colliders.get(h));
+            colliders
+                .map(|co| {
+                    let s = co.shape().compute_local_bounding_sphere();
+                    let place = co.position_wrt_parent().copied().unwrap_or_default();
+                    ((place * s.center - bone).length() + s.radius) / self.k
+                })
+                .reduce(f32::max)
+        };
+        r.bodies.iter().zip(&r.local).map(|(b, local)| of(b, local).unwrap_or(0.0)).collect()
     }
 
     /// [`PhysWorld::ragdoll_nodes`] as drawn this frame, `alpha` of a step after the last
