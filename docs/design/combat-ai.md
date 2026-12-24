@@ -394,7 +394,8 @@ among the tab's fields, AI Data Tab has none; Template Data, "Use Traits: Use th
 of the ActorBase"; #2138], else `DefaultCombatstyle` (0x3D) [hypothesis]. Used now (nvforever `npc_combat`):
 
 - **Weapon Restrictions** Melee Only: a gun held is not fired; the actor fights with
-  its fists. Ranged Only ("will always use ranged weapons as their primary weapon"
+  its fists (in the original two Melee Only creatures do shoot their body weapons
+  [observed: §19, #9851]). Ranged Only ("will always use ranged weapons as their primary weapon"
   [documented: GECK wiki Combat Style]): people take up a ranged weapon by it (§22); a
   creature takes up none of its melee body arms while one of its guns can be used, and
   so steps back from a target too near instead of striking (§19, #2351).
@@ -2204,6 +2205,28 @@ bloatfly and protectron folders also keep stance clips there.
   (`fnv_combat::body_weapon::has_magazine`) [design, #2739; observer check 221]. Before, a
   sentry bot's missile launcher fired every 0.63 s; now every 0.967 s (`2hlattackleft.kf`
   `a:R`), still without reloads (its folder has no reload clip).
+
+**What the original does under Melee Only** [observed: capture job
+`p52g_melee_only_9851`, 2026-12-24, save nvfairport, one creature at a time on open
+ground, the player standing in god mode, one run each; #9851]: `NVCrLakelurk` and
+`VCrTier2CentaurMed`, whose combat styles (0x0014F451, 0x0003A37D) are Melee Only, **do use
+their ranged body weapons**. A shot is counted by the fire event and a projectile by its
+impact; a Mister Gutsy was the control.
+
+| The fight begins at | Lakelurk (`LakelurkSonic2HL`) | Centaur (`CentaurSpitMissile`) |
+|---|---|---|
+| 300 and 600 units | changes to its other weapon first, closes in; no shot | the same |
+| 1,000 | one shot from about 920, closes in, changes at about 690 | one from about 720, changes at about 440 |
+| 2,000 | three shots, from about 1,920, 1,330 and 770; changes at about 420 | five, from about 1,700 to 860; changes at about 360 |
+| about 690 in the open, the player on a boxcar it cannot climb | takes up its other weapon, then the ranged one again after about 5 s and fires on: 7 shots in 16 s, creeping in to about 510 | the same: 11 shots in 20 s, without a step |
+| about 450, under the same boxcar, no line of sight | keeps the ranged weapon, goes to its foot and stands there; nothing in 27 s | the same |
+
+- With the ranged weapon in use both keep coming when the way is open; neither stops to
+  shoot from a distance. The weapon in use at the start is the ranged one.
+- So Melee Only keeps neither from a ranged body weapon; it reads as a preference for
+  melee once near enough [hypothesis]. The distance of the change was not the same twice,
+  and the other weapon was only seen to be another than the ranged one (their second
+  carried weapon, by the records [hypothesis]).
 
 **Not built**: VATS targeting of a body weapon; the original's own switching rule (a
 capture of a Mister Gutsy at several distances would settle it); the protectron's and
