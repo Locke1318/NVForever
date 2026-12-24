@@ -1643,6 +1643,28 @@ impl MenuModel {
         Self::empty(mode, String::new())
     }
 
+    /// Where the menu stands, for the log of the pause menu opened over it and gone back from
+    /// (`crate::pause::OverMenu`, #8995): the list with the keys, each list's selected and
+    /// first drawn row (merchant or container | player), the "How many?" prompt and the
+    /// barter's units put up. `"Refrigerator" container list, rows 2|0, first 0|0`.
+    pub fn at(&self) -> String {
+        let barter = matches!(self.mode, Mode::Barter(_));
+        let focus = match (self.focus, barter) {
+            (Side::Player, _) => "player",
+            (Side::Container, true) => "merchant",
+            (Side::Container, false) => "container",
+        };
+        let mut out = format!("\"{}\" {focus} list, rows {}|{}, first {}|{}", self.title, self.selected[0], self.selected[1], self.scroll[0], self.scroll[1]);
+        if let Some(q) = &self.quantity {
+            out.push_str(&format!(", How many? {} of {}", q.amount, q.max));
+        }
+        if let Some(t) = &self.trade {
+            let [theirs, ours] = &t.offered;
+            out.push_str(&format!(", offered {}|{}", theirs.values().sum::<i32>(), ours.values().sum::<i32>()));
+        }
+        out
+    }
+
     /// Test-only empty inventory model for unit tests without a synthetic player plugin.
     #[cfg(test)]
     pub(crate) fn empty_inventory() -> MenuModel {

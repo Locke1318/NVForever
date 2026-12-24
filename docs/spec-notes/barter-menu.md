@@ -215,8 +215,26 @@ screen's height):
   on the row (barter: chooses one unit for the trade, or takes it back; container: takes
   or stores one), Shift and a click the whole stack [design: the original asks how many
   with its quantity menu, not built]. The keys are listed in `menu.rs`'s notes: the
-  hints' letters (A, X, R, E) as the screenshots show them, Esc and Tab to leave,
+  hints' letters (A, X, R, E) as the screenshots show them, Tab to leave too,
   `[` and `]` for the categories [design].
+- **Esc over the menus** (#8995) [design: owner request; what the original does is not
+  checked, observer check `docs/handoff/observer-checks/8995-menu-esc-pause.md`]. Esc (a
+  controller's Start) in the container or barter menu opens the pause menu over it, as in
+  the Pip-Boy (pipboy.md §6). The menu stays open under it as it was: the list with the
+  keys, each list's selected row and scroll, a "How many?" prompt with its amount, a
+  barter's items put up. Continue (or Esc on the pause menu's main page) goes back to it.
+  E (container) and X (barter) close the menus, and so do Tab and a controller's B, which
+  presses Esc in every menu: B is the controller's back button, Start its pause [design].
+  "How many?" is cancelled by E or B, no longer Esc. A barter over a conversation: the
+  pause menu opens over both, as over a conversation alone, and Continue goes back to the
+  barter with the conversation waiting under it. While the pause menu is open the menus'
+  keys, pointer and tiles take nothing. Save works from it, except over a conversation
+  (refused as in any conversation): the save has the world as it is, a barter's put-up
+  items not traded (the trade is the menu's alone until Accept) and no menu open; Continue
+  finds the trade as it was left. A load or the main menu closes the menu
+  (`nvf_play::pause::OverMenu`). Logged: `pause menu: open over the container|barter
+  menu, <where>` and `pause menu: back to the container|barter menu, <where>`, `<where>`
+  as `MenuModel::at` writes it (`"Refrigerator" container list, rows 2|0, first 0|0`).
 - The item's picture and its figures: the Pip-Boy ITEMS page's (pipboy.md §4–§5,
   `nvf_play::pipboy::items::info_of` and `tiles_in`, the same `item_stats_display.xml`)
   laid out in this menu's 530 × 120: DAM (weapons) or DT (armour), DPS over it, STR over
@@ -452,7 +470,9 @@ What NVForever does (`engine/nvf-play/src/menu/model.rs` `Quantity`, `look.rs`
 `spawn_quantity`): the prompt opens at the whole stack, goes from 1 to the stack, Ok does
 what asked with that many, Cancel (or closing) does nothing and leaves the menu open. Keys:
 Left/Right and the wheel ±1, Page Up/Down ±10, Home/End 1 and the stack, A/Enter/Space
-Ok, E/Esc Cancel [documented: A) and E); the rest ours]. While it is open the menu and the
+Ok, E/Esc Cancel [documented: A) and E); the rest ours]; over the container and barter
+menus Esc opens the pause menu over the prompt instead, and E or a controller's B cancel it
+(#8995, §5). While it is open the menu and the
 Pip-Boy take no other key. Shift (whole stack) and Shift + right click on the
 Pip-Boy's ITEMS page (drop the stack) still move the
 stack without asking [design]. Over the Pip-Boy the prompt is drawn centred on the window

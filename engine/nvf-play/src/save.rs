@@ -736,22 +736,42 @@ pub fn not_now(world: &World) -> Option<String> {
         Some(PlayState::Loading) => Mode::Loading,
     };
     let paused = world.get_resource::<crate::pause::Paused>().is_some_and(|p| p.0);
-    // The Pip-Boy waiting under the pause menu (#8986, `crate::pause::OverPipBoy`) is no menu
-    // that holds a save up: the save keeps no open menu and a load closes it.
-    let over_pipboy = paused && world.get_resource::<crate::pause::OverPipBoy>().is_some_and(|o| *o != crate::pause::OverPipBoy::No);
+    // The Pip-Boy, the container or the barter menu waiting under the pause menu (#8986,
+    // #8995, `crate::pause::OverMenu`) is no menu that holds a save up: the save keeps no open
+    // menu ([`under_pause`]) and a load closes it. A barter's trade is put together in the
+    // menu alone (`crate::menu::model::Trade`), so the save has the world without it, as if
+    // it were never put up [design]; Continue finds it as it was left. A barter over a
+    // conversation is still refused, as the conversation is.
+    let over = under_pause(world);
     let facts = Facts {
         loading_screen: world.resource::<crate::loading::Loading>().active(),
         crossing: world.get_resource::<crate::seamless::Staged>().is_some_and(|s| s.crossing()),
         dead: player_dead(world),
         saves_disabled: rt.game.saves_disabled(),
         dialogue: rt.game.dialogue.is_some(),
-        script_menu: rt.game.menu.is_some_and(|m| !(over_pipboy && fnv_game::game::menus::is_pipboy(m))) || rt.game.message_box.as_ref().is_some_and(|b| b.waiting()),
+        script_menu: rt.game.menu.is_some_and(|m| !over.holds(m)) || rt.game.message_box.as_ref().is_some_and(|b| b.waiting()),
         mode,
         paused,
         console: world.get_resource::<crate::console::Console>().is_some_and(|c| c.open),
-        menu: !over_pipboy && world.get_resource::<crate::menu::ActiveMenu>().is_some_and(|m| m.0.is_some()),
+        menu: over == crate::pause::OverMenu::No && world.get_resource::<crate::menu::ActiveMenu>().is_some_and(|m| m.0.is_some()),
     };
     refusal(facts, world.contains_resource::<LeaveSave>())
+}
+
+/// The menu waiting under the open pause menu (`crate::pause::OverMenu`), `No` when the
+/// pause menu is not open.
+fn under_pause(world: &World) -> crate::pause::OverMenu {
+    let paused = world.get_resource::<crate::pause::Paused>().is_some_and(|p| p.0);
+    world.get_resource::<crate::pause::OverMenu>().copied().filter(|_| paused).unwrap_or_default()
+}
+
+/// The save written from the pause menu opened over a menu keeps no open menu: the scripts'
+/// open menu is that one's (`MenuMode`), and the save is loaded with it closed (#8995;
+/// the Pip-Boy's too, #8986) [design].
+pub(crate) fn leave_out_menu_under_pause(game: &mut fnv_game::game::GameSnapshot, over: crate::pause::OverMenu) {
+    if game.menu.is_some_and(|m| over.holds(m)) {
+        game.menu = None;
+    }
 }
 
 fn write_saves(world: &mut World) {
@@ -903,6 +923,7 @@ fn save_now(world: &mut World, r: &SaveRequest) -> Result<(), String> {
     } else {
         take(world, None)
     }?;
+    leave_out_menu_under_pause(&mut game, under_pause(world));
     // Test aid: this save reads as one from a later version (smoke `save-refused-load`).
     if std::env::var("NVF_PLAY_TEST_SAVE_UNKNOWN_FORMAT").is_ok_and(|n| n == name) {
         game.format = "fnv.game.state/2".into();
