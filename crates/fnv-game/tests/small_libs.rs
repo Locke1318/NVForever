@@ -695,6 +695,10 @@ fn objective_links_are_nested_paths_while_alt_is_a_flat_marker_list() {
     assert_eq!(found(&mut g), n(0.0), "nor is a destroyed one");
     g.extra.entry(FormId(0x900)).or_default().destroyed = false;
     assert_eq!(found(&mut g), n(1.0));
+    // An open objective with no target of its own, lower than the one that has them, hides nothing.
+    g.quests.get_mut(&FormId(QUEST)).unwrap().objectives.insert(5, ObjectiveState { displayed:true, completed:false });
+    assert_eq!(found(&mut g), n(1.0), "a lower open objective without targets leaves the others' targets in the list");
+    g.quests.get_mut(&FormId(QUEST)).unwrap().objectives.remove(&5);
     g.world.lock(FormId(0x900), Some(50)).unwrap();
     assert_eq!(found(&mut g), n(1.0), "a locked door is taken when there is no other way");
     g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(OUTSIDE));

@@ -8,7 +8,12 @@ use fnv_sim::FormId;
 pub use fnv_game::ext_state::nvse_other::OtherState;
 
 /// xNVSE's outer list contains one path array per current objective target; each
-/// path ends with the target (GECK wiki GetCurrentQuestObjectiveTeleportLinks).
+/// path ends with the target (GECK wiki GetCurrentQuestObjectiveTeleportLinks). The targets
+/// are those of every displayed, uncompleted objective of the active quest, not only of the
+/// lowest-indexed one that GetCurrentObjective answers [hypothesis: the game marks the
+/// targets of all open objectives; observed 2026-12-24 on a quest with two open objectives,
+/// the lower with no target, the list was empty and a script that follows the active quest
+/// (JVO) found nothing to mark].
 /// SUP's Alt interface instead returns the first visible marker of each path.
 ///
 /// The targets share one search of the door graph from the player's place
@@ -22,13 +27,13 @@ pub(crate) fn objective_teleport_links(g: &mut Game, flat: bool) -> XVal {
     use fnv_game::quest_targets::{DoorGraph, Place};
     let mut paths = Vec::new();
     if let Some(quest) = g.ui.active_quest {
-        let current = g.quests.get(&quest).and_then(|s| s.objectives.iter()
-            .find(|(_, o)| o.displayed && !o.completed).map(|(&i, _)| i));
+        let open: Vec<i32> = g.quests.get(&quest).map(|s| s.objectives.iter()
+            .filter(|(_, o)| o.displayed && !o.completed).map(|(&i, _)| i).collect()).unwrap_or_default();
         let here = g.cell_of(FormId::PLAYER_REF).map(|c| Place::of_cell(g.world.placed, c));
-        if let (Some(current), Some(here)) = (current, here) {
+        if let (false, Some(here)) = (open.is_empty(), here) {
             let targets = g.check_quest_targets(quest);
             let destroyed = g.destroyed_refs();
-            let wanted: Vec<(FormId, Place, bool)> = targets.into_iter().filter(|t| t.objective == current && t.shown)
+            let wanted: Vec<(FormId, Place, bool)> = targets.into_iter().filter(|t| open.contains(&t.objective) && t.shown)
                 .filter_map(|t| Some((t.target, Place::of_cell(g.world.placed, g.cell_of(t.target)?), t.ignores_locks)))
                 .collect();
             let other = &mut g.other;
