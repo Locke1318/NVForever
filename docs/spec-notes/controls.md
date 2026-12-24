@@ -183,8 +183,8 @@ straight uphill then.
 
 **Recommendation: leave the margin as it is** (the owner decides; nothing was changed). The
 camera behaves as the original's: in along its line, never in the ground, never at the player's
-head. What is left is 2 to 6 units, about a twentieth of the camera's distance, against one run
-of the original. A wider margin, square to the surface, would bring the camera nearer to the
+head. What is left is 2 to 6 units in the gap, 6 at the nearest and about 9 with the view level
+(where ours keeps more of its distance), of 126, against one run of the original. A wider margin, square to the surface, would bring the camera nearer to the
 player along every wall and low ceiling it meets at a slant, and nothing in the original was
 measured there.
 
