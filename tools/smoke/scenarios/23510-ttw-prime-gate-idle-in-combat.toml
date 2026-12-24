@@ -1,0 +1,16 @@
+[[scenario]]
+name = "ttw-prime-gate-idle-in-combat"
+source = "#8288: at the fourth gate of Liberty Prime's march the idle LPpylonShake (0x0008F7BD) is asked for as his package 0x0A078828 ends, while he is still in combat; that combat breaks no such idle off any more [hypothesis: observer check 8288-package-end-idle-in-combat]"
+note = "Needs Tale of Two Wastelands' masters in the Data folder (skipped otherwise). MQ11LDPrimeREF (0x0A05FD25), enabled with its enable parent 0x0A05FD27, is put 600 units from the gate's marker MarkerMQ11PylonFinal (0x0A09AC8E), set on the player (1,200 units from the marker, god mode, so the fight lasts), then given the package. Written without a run. No PackageEnd line: he does not finish the package in this set-up, which says nothing of the idle. 'breaks out of its idle to walk' is not forbidden: that is #9680's part"
+areas = ["animation", "packages", "combat"]
+paths = ["engine/nvforever/src/idles.rs"]
+data_files = ["Fallout3.esm", "BrokenSteel.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "3:enable:0x0A05FD27,6:moveto:0x0A05FD25:0x0A09AC8E:0:-600:0,9:combat:0x0A05FD25:player,12:call:0x0A05FD25:AddScriptPackage:0x0A078828" }
+args = ["--plugins", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "ClassicPack.esm", "MercenaryPack.esm", "TribalPack.esm", "CaravanPack.esm", "Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "YUPTTW.esm", "--world", "Wasteland", "--pos", "54000,-65000,11000", "--play", "--no-voice", "--no-messages", "--npc-packages", "0A05FD25"]
+run_seconds = 60
+timeout = 900
+order = [[
+  { re = 'alert: .*0A05FD25.* → Combat', label = "Prime fights the player" },
+  { re = 'idle: .* plays LPpylonShake .*\(PackageEnd\), its legs held', label = "his package's end idle starts" },
+]]
+forbid = [{ re = 'idle hold: .*0A05FD25\) breaks out of its idle for combat', label = "the fight breaks the idle off" }]
