@@ -1135,8 +1135,8 @@ tile in the file holds it), the button's alternating names, the line of an empty
 settings `sKarmicTitle…`, `sStatsGeneral`, `sPCMenuHintR` or the pad's own names; NVForever's own
 "Reputation", the "(n)" of a rank; figures, and the "--" of §5.1.1. From the model and no data file,
 as on the hand-built page: the 43 statistics' names (`misc_stats::NAMES`) [documented: GECK wiki
-GetPCMiscStat, a script function's argument], reputation titles (`reputation::TITLES`) [documented:
-GECK wiki GetReputationThreshold, and the Fallout wiki's table], the alignment's words spelled from
+GetPCMiscStat, a script function's argument], reputation titles (`reputation::TITLES`)
+[design: NVForever's own words, #2982], the alignment's words spelled from
 the globals' Editor IDs (`model::karma_alignment`) [hypothesis], "(+)" and "(-)"
 (`model::modified_mark`, §5.1.1). They stay until the maintainer settles the words or a setting is
 found for them.

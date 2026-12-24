@@ -15,8 +15,8 @@ pub const INTRO_KEY: &str = "sIntroMovie";
 /// The quest a new game starts when nothing else is set.
 ///
 /// FormID `00102037`, editor ID `VCG00`, named "Welcome To Fabulous New Vegas".
-/// [documented: Fallout Wiki, Fallout: New Vegas quest IDs, the `00102037` row and the
-/// VCG00 stage table]
+/// [observed: `fnvtool script decompile --form 00102037` gives VCG00's stage scripts;
+/// hypothesis: the name, to confirm with `fnvtool esm decode`]
 /// [documented: GECK Wiki, INI Settings, `SCharGenQuest` default `00102037`]
 /// [documented: `Fallout_default.ini` in the player's game folder,
 /// `SCharGenQuest=00102037`]

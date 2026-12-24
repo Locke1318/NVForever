@@ -2869,7 +2869,7 @@ already talking takes over at once, same topic or another; nothing is queued or 
      favour of the setting's description: fSneakCombatMod applies to a detector in
      Combat against actors outside its combat target list, giving 0.8 at defaults;
      its own targets retain 1 + fSneakAlertMod = 1.2. The wiki formula's IsCombatTarget
-     reading and the Fallout Wiki's 0.8 / 1.2 table are reversed (§2.1).
+     reading is reversed (§2.1).
 
      [observed: captures run15b_t1 and run15b_t2, 2026-11-15] `SetRestrained 1` on a
      combatant ended combat (IsInCombat 0 from the next sample), as `tcai` did.
