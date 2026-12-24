@@ -318,7 +318,9 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   weapons); 63 of them have no sequence. The world renderer plays a placed object's
   `Idle` sequence in a loop from load [hypothesis: consistent with waving flags and
   circling vultures in game] and draws skinned shapes without a sequence in their bind
-  pose. Morph controllers are not evaluated yet.
+  pose, except on a reference posed from its `XRGD` (dead-on-spawn.md §5), whose skinned
+  shapes are skinned once from the posed bone nodes by the skin rule above (gory corpse
+  parts, teddy bears, mops; issue #8961) [design]. Morph controllers are not evaluated yet.
 
   Windmills name their only sequence `SpecialIdle` [observed]:
   `clutter\farm\windmill*.nif` (looping 17.3 s or 20 s: the blades rock by up to

@@ -2283,7 +2283,7 @@ pub(crate) fn build_mesh(data: &Struct) -> Result<Option<(Mesh, usize, StoredArr
 }
 
 /// Per-vertex joint indices and normalised weights (four influences per vertex).
-type SkinWeights = (Vec<[u16; 4]>, Vec<[f32; 4]>);
+pub(crate) type SkinWeights = (Vec<[u16; 4]>, Vec<[f32; 4]>);
 
 /// Joint indices and weights per vertex from NiSkinData (top four influences) — desktop path.
 #[cfg(not(target_os = "android"))]
@@ -2388,6 +2388,11 @@ pub(crate) struct Skin {
 }
 
 impl Skin {
+    /// Per vertex, the joint indices (into `bones`) and their weights.
+    pub(crate) fn weights(&self) -> &SkinWeights {
+        &self.weights
+    }
+
     /// Add the joint attributes to `mesh`.
     pub(crate) fn insert_into(self, mesh: &mut Mesh) -> Vec<Mat4> {
         let (ji, jw) = self.weights;
