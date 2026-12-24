@@ -222,7 +222,7 @@ clicks headless.
 
 ## 7. Opt-in Native MCM mode [design]
 
-Following the maintainer decision on #8811 (2026-12-20), NVForever plans an opt-in **Native
+Following the maintainer decision on #8811 (2026-12-20), NVForever provides an opt-in **Native
 MCM** (#8809). NVForever's default behavior remains running MCM's own files and scripts
 through `StartMenu` (`tiles::mods`) unchanged.
 

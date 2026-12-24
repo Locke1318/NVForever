@@ -493,6 +493,14 @@ pub struct NativeMcmState {
     pub last_session: Option<(u64, u64)>,
 }
 
+/// Filter installed code mods down to those that are currently enabled, grant `"config"`,
+/// and declare at least one config key [design].
+fn configurable_codemods(launch: &Launch) -> impl Iterator<Item = (&str, &fnv_codemod::Package)> {
+    launch.packages().filter(|(id, _)| {
+        launch.can_configure(id) && launch.schema(id).is_some_and(|s| !s.keys.is_empty())
+    })
+}
+
 impl NativeMcmState {
     /// Reset all discovery, selection, scroll, cached INI, and transient modal state on
     /// runtime replacement or new-game / save-load transitions [design].
@@ -614,7 +622,7 @@ impl NativeMcmState {
             });
         }
         if let Some(launch) = launch {
-            for (id, pkg) in launch.packages() {
+            for (id, pkg) in configurable_codemods(launch) {
                 list.push(ModSource::CodeMod {
                     id: id.to_owned(),
                     name: pkg.manifest.name.clone(),
@@ -885,6 +893,9 @@ pub(super) fn activate_selected_option(
         }
         Some(ModSource::CodeMod { id, .. }) => {
             let Some(launch) = launch else { return };
+            if !launch.can_configure(&id) {
+                return;
+            }
             let Some(schema) = launch.schema(&id) else { return };
             let Some((key, setting)) = schema.keys.iter().nth(state.selected_option) else {
                 return;
@@ -1222,32 +1233,21 @@ pub(super) fn draw(
 }
 
 fn draw_scale_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, scale: &ScaleDraft) {
-    let width = lb.width.min(540.0);
-    let left = lb.left + (lb.width - width) / 2.0;
-    let height = 210.0 + f32::from(scale.scales.saturating_sub(1)) * 46.0;
-    let top = (page_h() - height) / 2.0;
-    let (border, _) = highlight_colors();
-    root.spawn((
-        Node {
-            border: UiRect::all(u(LINE)),
-            ..from_middle(left, top, width, height)
-        },
-        BackgroundColor(Color::BLACK.with_alpha(0.92)),
-        BorderColor::all(border),
-        bevy::ui::FocusPolicy::Block,
-        GlobalZIndex(114),
-    ))
-    .with_children(|box_root| {
-        sm_text(box_root, &f.title, &scale.title, 18.0, 42.0, color(Shade::Bright));
-        for i in 0..usize::from(scale.scales.clamp(1, 3)) {
-            let y = 66.0 + i as f32 * 44.0;
+    let hint = if scale.has_default() {
+        tr("Left/Right: Adjust   Enter: Accept   R: Default   Esc: Cancel")
+    } else {
+        tr("Left/Right: Adjust   Enter: Accept   Esc: Cancel")
+    };
+    let count = usize::from(scale.scales.clamp(1, 3));
+    let val_lines: Vec<String> = (0..count)
+        .map(|i| {
             let dec = usize::from(scale.decimals[i]);
             let label = if scale.labels[i].is_empty() {
                 tr("Value")
             } else {
                 scale.labels[i].as_str()
             };
-            let val_str = format!(
+            format!(
                 "{}: {:.*} {}  [{:.*} .. {:.*}]",
                 label,
                 dec,
@@ -1257,16 +1257,42 @@ fn draw_scale_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, sca
                 scale.mins[i],
                 dec,
                 scale.maxs[i],
-            );
+            )
+        })
+        .collect();
+    let max_val_w = val_lines
+        .iter()
+        .map(|s| f.entry.font.width(s))
+        .fold(0.0_f32, f32::max);
+    let needed_w = (f.small.font.width(hint) + 36.0)
+        .max(f.title.font.width(&scale.title) + 36.0)
+        .max(max_val_w + 36.0);
+    let width = 540.0_f32.max(needed_w).min(lb.width);
+    let left = lb.left + (lb.width - width) / 2.0;
+    let height = 210.0 + f32::from(scale.scales.saturating_sub(1)) * 46.0;
+    let top = (page_h() - height) / 2.0;
+    let (border, _) = highlight_colors();
+    root.spawn((
+        Node {
+            border: UiRect::all(u(LINE)),
+            ..from_middle(left, top, width, height)
+        },
+        BackgroundColor(Color::BLACK),
+        BorderColor::all(border),
+        bevy::ui::FocusPolicy::Block,
+        GlobalZIndex(114),
+    ))
+    .with_children(|box_root| {
+        let title_clipped = fit_text(|t| f.title.font.width(t), &scale.title, width - 36.0);
+        sm_text(box_root, &f.title, &title_clipped, 18.0, 42.0, color(Shade::Bright));
+        for (i, val_str) in val_lines.iter().enumerate() {
+            let y = 66.0 + i as f32 * 44.0;
             let shade = if i == scale.active_slider { Shade::Bright } else { Shade::Dim };
-            sm_text(box_root, &f.entry, &val_str, 18.0, y + 26.0, color(shade));
+            let val_clipped = fit_text(|t| f.entry.font.width(t), val_str, width - 36.0);
+            sm_text(box_root, &f.entry, &val_clipped, 18.0, y + 26.0, color(shade));
         }
-        let hint = if scale.has_default() {
-            tr("Left/Right: Adjust   Enter: Accept   R: Default   Esc: Cancel")
-        } else {
-            tr("Left/Right: Adjust   Enter: Accept   Esc: Cancel")
-        };
-        sm_text(box_root, &f.small, hint, 18.0, height - 20.0, color(Shade::Dim));
+        let hint_clipped = fit_text(|t| f.small.font.width(t), hint, width - 36.0);
+        sm_text(box_root, &f.small, &hint_clipped, 18.0, height - 20.0, color(Shade::Dim));
     });
 }
 
@@ -1283,13 +1309,14 @@ fn draw_list_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, list
             border: UiRect::all(u(LINE)),
             ..from_middle(left, top, width, height)
         },
-        BackgroundColor(Color::BLACK.with_alpha(0.92)),
+        BackgroundColor(Color::BLACK),
         BorderColor::all(border),
         bevy::ui::FocusPolicy::Block,
         GlobalZIndex(114),
     ))
     .with_children(|box_root| {
-        sm_text(box_root, &f.title, &list.title, 18.0, 40.0, color(Shade::Bright));
+        let title_clipped = fit_text(|t| f.title.font.width(t), &list.title, width - 36.0);
+        sm_text(box_root, &f.title, &title_clipped, 18.0, 40.0, color(Shade::Bright));
         for (vis_idx, (i, (_, text, enabled))) in list
             .items
             .iter()
@@ -1317,7 +1344,8 @@ fn draw_list_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, list
                     ),
                 ))
                 .with_children(|r| {
-                    sm_text(r, &f.entry, text, 10.0, BASE, color(shade));
+                    let fitted = fit_text(|t| f.entry.font.width(t), text, (width - 48.0).max(1.0));
+                    sm_text(r, &f.entry, &fitted, 10.0, BASE, color(shade));
                 });
         }
     });
@@ -1334,20 +1362,22 @@ fn draw_text_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox, draf
             border: UiRect::all(u(LINE)),
             ..from_middle(left, top, width, height)
         },
-        BackgroundColor(Color::BLACK.with_alpha(0.92)),
+        BackgroundColor(Color::BLACK),
         BorderColor::all(border),
         bevy::ui::FocusPolicy::Block,
         GlobalZIndex(114),
     ))
     .with_children(|box_root| {
-        sm_text(box_root, &f.title, &draft.title, 18.0, 42.0, color(Shade::Bright));
+        let title_clipped = fit_text(|t| f.title.font.width(t), &draft.title, width - 36.0);
+        sm_text(box_root, &f.title, &title_clipped, 18.0, 42.0, color(Shade::Bright));
         let shown = format!("{}|", draft.value);
         let clipped = fit_text(|t| f.entry.font.width(t), &shown, width - 36.0);
         sm_text(box_root, &f.entry, &clipped, 18.0, 104.0, color(Shade::Bright));
+        let hint = fit_text(|t| f.small.font.width(t), tr("Enter: Save   Esc: Cancel"), width - 36.0);
         sm_text(
             box_root,
             &f.small,
-            tr("Enter: Save   Esc: Cancel"),
+            &hint,
             18.0,
             height - 20.0,
             color(Shade::Dim),
@@ -1366,14 +1396,16 @@ fn draw_keybind_modal(root: &mut ChildSpawnerCommands, f: &Faces, lb: ListBox) {
             border: UiRect::all(u(LINE)),
             ..from_middle(left, top, width, height)
         },
-        BackgroundColor(Color::BLACK.with_alpha(0.92)),
+        BackgroundColor(Color::BLACK),
         BorderColor::all(border),
         bevy::ui::FocusPolicy::Block,
         GlobalZIndex(114),
     ))
     .with_children(|box_root| {
-        sm_text(box_root, &f.title, tr("Press a control..."), 24.0, 62.0, color(Shade::Bright));
-        sm_text(box_root, &f.small, tr("Esc: Cancel"), 24.0, 108.0, color(Shade::Dim));
+        let title_clipped = fit_text(|t| f.title.font.width(t), tr("Press a control..."), width - 36.0);
+        let hint_clipped = fit_text(|t| f.small.font.width(t), tr("Esc: Cancel"), width - 36.0);
+        sm_text(box_root, &f.title, &title_clipped, 24.0, 62.0, color(Shade::Bright));
+        sm_text(box_root, &f.small, &hint_clipped, 24.0, 108.0, color(Shade::Dim));
     });
 }
 
@@ -1453,7 +1485,9 @@ pub(super) fn sync_native_mcm(
             .as_deref()
             .and_then(|s| s.rt.as_ref())
             .is_some_and(|rt| fnv_game::mcm_shim::has_registered_legacy_mods(&rt.game));
-        let has_codemods = launch.as_deref().is_some_and(|l| l.packages().next().is_some());
+        let has_codemods = launch
+            .as_deref()
+            .is_some_and(|l| configurable_codemods(l).next().is_some());
         let has_legacy_tiles = legacy_avail.as_deref().is_some_and(|a| a.0);
         mods_entry.0 = has_legacy || !state.json_mods.is_empty() || has_codemods || has_legacy_tiles;
         return;
@@ -1477,7 +1511,7 @@ pub(super) fn sync_native_mcm(
             state.mods.len(),
             state.legacy_snapshot.mods.len(),
             state.json_mods.len(),
-            launch.as_deref().map_or(0, |l| l.packages().count()),
+            launch.as_deref().map_or(0, |l| configurable_codemods(l).count()),
         );
     }
 
@@ -2287,8 +2321,10 @@ mod tests {
         // M3: ModsEntry turns true for WASM-only, clears back to false when removed, and stays untouched when disabled.
         let tmp = tempfile::tempdir().unwrap();
         let home = fnv_install::EngineHome::new(tmp.path());
-        installed(&home, "wasm-only", &["config"], &[]);
-        let launch = discover(&home);
+        let folder = installed(&home, "wasm-only", &["config"], &[]);
+        std::fs::write(folder.join("config.toml"), "[val]\ntype = \"int\"\ndefault = 1\n").unwrap();
+        let mut launch = discover(&home);
+        launch.set_enabled("wasm-only", Some("config")).unwrap();
 
         let mut app = App::new();
         app.insert_resource(NativeMcmConfig { enabled: true, data_dir: Some(tmp.path().to_path_buf()), config_dir: None, allow_home_writes: false })
@@ -3771,6 +3807,184 @@ step = 5
                 &capp.world().resource::<Launch>().schema("slider-wasm").unwrap().keys["gain"],
             ),
             "50"
+        );
+    }
+
+    #[test]
+    fn rebuild_mod_list_excludes_non_configurable_codemods() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = fnv_install::EngineHome::new(tmp.path());
+
+        let disabled_dir = installed(&home, "disabled-mod", &["config"], &[]);
+        std::fs::write(disabled_dir.join("config.toml"), "[val]\ntype = \"int\"\ndefault = 1\n").unwrap();
+
+        let noconfig_dir = installed(&home, "no-config-perm", &[], &[]);
+        std::fs::write(noconfig_dir.join("config.toml"), "[val]\ntype = \"int\"\ndefault = 1\n").unwrap();
+
+        installed(&home, "empty-schema", &["config"], &[]);
+
+        let ok_dir = installed(&home, "enabled-cfg", &["config"], &[]);
+        std::fs::write(ok_dir.join("config.toml"), "[val]\ntype = \"int\"\ndefault = 1\n").unwrap();
+
+        let mut launch = discover(&home);
+        launch.set_enabled("no-config-perm", Some("")).unwrap();
+        launch.set_enabled("empty-schema", Some("config")).unwrap();
+        launch.set_enabled("enabled-cfg", Some("config")).unwrap();
+
+        let mut st = NativeMcmState::default();
+        st.rebuild_mod_list(Some(&launch));
+        let ids: Vec<&str> = st
+            .mods
+            .iter()
+            .filter_map(|m| match m {
+                ModSource::CodeMod { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec!["enabled-cfg"]);
+    }
+
+    #[test]
+    fn native_mcm_modals_are_opaque_and_scale_modal_fits_r_default_hint() {
+        let look = PauseLook::plain();
+        let lb = ListBox { left: -560.0, width: 920.0 };
+        let scale = ScaleDraft {
+            title: "Visibility Distance".into(),
+            multi: false,
+            scales: 1,
+            active_slider: 0,
+            labels: ["Visibility Distance".into(), String::new(), String::new()],
+            values: [25.0, 0.0, 0.0],
+            mins: [5.0, 0.0, 0.0],
+            maxs: [100.0, 0.0, 0.0],
+            increments: [1.0, 1.0, 1.0],
+            decimals: [0, 0, 0],
+            suffix: "m".into(),
+            json_target: None,
+            codemod_target: Some(CodeModScaleTarget {
+                id: "m".into(),
+                key: "k".into(),
+                is_int: true,
+            }),
+            default_value: Some(25.0),
+            awaiting_default: false,
+        };
+        let list = ListDraft {
+            title: "Style".into(),
+            items: vec![(0, "Default".into(), true)],
+            cursor: 0,
+            scroll: 0,
+            json_target: Some((0, 0, 0)),
+            codemod_target: None,
+        };
+        let text = TextDraft {
+            id: "m".into(),
+            key: "k".into(),
+            title: "Name".into(),
+            value: "hello".into(),
+        };
+
+        let check_modal = |name: &str,
+                           draw_fn: &dyn Fn(&mut ChildSpawnerCommands)|
+         -> Node {
+            let mut world = World::new();
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            {
+                let mut cmds = Commands::new(&mut queue, &world);
+                cmds.spawn(Node::default()).with_children(|r| draw_fn(r));
+            }
+            queue.apply(&mut world);
+            let mut q = world.query::<(
+                &Node,
+                &BackgroundColor,
+                &GlobalZIndex,
+                Option<&bevy::ui::FocusPolicy>,
+            )>();
+            let modals: Vec<_> = q
+                .iter(&world)
+                .filter(|(_, _, z, _)| z.0 == 114)
+                .map(|(n, bg, _, fp)| (n.clone(), *bg, fp.copied()))
+                .collect();
+            assert_eq!(modals.len(), 1, "{name} must spawn exactly one GlobalZIndex(114) modal panel");
+            let (node, bg, fp) = &modals[0];
+            assert_eq!(bg.0.alpha(), 1.0, "{name} modal background must be 100% opaque");
+            assert_eq!(bg.0, Color::BLACK, "{name} modal background must be Color::BLACK");
+            assert_eq!(
+                *fp,
+                Some(bevy::ui::FocusPolicy::Block),
+                "{name} modal panel must carry FocusPolicy::Block"
+            );
+            node.clone()
+        };
+
+        let scale_node = check_modal("scale", &|r| draw_scale_modal(r, &look.faces, lb, &scale));
+        let _ = check_modal("list", &|r| draw_list_modal(r, &look.faces, lb, &list));
+        let _ = check_modal("text", &|r| draw_text_modal(r, &look.faces, lb, &text));
+        let _ = check_modal("keybind", &|r| draw_keybind_modal(r, &look.faces, lb));
+
+        let scale_width = match scale_node.width {
+            Val::Px(px) => px,
+            Val::Vh(vh) => vh * page_h() / 100.0,
+            other => panic!("expected Px or Vh width on scale modal, got {other:?}"),
+        };
+        let hint_w = look
+            .faces
+            .small
+            .font
+            .width("Left/Right: Adjust   Enter: Accept   R: Default   Esc: Cancel");
+        assert!(
+            scale_width >= hint_w + 36.0 - 0.01,
+            "scale modal width {scale_width} must contain R: Default hint ({hint_w}) + 36px padding"
+        );
+    }
+
+    #[test]
+    fn draw_list_modal_fits_long_option_label() {
+        let look = PauseLook::plain();
+        let lb = ListBox { left: -560.0, width: 920.0 };
+        let modal_width = lb.width.min(480.0);
+        let max_label_w = (modal_width - 48.0).max(1.0);
+        let long_label = "Extremely long option label ".repeat(6);
+        assert!(long_label.len() > 100);
+        assert!(look.faces.entry.font.width(&long_label) > max_label_w);
+
+        let list = ListDraft {
+            title: "Style".into(),
+            items: vec![(0, long_label.clone(), true)],
+            cursor: 0,
+            scroll: 0,
+            json_target: Some((0, 0, 0)),
+            codemod_target: None,
+        };
+
+        let mut world = World::new();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        {
+            let mut cmds = Commands::new(&mut queue, &world);
+            cmds.spawn(Node::default()).with_children(|r| {
+                draw_list_modal(r, &look.faces, lb, &list);
+            });
+        }
+        queue.apply(&mut world);
+
+        let mut q = world.query::<&Text>();
+        let texts: Vec<String> = q.iter(&world).map(|t| t.0.clone()).collect();
+        let rendered = texts
+            .iter()
+            .find(|t| *t != "Style")
+            .expect("list modal must render the option label text");
+        let rendered_w = look.faces.entry.font.width(rendered);
+        assert!(
+            rendered.len() < long_label.len(),
+            "long list option label must be truncated, got {rendered:?}"
+        );
+        assert!(
+            rendered.ends_with('…') || rendered.ends_with("..."),
+            "truncated list option label must end with ellipsis, got {rendered:?}"
+        );
+        assert!(
+            rendered_w <= max_label_w + 0.01,
+            "rendered label width {rendered_w} must fit within {max_label_w}"
         );
     }
 }
