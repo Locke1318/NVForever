@@ -14,7 +14,7 @@ use bevy::ecs::change_detection::CheckChangeTicks;
 use bevy::prelude::*;
 
 /// The log directive for Bevy's warning per idle system, the only line of that module
-/// [observed: bevy_ecs 0.20.1 `system/system.rs`]. It stands before the `[Log]` levels, so
+/// [documented: bevy_ecs 0.20.1 `system/system.rs`]. It stands before the `[Log]` levels, so
 /// `bevy_ecs::system::system=warn` there brings the lines back.
 pub const LOG_DIRECTIVE: &str = "bevy_ecs::system::system=error";
 
