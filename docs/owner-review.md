@@ -1115,8 +1115,7 @@ the bullet and note the ruling in the spec it links to.
 
 - **An actor whose direct way is cut walks any distance round (#9535).** [design, #9535] In
   Tale of Two Wastelands a quest actor set out on 208,000 units for a place 10,800 away.
-  What cuts his direct way is a vertibird that stands there for part of the quest,
-  0x0A07FC3B [observed: fnvtool nav path, 2026-12-24]. Nothing refuses such a walk today;
+  What cuts his direct way is a vertibird that comes and goes, 0x0A07FC3B [observed: fnvtool nav path, 2026-12-24]. Nothing refuses such a walk today;
   the log now names what cuts the direct way. *Rule otherwise
   on:* where an obstacle that comes and goes, or a closed door, cuts a direct way at most a
   quarter as long, the actor goes up to it and waits there until it opens, then goes on. Its
