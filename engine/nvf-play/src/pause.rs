@@ -2613,7 +2613,11 @@ fn right_entry_look(p: &mut ChildSpawnerCommands, face: &Face, label: &str, node
                 let fill = if look == BoxLook::Outline { Color::NONE } else { fill };
                 bt.spawn((crate::menu_shapes::filling(), Pickable::IGNORE)).with_children(|c| crate::menu_shapes::framed(c, line, fill, LINE));
             }
-            crate::pad::set_hint(bt, face, label, bw - w - pad, crate::start_menu::entry_base(face), color(shade), glyphs);
+            // A label too long for its place is drawn smaller, not over what is left of it
+            // [design: "Umbenennen  R)" beside a save's picture, #9920].
+            let fit = ((bw - 2.0 * pad) / w.max(1.0)).min(1.0);
+            let _units = crate::interface::units_at(crate::interface::unit_scale() * fit);
+            crate::pad::set_hint(bt, face, label, (bw - pad) / fit - w, crate::start_menu::entry_base(face) / fit, color(shade), glyphs);
         });
     });
 }

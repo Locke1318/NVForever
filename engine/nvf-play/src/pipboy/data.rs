@@ -4764,7 +4764,7 @@ fn heading(p: &mut ChildSpawnerCommands, c: &mut Ctx, place: &str, when: &str) {
     c.line(p, x0, y0, LEAD_LINE, THICK, line);
     // The title, or in the screen menu nothing (the header stands there) and the line
     // runs on from the lead line (`frame::heading_title`).
-    let after = super::frame::heading_title(p, c, Page::Data.title()) - x0;
+    let after = super::frame::heading_title(p, c, Page::Data.title(), MAIN.width()) - x0;
     let from = if c.kit.screen { LEAD_LINE } else { LINE2.0.max(after) };
     c.line(p, x0 + from, y0, LINE2.0 + LINE2.1 - from, THICK, line);
     c.text(p, 2, place, x0 + PLACE_X, y0 + HEAD_TEXT_Y, Align::Right, bright);

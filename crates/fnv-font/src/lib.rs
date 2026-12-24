@@ -151,7 +151,8 @@ pub struct Font {
     /// The characters this run's code page has no code for, by character: a font drawn from a
     /// font file of its own (the menus' sharp letters, nvf-play's `vector_font`) measures them
     /// here, so a language the game's install was not made for still reads (Russian on an
-    /// English install); empty for the game's `.fnt` fonts, which draw such a character as `?`.
+    /// English install); empty for the game's `.fnt` fonts, whose missing letters are
+    /// the engine's outline fonts' ([`Font::outline_char`]), else `?`.
     pub extra: std::collections::HashMap<char, Glyph>,
 }
 
@@ -379,6 +380,11 @@ pub fn is_cjk(c: char) -> bool {
     )
 }
 
+/// [`is_cjk`], or the punctuation and symbols CJK text uses outside those blocks.
+pub fn is_cjk_text(c: char) -> bool {
+    is_cjk(c) || matches!(c, '‘' | '’' | '“' | '”' | '…' | '—' | '–' | '·' | '★' | '☆')
+}
+
 fn is_hangul(c: char) -> bool {
     matches!(
         c as u32,
@@ -453,7 +459,8 @@ fn word_runs(word: &str, wrap: bool) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The engine provides the live CJK gate and the runtime metrics. Standalone layout
+/// The engine provides the live CJK gate and the runtime metrics (of every outline glyph,
+/// [`Font::outline_char`]). Standalone layout
 /// keeps legacy wrapping and measures unsupported characters as a question mark.
 struct CjkProvider {
     enabled: fn() -> bool,
@@ -506,18 +513,49 @@ impl Font {
 
     /// Whether the face needs the runtime outline fallback for this character.
     pub fn needs_cjk_fallback(&self, c: char) -> bool {
-        // CJK text also uses punctuation and symbols outside the CJK blocks.
         // Keep any glyph already supplied by the primary face.
-        (is_cjk(c) || matches!(c, '‘' | '’' | '“' | '”' | '…' | '—' | '–' | '·' | '★' | '☆'))
-            && self.native_glyph(c).is_none()
+        is_cjk_text(c) && self.native_glyph(c).is_none()
     }
 
-    pub fn cjk_glyph(&self, c: char) -> Option<Glyph> {
-        let provider = CJK_PROVIDER.get()?;
-        if !self.needs_cjk_fallback(c) || !(provider.enabled)() {
+    /// The character the engine's outline fonts draw in place of `c`, when the face has
+    /// no picture for it (fonts.md §2.3): a CJK character while that fallback is on, any other
+    /// character the code page has no code for, or a letter whose code the game's font leaves
+    /// empty (`ã`, `õ`, `œ`). A capital in a font of capitals only. `None`: the face's own glyph.
+    pub fn outline_char(&self, c: char) -> Option<char> {
+        if c.is_ascii() || c.is_whitespace() || c.is_control() {
             return None;
         }
-        (provider.metrics)(c, self.size)
+        if self.needs_cjk_fallback(c) && cjk_enabled() {
+            return Some(c);
+        }
+        if is_cjk(c) {
+            return None;
+        }
+        let caps_only = c.is_lowercase() && self.caps_only();
+        let c = self.resolve_display_char(caps_only, c);
+        let missing = match self.native_glyph(c) {
+            // A font with no texture is measured only: its empty glyphs say nothing.
+            Some(g) => c.is_alphabetic() && !g.drawn() && !self.texture.is_empty(),
+            None => true,
+        };
+        let mut upper = c.to_uppercase();
+        missing.then(|| match (upper.next(), upper.next()) {
+            (Some(up), None) if caps_only => up,
+            _ => c,
+        })
+    }
+
+    /// [`Font::outline_char`] of a placed character: none while its slot has a picture.
+    pub fn placed_outline(&self, placed: &Placed) -> Option<char> {
+        let own = placed.code != b'?' && self.glyph(placed.code).drawn();
+        if own { None } else { self.outline_char(placed.ch) }
+    }
+
+    /// The outline fonts' glyph for a character the face has no picture for
+    /// ([`Font::outline_char`]); `None` when they have none either.
+    pub fn outline_glyph(&self, c: char) -> Option<Glyph> {
+        let c = self.outline_char(c)?;
+        (CJK_PROVIDER.get()?.metrics)(c, self.size)
     }
 
     /// Whether ASCII capitals `A..=Z` have pictures while lowercase `a..=z` are all empty
@@ -547,20 +585,20 @@ impl Font {
 
     fn glyph_of_in(&self, caps_only: bool, c: char) -> Glyph {
         let resolved = self.resolve_display_char(caps_only, c);
-        self.native_glyph(resolved)
-            .copied()
-            .or_else(|| self.cjk_glyph(c))
+        self.outline_glyph(c)
+            .or_else(|| self.native_glyph(resolved).copied())
             .unwrap_or(*self.glyph(b'?'))
     }
 
-    /// The primary glyph, a runtime CJK glyph, or `?`.
+    /// The primary glyph, a runtime outline glyph, or `?`.
     pub fn glyph_of(&self, c: char) -> Glyph {
         self.glyph_of_in(c.is_lowercase() && self.caps_only(), c)
     }
 
-    /// The bitmap slot drawn for a placed character, or its runtime CJK glyph.
+    /// The bitmap slot drawn for a placed character, or its runtime outline glyph.
     pub fn bitmap_glyph(&self, placed: &Placed) -> Glyph {
-        self.cjk_glyph(placed.ch)
+        self.placed_outline(placed)
+            .and_then(|_| self.outline_glyph(placed.ch))
             .unwrap_or(*self.glyph(placed.code))
     }
 
@@ -739,6 +777,33 @@ mod tests {
         let line = &f.lines("a\u{30000}a", Some(12.0))[0];
         assert_eq!((line.text().as_str(), line.width, line.glyphs[2].x), ("a\u{30000}a", 33.0, 22.0));
         assert_eq!(f.bitmap_glyph(&line.glyphs[1]), *f.glyph(b'?'));
+    }
+
+    #[test]
+    fn the_letters_a_face_has_no_picture_for_are_the_outline_fonts() {
+        let mut bytes = file();
+        // The game's fonts have é and no ã; … is no letter and stays the font's.
+        let at = HEADER + NAME_ROOM + 0xE9 * GLYPH;
+        for (k, v) in [(9, 10.0f32), (10, 26.0)] {
+            bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let mut f = Font::parse(&bytes).unwrap();
+        for c in ['a', '?', ' ', 'é', '…', '中', '\u{a0}'] {
+            assert_eq!(f.outline_char(c), None, "{c:?}");
+        }
+        for c in ['ã', 'œ', 'Ж', 'я', '№'] {
+            assert_eq!(f.outline_char(c), Some(c));
+        }
+        // A font of capitals draws a missing letter as a capital too.
+        for code in b'a'..=b'z' {
+            f.glyphs[usize::from(code)] = Glyph::default();
+        }
+        assert_eq!((f.outline_char('я'), f.outline_char('Я')), (Some('Я'), Some('Я')));
+        // Metrics alone (the sharp font, a stand-in) hold no pictures to miss.
+        f.texture.clear();
+        assert_eq!(f.outline_char('ã'), None);
+        f.extra.insert('Ж', Glyph::default());
+        assert_eq!(f.outline_char('Ж'), None);
     }
 
     #[test]

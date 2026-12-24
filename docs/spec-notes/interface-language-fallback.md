@@ -12,6 +12,12 @@ How the labels NVForever writes where no plugin has a text follow the Language r
   change of language; copies and measures follow as after any write. A trait a script or
   another plugin's text wrote is left alone. `Ui::shorten_label` puts an engine's shorter word
   in a narrow card and leaves the trait a label.
+- **Letters** [design, #9920]: a word is shown in the chosen language only when every letter of
+  it has a font to be drawn with; else it is the English word (`words::set_undrawn`, kept by
+  `nvf_play::cjk_font::check_words`). Letters outside CJK have the built-in sharp font behind the
+  game's (fonts.md §2.3), so only Korean and Chinese can wait: until the system's font is read,
+  or for good on a machine with none. The Language row lists those two by their English names
+  until then.
 - **Scripts** [design]: `GetStringSetting` of such a setting reads the same text as the menu.
   A localized install's own setting would read localized there too [hypothesis].
 - **Identity** [design]: log lines, test aids, file names and settings use the English word or

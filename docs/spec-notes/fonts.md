@@ -256,6 +256,17 @@ mark shows while waiting. Of a collection, the face preferred is the raster fall
 [design] The same outline fallback can supply U+2605 BLACK STAR and U+2606 WHITE
 STAR when the original font has no slot for these item-name symbols.
 
+[observed: the nine `.fnt` files of an English install's archives, read 2026-12-24] The
+codes of `ª « ° · º » × œ – — ‘ ’ “ ” „ …` have no picture in any of them, `Ã ã õ` in none but
+font 8 (the capitals font).
+
+[design, #9920] A character outside CJK that the code page has no code for, or a *letter* whose
+code has no picture (`ã`, `õ`, `œ`), is drawn from the built-in sharp font (Roboto Condensed,
+its regular weight) through the same path as the CJK glyphs: ready at once, always on, on every
+interface text set from a font table (`fnv_font::Font::outline_char`). In a font of capitals it
+is a capital. Punctuation and signs with a code and no picture stay as they are: empty, as the
+game's own text has them.
+
 ### 2.4 Fonts of more than one texture (#8612)
 
 [observed: one player's log, 0.10.0 log audit, the Polish install of #8450] An install's
