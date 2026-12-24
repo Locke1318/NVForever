@@ -11,6 +11,11 @@
 //!   `specialanims` folder: `weapons::Stance::load`), and its own attack where its folder
 //!   has `h2hattack…` clips (a fire gecko's bite). Creatures with a drawable weapon in
 //!   hand (`outfits::arm_creatures`) are left to that.
+//!   A gun whose ammunition the creature does not carry is left out, if it has an attack
+//!   of its own [observed: the original's melee roboscorpion, which carries its stinger and
+//!   no round for it, never fired in four runs, the suicide one, which carries both, did,
+//!   #9851; hypothesis: that this is why]. Rounds are not used up. A creature with no attack
+//!   of its own keeps the gun [design: it would have nothing left].
 //! - **Using one**: a body weapon is drawn as a weapon without a model: a
 //!   [`WeaponHold`] with its stance (its draw cycle plays the stance's equip, aim and
 //!   unequip clips; `alert.rs` draws it in a fight) and a [`BodyWeapon`] on the root, which
@@ -62,7 +67,7 @@ use crate::actors::ActorWorld;
 use crate::creature_stance::{CreatureClips, CreatureStance, NoStance, StanceAttach};
 use crate::limbs::ActorRig;
 use crate::locomotion::Dying;
-use crate::npc_combat::{gun_reach_of, is_gun, short_flame, Fighters};
+use crate::npc_combat::{gun_reach_of, is_gun, Fighters};
 use crate::outfits::CreatureArms;
 use crate::weapons::{Muzzle, Stance, WeaponHold, WeaponMode};
 use bevy::prelude::*;
@@ -363,7 +368,9 @@ fn attach(
         }
         let listed = game.and_then(|g| Some((g, sim.base_of(rig.reference)?, sim.pick(g, me))));
         let folder = folder_of(&rig.skeleton);
+        let has_own = own_folders.contains(&folder);
         let mut arms = Vec::new();
+        let mut unloaded = false;
         for (item, count) in inv.iter() {
             let Some(ws) = combat.forms.weapons.get(&item).filter(|w| w.embedded && count > 0) else { continue };
             if ws.flags.iter().any(|f| f == "Player Only" || f == "Not Used In Normal Combat") || arms.iter().any(|a: &BodyArm| a.weapon == Some(item)) {
@@ -377,6 +384,13 @@ fn attach(
             }
             let Some(prefix) = ws.anim_type.as_deref().and_then(AnimType::from_name).map(AnimType::prefix) else { continue };
             let gun = is_gun(&combat, ws, item);
+            // A gun it carries no rounds for is none (module notes).
+            if gun && has_own && !combat.forms.has_rounds(item, |a| inv.count(a) > 0) {
+                let name = ws.edid.clone().unwrap_or_else(|| item.to_string());
+                info!("body weapons: {} {:08X} leaves {name} unused: it carries no ammunition for it", rig.skeleton, rig.reference);
+                unloaded = true;
+                continue;
+            }
             // A stance on a skeleton without a `Weapon` node serves guns only (the
             // protectron's lasers, a turret's gun, #1535/#1537): a melee arm there stays
             // the creature's own attack, as before [design: the change was made for the
@@ -392,10 +406,13 @@ fn attach(
         }
         commands.entity(e).insert(BodyChecked);
         if arms.is_empty() {
+            if unloaded {
+                // `npc_combat` would hand it the gun back.
+                commands.entity(e).insert(BodyWeaponsAway);
+            }
             continue;
         }
         // Its own attack, where its folder has clips for it.
-        let has_own = own_folders.contains(&folder);
         if has_own {
             arms.push(BodyArm { weapon: None, name: "its own attack".into(), stance: None, limb: None, blast: 0.0, rule: Arm { melee: true, min_range: 0.0, max_range: 0.0, strike: 0.0, blast: 0.0, dps: 0.0, usable: true } });
         }
@@ -486,7 +503,22 @@ fn switch(
             fighters.set_melee_first(id, false);
             continue;
         }
-        let own_strike = fighters.own_strike(id).unwrap_or(0.0);
+        // Which of its guns are flames, and whether short ones (`body_weapon::short_flame`).
+        let flames: Vec<Option<bool>> = body
+            .arms
+            .iter()
+            .filter(|a| !a.rule.melee)
+            .map(|a| {
+                let (w, c) = (a.weapon?, combat.as_deref()?);
+                let ws = c.forms.weapons.get(&w)?;
+                let mult = if range_mult > 0.0 && !ws.has_flag("Range - Fixed") { range_mult } else { 1.0 };
+                gun_reach_of(c, w, ws, 1.0).flame.then(|| body_weapon::short_flame(true, ws.max_range * mult))
+            })
+            .collect();
+        let short_flames = !flames.is_empty() && flames.iter().all(|f| *f == Some(true));
+        // One with a longer flame keeps to it near its target too [observed: Gojira, #9836].
+        let long_flame = restrictions != 1 && flames.contains(&Some(false));
+        let own_strike = fighters.own_strike(id).filter(|_| !long_flame).unwrap_or(0.0);
         for (a, u) in body.arms.iter_mut().zip(usable) {
             if a.rule.usable && !u {
                 stats.crippled += 1;
@@ -503,24 +535,16 @@ fn switch(
             body_weapon::restrict_ranged(&mut rules);
         }
         let own_attack = body.arms.iter().zip(&rules).any(|(a, r)| a.weapon.is_none() && r.usable);
-        // Its own attack first: a Melee Only style, or guns that are all short flames
-        // (`npc_combat::short_flame`, the fire gecko's) without a Ranged Only one.
-        let short_flames = || {
-            let mut guns = body.arms.iter().filter(|a| !a.rule.melee).peekable();
-            guns.peek().is_some()
-                && guns.all(|a| {
-                    let gun = a.weapon.and_then(|w| Some((w, combat.as_deref()?, combat.as_deref()?.forms.weapons.get(&w)?)));
-                    gun.is_some_and(|(w, c, ws)| short_flame(gun_reach_of(c, w, ws, if range_mult > 0.0 && !ws.has_flag("Range - Fixed") { range_mult } else { 1.0 })))
-                })
-        };
-        let melee_first = own_attack && (restrictions == 1 || (restrictions != 2 && short_flames()));
+        // Its own attack first: a Melee Only style, or guns that are all short flames (the
+        // fire gecko's) without a Ranged Only one.
+        let melee_first = own_attack && (restrictions == 1 || (restrictions != 2 && short_flames));
         fighters.set_melee_first(id, melee_first);
         if melee_first {
             let since_shot = fighters.melee_first_shot(id).map(|t| now - t);
             body_weapon::restrict_melee_first(&mut rules, d, body.current, since_shot, out_of_reach);
         }
         fighters.set_takes_turns(id, body_weapon::takes_turns(&rules));
-        // One that can also strike closes in with a flame, or when that comes first (`npc_combat::fire_closing_in`).
+        // One that goes for its own attack first closes in (`npc_combat::fire_closing_in`).
         fighters.set_own_attack(id, own_attack);
         let turn = if spent { body_weapon::next_turn(&rules, d, body.current) } else { None };
         let to = turn.or_else(|| body_weapon::choose(&rules, d, body.current));

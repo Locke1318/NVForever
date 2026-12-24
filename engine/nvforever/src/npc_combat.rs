@@ -830,7 +830,7 @@ pub struct Fighters {
     turns: HashSet<u32>,
     spent: HashSet<u32>,
     /// Creatures that can use their own attack beside their body guns (`body_weapons`):
-    /// one closes in on its target while it breathes fire ([`fire_closing_in`], #9836).
+    /// one that goes for it first closes in on its target with a gun up ([`fire_closing_in`]).
     own_attack: HashSet<u32>,
     /// Within what distance each creature with such an attack strikes with it
     /// ([`creature_spacing`]'s), centre to centre, for `body_weapons`' choice.
@@ -1684,23 +1684,16 @@ pub fn engage(arm_reach: Option<f32>, gun: Option<GunReach>) -> (f32, f32) {
     }
 }
 
-/// A flame that never gets a shot off on the way to a target its bearer can reach: it (the
-/// shorter of its Max Range and its projectile's range) reaches no further than such a creature starts shots from
-/// (`fnv_combat::body_weapon::MELEE_FIRST_WITHIN`, #9836).
-pub fn short_flame(gun: GunReach) -> bool {
-    gun.flame && gun.fire_limit().is_some_and(|r| r <= fnv_combat::body_weapon::MELEE_FIRST_WITHIN)
-}
-
-/// (Stop, close in again beyond) distances for a creature with a flame that has an attack
-/// of its own as well: that attack's (`own`, [`creature_spacing`]), so it closes in and
-/// strikes, instead of standing at the flame's own distance. So does one with any body gun
-/// that goes for its own attack first (`melee_first`: a Melee Only style, a
-/// [`short_flame`]) [observed: the original's lakelurk, centaur and fire gecko never stood
-/// off on open ground, combat-ai.md §19, #9851, #9836]. Any other gun, or no such attack:
-/// `None`, the gun's own [`engage`]. That a longer flame's bearer breathes fire on its way
-/// in is a [hypothesis].
+/// (Stop, close in again beyond) distances for a creature with a gun up that goes for its
+/// own attack first (`melee_first`: a Melee Only style, or short flames,
+/// `fnv_combat::body_weapon::short_flame`): that attack's (`own`, [`creature_spacing`]), so
+/// it closes in and strikes instead of standing at the gun's own distance [observed: the
+/// original's lakelurk, centaur, suicide roboscorpion and fire gecko never stood off on open
+/// ground, combat-ai.md §19, #9851, #9836]. Any other creature, or one with no such attack:
+/// `None`, the gun's own [`engage`] [observed: Gojira stopped at about half its flame's
+/// range and flamed on].
 pub fn fire_closing_in(gun: Option<GunReach>, own: Option<(f32, f32)>, melee_first: bool) -> Option<(f32, f32)> {
-    own.filter(|_| gun.is_some_and(|g| g.flame || melee_first))
+    own.filter(|_| gun.is_some() && melee_first)
 }
 
 /// How an NPC moves as it fires, for its shot's spread: [`Stance::moving`] and
@@ -1808,7 +1801,8 @@ fn pace(two_handed_drawn: bool, penalty: f32) -> f32 {
 
 /// The embedded gun (WEAP Embedded Weapon, a projectile) among `me`'s items whose NNAM
 /// node is in its skeleton (`names`) and which its weapon list lets it fight with
-/// (`Game::may_fight_with`, #6656): the one it shoots with.
+/// (`Game::may_fight_with`, #6656): the one it shoots with. One left without rounds is not
+/// asked about here (`body_weapons::attach`, `BodyWeaponsAway`).
 fn embedded_gun(c: &Combat, g: &fnv_game::Game, me: FormId, names: &[Option<String>]) -> Option<FormId> {
     let usable = |id: &FormId| {
         c.forms.weapons.get(id).is_some_and(|ws| ws.embedded && is_gun(c, ws, *id) && ws.embedded_node.as_deref().is_some_and(|n| embedded_node_index(names, n).is_some())) && g.may_fight_with(me, *id)
@@ -4905,7 +4899,7 @@ mod tests {
         // Its own distance for the flame is outside its own attack's reach ...
         assert!(flame.engage().0 > fnv_combat::body_weapon::CLOSE);
         // ... so it goes on to where it strikes, and there it takes up its own attack.
-        let (stop, strike) = fire_closing_in(Some(flame), Some(own), false).expect("it closes in");
+        let (stop, strike) = fire_closing_in(Some(flame), Some(own), true).expect("it closes in");
         assert_eq!((stop, strike), own);
         assert!(stop < strike);
         let melee = Rule { melee: true, min_range: 0.0, max_range: 0.0, strike, blast: 0.0, dps: 0.0, usable: true };
@@ -4914,14 +4908,11 @@ mod tests {
         assert_eq!(choose(&[melee, breath], flame.engage().0, Some(1)), Some(1));
         // A creature with no attack of its own, and one with another gun, keep the gun's distance.
         assert_eq!(fire_closing_in(Some(flame), None, true), None);
-        // Only a flame, and only one shorter than the distance shots are started from.
-        let reaching = |r: f32, flame: bool| short_flame(GunReach { flame, ..gun_reach(r, 1.0, 10_000.0, 0.0) });
-        assert_eq!((reaching(700.0, true), reaching(800.0, true), reaching(700.0, false)), (true, false, false));
-        // By the shorter of its Max Range and its projectile's range.
-        assert!(short_flame(GunReach { flame: true, ..gun_reach(5000.0, 1.0, 600.0, 0.0) }));
+        // Nor one that does not go for its own attack first: Gojira's flame, or any gun.
+        assert_eq!(fire_closing_in(Some(flame), Some(own), false), None);
         let spit = gun_reach(600.0, 1.0, 10_000.0, 0.0);
         assert_eq!(fire_closing_in(Some(spit), Some(own), false), None);
-        // ... unless its combat style puts melee first (Melee Only, #9851).
+        // With any gun when it does (Melee Only, #9851).
         assert_eq!(fire_closing_in(Some(spit), Some(own), true), Some(own));
     }
 

@@ -130,22 +130,32 @@ pub fn restrict_ranged(arms: &mut [Arm]) {
 }
 
 /// Within this distance of a target it can reach, a creature that goes for its own attack
-/// first ([`restrict_melee_first`]) starts no shot, units [observed: the original's lakelurk and centaur, 2026-12-24, one trial a distance:
-/// none in a fight begun at 750 or nearer, one or more in one begun at 950 or further;
-/// combat-ai.md §19, #9851]. Both had nearly the same limit with different weapon records,
-/// so it is one number for all [hypothesis]; no documented setting or field gives it. The
-/// original's fire gecko fits it too: its flame reaches less far, and it never breathed
-/// fire at a player it could reach, from 300 to 2,000 units [observed: the same day, two
-/// runs a distance, #9836].
-pub const MELEE_FIRST_WITHIN: f32 = 750.0;
+/// first ([`restrict_melee_first`]) starts no shot, units [observed: the original's
+/// lakelurk and its king, centaur and evolved centaur and suicide roboscorpion, 2026-12-24,
+/// one or two trials a distance: the nearest shots began at 690 to 740 units, one of a
+/// lakelurk's at 573, and none came in a fight begun at 750 or nearer; combat-ai.md §19,
+/// #9851]. All had nearly the same limit with different weapon records, so it is one number
+/// for all, 700 a round one among those shots [hypothesis]; no documented setting or field
+/// gives it.
+pub const MELEE_FIRST_WITHIN: f32 = 700.0;
+
+/// Whether a gun is a flame ("Flame" projectile) for a target out of reach only: its
+/// bearer never gets a shot off on the way to one it can reach. By the weapon's Max Range
+/// alone (`max_range`, times the combat style's multiplier; 0: no limit), not its
+/// projectile's [observed, 2026-12-24: the fire gecko never flamed a player it could
+/// reach, Gojira, whose weapon's Max Range is far longer and whose projectile's is not, did
+/// and never struck, #9836; that the Max Range tells them apart is a hypothesis: their
+/// weapon lists differ too].
+pub fn short_flame(flame: bool, max_range: f32) -> bool {
+    flame && max_range > 0.0 && max_range <= MELEE_FIRST_WITHIN
+}
 
 /// Seconds from such a creature's last shot to its change of weapon [observed: 2.2 to 2.7,
 /// the same trials].
 pub const MELEE_FIRST_AFTER_SHOT: f32 = 2.5;
 
 /// A creature with a body gun and an attack of its own whose combat style is Melee Only, or
-/// whose guns are flames that reach no further than [`MELEE_FIRST_WITHIN`] (not a Ranged
-/// Only one; the caller's rule): which of the two kinds
+/// whose guns are [`short_flame`]s (not a Ranged Only one; the caller's rule): which of the two kinds
 /// it may use of its target `d` units away, the other left out (made unusable). The gun
 /// beyond [`MELEE_FIRST_WITHIN`], until [`MELEE_FIRST_AFTER_SHOT`] is over (`since_shot`,
 /// its last shot in this fight) and while no way reaches its target (`out_of_reach`)
@@ -247,6 +257,14 @@ mod tests {
     }
 
     #[test]
+    fn a_flame_is_short_by_its_weapons_max_range() {
+        assert!(short_flame(true, 600.0));
+        assert!(!short_flame(true, 5000.0));
+        assert!(!short_flame(true, 0.0), "no limit");
+        assert!(!short_flame(false, 600.0), "not a flame");
+    }
+
+    #[test]
     fn melee_first_shoots_from_afar_and_at_a_target_out_of_reach() {
         // A made-up gun that reaches less far than the limit, and an attack of its own.
         let arms = [gun(100.0, 500.0, 10.0), Arm { strike: 150.0, ..blade() }];
@@ -258,10 +276,10 @@ mod tests {
         let (fires, strikes) = (Some(0), Some(1));
         // From afar the gun, whatever its Max Range; within the limit its own attack.
         assert_eq!(pick(2000.0, None, None, false), fires);
-        assert_eq!(pick(760.0, fires, None, false), fires);
-        assert_eq!(pick(740.0, fires, None, false), strikes);
+        assert_eq!(pick(710.0, fires, None, false), fires);
+        assert_eq!(pick(690.0, fires, None, false), strikes);
         // Not before its last shot is over.
-        assert_eq!(pick(740.0, fires, Some(1.0), false), fires);
+        assert_eq!(pick(690.0, fires, Some(1.0), false), fires);
         assert_eq!(pick(400.0, fires, Some(MELEE_FIRST_AFTER_SHOT), false), strikes);
         // A target that moves off: only well beyond the limit.
         assert_eq!(pick(800.0, strikes, Some(9.0), false), strikes);

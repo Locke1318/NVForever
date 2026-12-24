@@ -189,33 +189,22 @@ fn shorten(world: &mut World, reach: f32) {
     world.query::<&mut BodyArms>().single_mut(world).unwrap().arms[0].rule.max_range = reach;
 }
 
-/// With a flame that reaches further than shots are started from (the fixture's 900).
+/// #9836: the original's Gojira, whose flame's Max Range is far above the distance shots are
+/// started from, stopped short of the player and only flamed.
 #[test]
-fn a_creature_that_takes_up_its_own_attack_strikes_and_fires_no_more() {
+fn a_long_flames_bearer_keeps_to_it() {
     let mut world = fixture(false, "Flame");
-    let (shots, blows) = fought(&mut world, 700.0, 4.0);
+    shorten(&mut world, 5000.0);
+    // Its projectile reaches less far: what it stands off by, not what the rule reads.
+    world.resource_mut::<Combat>().forms.projectiles.get_mut(&BREATH).unwrap().range = 600.0;
+    let (shots, blows) = fought(&mut world, 500.0, 4.0);
     assert!(shots > 0, "its flame at a distance");
     assert_eq!((blows, current(&mut world)), (0, Some(0)));
-    // It is to come as near as its own attack needs, not to stand off at its flame's distance.
     let strike = world.resource::<Fighters>().own_strike(BEAST.0).unwrap();
-    assert!(strike > body_weapon::CLOSE, "the case of #9836: {strike}");
-    let engage = world.resource::<ScriptState>().rt.as_ref().unwrap().game.awareness.engage[&BEAST];
-    assert!(engage.0 < strike, "it stops at {} and strikes within {strike}", engage.0);
-
-    // There: `switch` puts the flame away, and `fight` must not hand it back.
-    let d = strike - 10.0;
-    fought(&mut world, d, 2.0);
-    assert_eq!(current(&mut world), Some(1), "its own attack");
-    let (shots, blows) = fought(&mut world, d, 10.0);
-    assert_eq!(shots, 0, "no breath while it uses its own attack");
-    assert!(blows >= 2, "it strikes: {blows}");
-    assert_eq!(current(&mut world), Some(1));
-
-    // The player gone from its reach: the flame again.
-    fought(&mut world, 700.0, 2.0);
-    let (shots, blows) = fought(&mut world, 700.0, 4.0);
-    assert_eq!((current(&mut world), blows), (Some(0), 0));
+    assert!(stop(&world) > strike, "it stands off, at {}", stop(&world));
+    let (shots, blows) = fought(&mut world, strike - 10.0, 10.0);
     assert!(shots > 0);
+    assert_eq!((blows, current(&mut world)), (0, Some(0)));
 }
 
 /// #9836: the original's fire gecko never breathed fire at a player it could reach.
@@ -229,7 +218,7 @@ fn a_short_flame_is_only_for_a_target_out_of_reach() {
     assert!(stop(&world) < strike, "it closes in, to {}", stop(&world));
     assert_eq!((fought(&mut world, 500.0, 5.0), current(&mut world)), ((0, 0), Some(1)));
     // Backing away a little, still none.
-    assert_eq!((fought(&mut world, 700.0, 5.0), current(&mut world)), ((0, 0), Some(1)));
+    assert_eq!((fought(&mut world, 690.0, 5.0), current(&mut world)), ((0, 0), Some(1)));
     let (shots, blows) = fought(&mut world, strike - 10.0, 10.0);
     assert_eq!(shots, 0);
     assert!(blows >= 2, "{blows}");
@@ -273,7 +262,7 @@ fn a_melee_only_creature_fires_from_afar_as_it_closes_in_then_strikes() {
 
     // The same creature with no restriction stands off with a gun that is no flame.
     let mut world = fixture(false, "Missile");
-    fought(&mut world, 700.0, 1.0);
+    fought(&mut world, 900.0, 1.0);
     assert!(stop(&world) > strike, "{}", stop(&world));
     assert!(world.resource::<Fighters>().uses_cover(BEAST.0));
 }

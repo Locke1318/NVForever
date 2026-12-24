@@ -2192,13 +2192,13 @@ bloatfly and protectron folders also keep stance clips there.
   plasma gun beyond 600, and between the two the one in use.
 - **Its own attack first, once in reach** (#9836): a creature's own attack goes before the
   gun in use once its target is within the distance it strikes from
-  (`body_weapon::Arm::strike`, `npc_combat::creature_spacing`), and a creature with a flame
-  and an attack of its own closes in to that distance (`npc_combat::fire_closing_in`),
-  instead of standing at half the flame's reach. Guns that are no flame keep their
-  distance, but for the next rule. A Ranged Only style (`CSFireAntSoldier` 0x0014F436: the
-  fire ant soldier stays at its flame's distance, as the original's does, which flamed
-  from about 430 to 200 units and never changed weapon [observed: observer batch #9874,
-  2026-12-24]) or SetPreventWeaponSwitch leaves it as it was.
+  (`body_weapon::Arm::strike`, `npc_combat::creature_spacing`). Not for:
+  - a Ranged Only style (`CSFireAntSoldier` 0x0014F436: the fire ant soldier stays at its
+    flame's distance, as the original's does, which flamed from about 430 to 200 units and
+    never changed weapon [observed: observer batch #9874, 2026-12-24]);
+  - a long flame, below: Gojira's;
+  - a creature held to its weapon by SetPreventWeaponSwitch.
+
   A creature that has put its body weapons away (`body_weapons::BodyWeaponsAway`: its own
   attack in use, or every arm's limb crippled) gets no embedded gun from `npc_combat`,
   which gives one to any other creature with nothing drawn and the gun's node in its
@@ -2209,12 +2209,12 @@ bloatfly and protectron folders also keep stance clips there.
   - a **Melee Only** style (the lakelurk's 0x0014F451, the centaur's 0x0003A37D):
     "melee/hand-to-hand as their primary weapon" [documented: GECK wiki Combat Style], not
     the only one. Before, a gun taken up at a distance became fists: 0 shots; or
-  - no gun but **flames that reach no further than 750 units**, and not a Ranged Only style
-    (`npc_combat::short_flame`: the fire gecko, whose `CSNVFireGecko` 0x00113247 restricts
+  - no gun but **flames whose weapon's Max Range is no more than 700 units**, and not a
+    Ranged Only style (`body_weapon::short_flame`: the fire gecko, whose `CSNVFireGecko` 0x00113247 restricts
     nothing). Before, it breathed fire on its way in.
 
   The rule:
-  - Within 750 units of a target it can reach it starts no shot, so a short flame gets none
+  - Within 700 units of a target it can reach it starts no shot, so a short flame gets none
     off on the way in.
   - It takes up its own attack at once if it has not fired, else 2.5 s after its last shot,
     wherever it is by then.
@@ -2236,18 +2236,35 @@ bloatfly and protectron folders also keep stance clips there.
   | Own attack | | From about 200 to 245; at a player backing away begun from up to 490 |
   | Player on a roof | Own attack first, the ranged one again after about 5 s, then firing on | The same, the first flame at 11.6 s from 627 units; from 438 nothing for 22 s, not copied |
 
-  That one limit serves all is a [hypothesis]: the lakelurk and centaur have nearly the
-  same one with different Min and Max Ranges, and the lakelurk's lies above its weapon's
-  Max Range. No documented field or setting fits: the only one near by name,
-  `fCombatDistanceMin`, is unused and much shorter [documented: GECK wiki Unused Game
-  Settings; Complete List of GameSettings]. That it holds for every creature with a short
-  flame, not only the fire gecko, is a [hypothesis] too.
-  "Reaches" is the shorter of the weapon's Max Range (times the style's multiplier) and its
-  projectile's range, the distance a flame fires within (§16): Gojira's
-  `NVGojiraFlame2HL`, whose Max Range is far longer than its projectile's, counts as short.
-  Not measured: Old World Blues' roboscorpions with a small laser stinger
-  (`CSRoboScorpionMelee`, `CSRoboScorpionSuicide`), Melee Only too, which by this rule fire
-  from afar on their way in [hypothesis].
+  And others, one or two runs each [observed: capture `p53k_roboscorpions_9851`,
+  2026-12-24]:
+
+  | From 1,000 or 2,000 units | On the way in | Change to the own attack |
+  |---|---|---|
+  | Suicide roboscorpion | fires at about 1,470, 1,220, 950 and 690; from 1,000 once, begun at 713 and 739; no stop | at 139 to 215 |
+  | Melee roboscorpion | never fires (four runs) | none: it has another weapon in hand from the start |
+  | Evolved centaur | one shot, begun at 822 | 2.7 s after it, at 440 |
+  | Lakelurk king | two, begun at 932 and 719 | 2.2 s after the last, at 543 |
+  | Gojira | no flame before 319; stops at 317 | never: flames on for 26 s |
+
+  - **The limit** is a round number among the nearest shots seen (690 to 740 units); one of
+    a lakelurk's began at 573, nearer than it allows. That one limit serves all is a
+    [hypothesis]: they have nearly the same one with different Min and Max Ranges, and the
+    lakelurk's lies above its weapon's Max Range. No documented field or setting fits: the
+    only one near by name, `fCombatDistanceMin`, is unused and much shorter [documented:
+    GECK wiki Unused Game Settings; Complete List of GameSettings].
+  - **Gojira** carries a flame whose Max Range is far longer than the gecko's and whose
+    projectile reaches no further than the gecko's. It keeps to its flame, near its target
+    too, and stands off by its flame's reach (§16: the shorter of the two, by half). That
+    the weapon's Max Range makes the difference is a [hypothesis]; their weapon lists (CREA
+    LNAM) differ too.
+- **A gun without rounds is none** (#9851, `fnv_combat::data::CombatForms::has_rounds`): a creature with an attack
+  of its own does not use an embedded gun it carries no accepted ammunition for (WEAP NAM0).
+  The original's melee roboscorpion carries its stinger and no round for it, the suicide
+  one both [observed: OldWorldBlues.esm's CREA inventories]; that this is why only the
+  latter fires is a [hypothesis]. Rounds are not used up ("they dont use ammo",
+  owner). A creature with no attack of its own keeps its gun [design: else it would have
+  nothing to fight with].
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the
