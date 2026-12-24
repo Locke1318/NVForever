@@ -131,9 +131,9 @@ fn a_radio_that_starts_on_plays_after_a_load() {
 fn what_the_player_switched_stays_switched() {
     let f = fixture();
     let mut g = game(&f);
-    g.activate(ON_REF, P, ActMode::Default).unwrap();
-    g.activate(HAND_REF, P, ActMode::Default).unwrap();
-    g.activate(BUTTON_REF, P, ActMode::Default).unwrap();
+    g.activate(P, ON_REF, ActMode::Default).unwrap();
+    g.activate(P, HAND_REF, ActMode::Default).unwrap();
+    g.activate(P, BUTTON_REF, ActMode::Default).unwrap();
     assert_eq!((g.radio_on(ON_REF), g.radio_on(HAND_REF)), (false, true));
     let s = g.snapshot();
     assert_eq!(s.radios_switched.as_ref().map(|r| r.iter().copied().collect::<Vec<_>>()), Some(vec![HAND_REF]), "radios only");
@@ -147,7 +147,7 @@ fn what_the_player_switched_stays_switched() {
 fn an_older_save_gets_its_radios_back() {
     let f = fixture();
     let mut g = game(&f);
-    g.activate(HAND_REF, P, ActMode::Default).unwrap();
+    g.activate(P, HAND_REF, ActMode::Default).unwrap();
     let h = reload(&f, &g, before_8284);
     assert_eq!((h.radio_on(ON_REF), h.radio_on(HAND_REF)), (true, false));
 }
