@@ -486,7 +486,6 @@ pub struct Host {
     linker: Linker<Data>,
     linker_v02: Linker<Data>,
     linker_v03: Linker<Data>,
-    script_linker_v031: Linker<Data>,
     script_linker_v04: Linker<Data>,
     linker_v031: Linker<Data>,
     linker_v04: Linker<Data>,
@@ -603,6 +602,13 @@ fn contain_host_panic<T>(call: impl FnOnce() -> Result<T>) -> Result<T> {
 struct VmDispatch(Arc<Mutex<Host>>);
 
 impl fnv_game::functions::codemod::Runtime for VmDispatch {
+    fn knows(&self, game: &Game<'_>, name: &str) -> bool {
+        // Busy: a code mod is running, and which names it has cannot be read now.
+        self.0.try_lock().map_or(true, |host| {
+            matches!(host.registry.by_name(&game.data.table, name), Some(fnv_game::functions::Kind::CodeMod { .. }))
+        })
+    }
+
     fn gameplay_stage(&self, game: &mut Game<'_>, dt: Option<f32>) {
         if let Ok(mut host) = self.0.try_lock() {
             host.gameplay_stage(game, dt);
@@ -637,7 +643,7 @@ impl fnv_game::functions::codemod::Runtime for VmDispatch {
             host.registry.by_name(&game.data.table, name),
             Some(fnv_game::functions::Kind::CodeMod { .. })
         ) {
-            return Err(format!("unknown code-mod function {name}"));
+            return Err(format!("{}{name}", fnv_game::functions::codemod::UNKNOWN_FUNCTION));
         }
         host.call_function(game, name, ctx, args)
             .map_err(|e| e.to_string())
@@ -662,7 +668,6 @@ impl Host {
         let linker_v02 = v02_linker(engine)?;
         let linker_v03 = v03_linker(engine)?;
         let script_engine = script_host_engine()?;
-        let script_linker_v031 = v031_linker(script_engine)?;
         let script_linker_v04 = v04_linker(script_engine)?;
         let linker_v031 = v031_linker(engine)?;
         let linker_v04 = v04_linker(engine)?;
@@ -680,7 +685,6 @@ impl Host {
             linker,
             linker_v02,
             linker_v03,
-            script_linker_v031,
             script_linker_v04,
             linker_v031,
             linker_v04,
@@ -957,6 +961,20 @@ impl Host {
         Ok(())
     }
 
+    /// Attach the engine's 0.4 Cut 4C (`world-builder-v04`, `vfx-render-v04`,
+    /// `anim-ik-v04`, `dialogue-v04`) bridge.
+    pub fn set_phase4c_world_host(
+        &mut self,
+        adapter: Arc<dyn crate::phase4c_world::Phase4cWorldHost>,
+    ) -> Result<()> {
+        ensure!(
+            self.mods.is_empty(),
+            "phase 4C world host must be configured before loading mods"
+        );
+        ownership::lock(&self.scope).set_phase4c_world(adapter);
+        Ok(())
+    }
+
     pub fn set_phase3h_host(
         &mut self,
         adapter: Arc<dyn crate::phase3h::Phase3hHost>,
@@ -1169,7 +1187,7 @@ impl Host {
         }
         let motion_exports = ["on-motion-prepare", "on-pose-finalize"]
             .map(|name| exports.iter().any(|e| e == name));
-        if motion_exports.contains(&true) {
+        if motion_exports.contains(&true) && !is_script_host {
             ensure!(
                 api >= ApiVersion::V04,
                 "on-motion-prepare and on-pose-finalize need api = \"0.4\""
@@ -1225,9 +1243,9 @@ impl Host {
                         .map_err(|e| e.context("validate code-mod lifecycle exports"))?,
                 )
             }
-            (ApiVersion::V031, _) | (ApiVersion::V01 | ApiVersion::V02 | ApiVersion::V03, true) => {
-                let linker = if is_script_host { &self.script_linker_v031 } else { &self.linker_v031 };
-                let pre = linker
+            (ApiVersion::V031, false) => {
+                let pre = self
+                    .linker_v031
                     .instantiate_pre(&component)
                     .map_err(|e| e.context("link component imports"))?;
                 Prepared::V031(
@@ -1235,7 +1253,7 @@ impl Host {
                         .map_err(|e| e.context("validate code-mod lifecycle exports"))?,
                 )
             }
-            (ApiVersion::V04, is_script_host) => {
+            (ApiVersion::V04, false) | (_, true) => {
                 let linker = if is_script_host {
                     &self.script_linker_v04
                 } else {
@@ -2114,7 +2132,7 @@ impl Host {
         let component = script_host::component(self.script_engine)
             .map_err(|e| format!("failed to load {} REPL host: {e:#}", runtime.label()))?;
         let pre = self
-            .script_linker_v031
+            .script_linker_v04
             .instantiate_pre(&component)
             .map_err(|e| format!("failed to link {} REPL host: {e:#}", runtime.label()))?;
         let scratch_id = format!("__devtools_repl_{}", runtime.label().to_ascii_lowercase());
@@ -2139,7 +2157,7 @@ impl Host {
             self.script_engine,
             Data {
                 id: scratch_id.clone(),
-                api: ApiVersion::V031,
+                api: ApiVersion::V04,
                 scope: ownership::TierScope::new(
                     Arc::new(Mutex::new(ScopeState::default())),
                     OwnerScope::new(
