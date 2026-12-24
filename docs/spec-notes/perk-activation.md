@@ -105,15 +105,26 @@ Robot Compliance "Deactivate" (0x0100C88F, the same entry as Robotics Expert's).
   itself changed neither health nor karma [observed: ac4]: both come from the perk
   scripts' RestoreAV and RewardKarma [observed].
 - **What the player sees of the Cannibal act in the original** [observed: capture job
-  `p52l_cannibal_ai_on_9523`, 2026-12-24, save nvfairport, three corpses, sneaking, a pistol
-  drawn, "Devour" clicked in the list; #9523]:
+  `p52l_cannibal_ai_on_9523` (three corpses, a pistol drawn) and
+  `p52m_cannibal_view_key_9523` (four corpses), 2026-12-24, save nvfairport, sneaking,
+  "Devour" clicked in the list; #9523]:
   - Chosen in **first person, the view goes to third person** within 0.2 s, IsPC1stPerson 0,
     the camera close behind the player at first and then at its usual distance: the player
     crouches over the corpse and eats, no weapon in the hands. There is no first-person act.
-  - It ends by itself after 8.4 to 8.6 s (GetCannibal 0), and **the view is back in first
-    person** at that same sample. Chosen in third person the view stays there.
-  - With forward pressed for part of the act the position did not change, so the player is
-    held [hypothesis: one run, and the same key press was not tried outside the act]. The sneak word stays on the screen, and the karma message comes at the start.
+  - It ends by itself (GetCannibal 0), and **the view is back in first person** at that same
+    sample. Chosen in third person the view stays there.
+  - From the click on "Devour" to the end it takes **8.5 s whether the weapon was out or
+    not** (`p52m`: holstered before 8.49 and 8.48 s, a pistol drawn 8.51 s, each to about
+    0.15 s; `p52l`, drawn, 8.4 to 8.6 s). So putting the weapon away does not take the
+    0.8 s over the clip's 7.667 s; what does is not known.
+  - A drawn pistol is away (IsWeaponOut 0) 0.31 s after the click, and is not drawn again
+    by itself after the act.
+  - **The view key is not taken during the act**: pressed 3.1 s in, the view stayed in
+    third person, and was first person after the act as without the key. Pressed after the
+    act it changed the view at once (one trial).
+  - **The player is held**: forward pressed from about 5.5 s in until just before the end
+    moved nothing; the same press after the act moved the player 450 units (one trial).
+  - The sneak word stays on the screen, and the karma message comes at the start.
   - HasBeenEaten was 1 from 0.2 s on, not at the end.
   - With the AI switched off (`tai`) the act does not end (`p52c_cannibal_9523`: GetCannibal
     still 1 after 50 s).
