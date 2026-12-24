@@ -9,7 +9,7 @@ use crate::combat_tactics::Battle;
 use crate::npc_combat::fight;
 use bevy::ecs::system::RunSystemOnce;
 use fnv_actor::weapon::WeaponAnim;
-use fnv_combat::data::WeaponStats;
+use fnv_combat::data::{ProjectileStats, WeaponStats};
 use fnv_game::detection::{Band, Detection};
 use nvf_play::combat::{ActorFire, ActorStrike, Combat};
 use nvf_play::player::Player;
@@ -18,6 +18,7 @@ use std::collections::HashMap;
 const BEAST: FormId = FormId(0x801);
 const BASE: u32 = 0x802;
 const FLAME: FormId = FormId(0x803);
+const BREATH: FormId = FormId(0x808);
 const LIST: u32 = 0x804;
 const CELL: u32 = 0x805;
 const NODE: &str = "ProjectileNode_Breath";
@@ -86,9 +87,10 @@ fn fixture() -> World {
     };
     let mut combat = Combat::over_plugins(play);
     combat.forms.weapons.insert(FLAME, WeaponStats {
-        edid: Some("TestFlame".into()), embedded: true, embedded_node: Some(NODE.into()), projectile: Some(FormId(0x808)),
+        edid: Some("TestFlame".into()), embedded: true, embedded_node: Some(NODE.into()), projectile: Some(BREATH),
         automatic: true, fire_rate: 5.0, clip_size: 20, attack_mult: 1.0, anim_mult: 1.0, max_range: 900.0, ..Default::default()
     });
+    combat.forms.projectiles.insert(BREATH, ProjectileStats { kind: Some("Flame".into()), ..Default::default() });
     let mut world = World::new();
     world.insert_resource(Time::<()>::default());
     world.insert_resource(script);
@@ -151,7 +153,6 @@ fn current(world: &mut World) -> Option<usize> {
 
 #[test]
 fn a_creature_that_takes_up_its_own_attack_strikes_and_fires_no_more() {
-    let _ = bevy::log::tracing_subscriber::fmt().with_test_writer().try_init(); // TEMP
     let mut world = fixture();
     let (shots, blows) = fought(&mut world, 700.0, 4.0);
     assert!(shots > 0, "its flame at a distance");
