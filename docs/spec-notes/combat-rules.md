@@ -2232,8 +2232,12 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
     more on this card), in DAM and in DPS.
     DPS rises by a little less for the pistol (55 to 67, 1.22), as it would with the
     critical's share left as it is [hypothesis]. The card follows the
-    perk at once, with the Pip-Boy open. NVForever's card leaves perks out
-    (`pipboy::items::card_damage`), while its shots count them.
+    perk at once, with the Pip-Boy open. NVForever's card counts them by the shots' own rule
+    (`combat::card_perks`, which is `hit_perks` with no target; `pipboy::items::card_damage`):
+    in DAM, and in DPS but for the critical's share. An entry with a condition on the
+    target does not count, as a card has none to answer it [hypothesis]. The barter and
+    container cards show the same figures. The repair list's have a rule of their own, with
+    neither skill nor perks (repair.md), and so do the mod menu's and the weapon wheel's.
   - An NPC's weapons and armour start at the condition its leveled lists give them:
     the COED after an LVLO (the CondNV… lists, e.g. CondNVServiceRiflelLoot: a Service
     Rifle at 30 to 60 %) [documented: GECK wiki Container, "Health %"; observed: the

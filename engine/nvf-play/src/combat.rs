@@ -4677,6 +4677,16 @@ fn hit_perks(script: Option<&mut ScriptState>, sim: &mut SimState, attacker: For
     })
 }
 
+/// The player's perk entries a weapon's card counts (`crate::pipboy::items::card_damage`,
+/// #9474): those of a hit with `weapon` on nobody ([`hit_perks`]), so an entry with a
+/// condition on the weapon counts for the weapons it names, whichever is in hand, and one
+/// with a condition on the target does not [observed: Grunt, Cowboy and Bloody Mess on the
+/// original's card, docs/spec-notes/combat-rules.md §17; hypothesis: the ones about a
+/// target, which none of these is].
+pub(crate) fn card_perks(script: Option<&mut ScriptState>, sim: &mut SimState, weapon: FormId) -> damage::EntryOps {
+    hit_perks(script, sim, FormId::PLAYER_REF, weapon, None).0
+}
+
 /// The perk entries of one blast on `target` (docs/spec-notes/perk-entry-points.md §2): of
 /// [`hit_perks`], those a blast can use, the cause's weapon damage and the DT its hit
 /// ignores, and the target's own DT. A blast with no cause has no attacker and no weapon
@@ -10830,6 +10840,7 @@ mod tests {
         const DEMOLITION: u32 = 0x700;
         const DECK: u32 = 0x701;
         const TOUGHNESS: u32 = 0x702;
+        const HUNTER: u32 = 0x703;
         const IS_IN_LIST: u16 = 372;
 
         fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
@@ -10874,6 +10885,7 @@ mod tests {
                 perk(DEMOLITION, "DemolitionExpert", p::CALCULATE_WEAPON_DAMAGE, p::MULTIPLY_VALUE, 1.2, Some(1)),
                 perk(DECK, "HitTheDeck", p::MODIFY_DAMAGE_THRESHOLD_DEFENDER, p::ADD_VALUE, 25.0, Some(2)),
                 perk(TOUGHNESS, "Toughness", p::MODIFY_DAMAGE_THRESHOLD_DEFENDER, p::ADD_VALUE, 6.0, None),
+                perk(HUNTER, "Hunter", p::CALCULATE_WEAPON_DAMAGE, p::MULTIPLY_VALUE, 3.0, Some(2)),
             ]
             .concat();
             let npcs = [record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player"))]), record(b"NPC_", 0, NPC, &[sub(b"EDID", z("Grenadier"))])].concat();
@@ -10999,6 +11011,34 @@ mod tests {
                 script_weapon_critical_damage(Some(&g), FormId(LAUNCHER), &mut weapon);
                 assert_eq!(weapon.crit_damage, before.crit_damage, "another weapon has no override");
             }
+        }
+
+        /// #9474: a weapon's card counts the player's weapon damage perks for the weapon on
+        /// the card, as a hit with it does; one with a condition on the target has none to
+        /// answer. DPS rises with DAM but for the critical's share.
+        #[test]
+        fn a_weapons_card_counts_the_players_damage_perks_for_that_weapon() {
+            use crate::pipboy::items::{card_damage, card_dps};
+            let bytes = plugin_bytes();
+            let plugins: &'static [Plugin] = Box::leak(Box::new([Plugin::parse(Box::leak(bytes.into_boxed_slice()), "CardPerks.esm".into()).unwrap()]));
+            let lo: &'static LoadOrder<'static> = Box::leak(Box::new(LoadOrder::new(plugins).unwrap()));
+            let schema: &'static Schema = Box::leak(Box::new(Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap()));
+            let mut sim = SimState::new(lo, schema, &fnv_world::WorldIndex::default());
+            let mut script = ScriptState::over_plugins(plugins);
+            let r = Rules::defaults();
+            let w = WeaponStats { base_damage: 40, attack_shots_per_sec: 2.0, crit_damage: 30, crit_mult: 1.0, ..WeaponStats::default() };
+            let mut card = |held: &[u32], weapon: u32| {
+                let perks = &mut script.rt.as_mut().unwrap().game.player.perks;
+                perks.clear();
+                perks.extend(held.iter().map(|&k| (FormId(k), 1)));
+                let ops = card_perks(Some(&mut script), &mut sim, FormId(weapon));
+                (card_damage(&r, &w, 1.0, 100.0, &ops), card_dps(&r, &w, 1.0, 100.0, 10.0, &ops))
+            };
+            let is = |(dam, dps): (f32, f32), d: f32| assert!(close(dam, d) && close(dps, (d + 3.0) * 2.0), "{dam}, {dps} for {d}");
+            is(card(&[], LAUNCHER), 40.0);
+            is(card(&[DEMOLITION], LAUNCHER), 48.0);
+            is(card(&[DEMOLITION], RIFLE), 40.0);
+            is(card(&[HUNTER, TOUGHNESS], LAUNCHER), 40.0);
         }
 
         /// A grenade that strikes an actor deals its weapon's hit and its explosion's blast;
