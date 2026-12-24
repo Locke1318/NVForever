@@ -421,12 +421,13 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `gore-shake`: Gore shake
 
-- On the page: On: a body part blown apart near you (a gory kill) shakes the view too. Off:
-  only real explosions shake it.
+- On the page: On: a body part blown apart right by you (a melee or point-blank kill)
+  shakes the view too; one at range never does. Off: only real explosions shake it.
 - In full: A body part blown apart or severed sets off its own small blast, which shook the
   view like an explosion's whenever it went off within about 1,400 units, so many
-  critical kills shook the screen. Off by default; real explosions shake the view either
-  way (the Tweaks tab's Scale Explosion Shake sizes that shake).
+  critical kills shook the screen. On, it is felt within 200 units (about 3 m) of you and
+  no further. Off by default; real explosions shake the view either way (the Tweaks tab's
+  Scale Explosion Shake sizes that shake).
 - Registered in `engine/nvf-play/src/shake.rs`
 
 ## Gameplay › Dialogue
