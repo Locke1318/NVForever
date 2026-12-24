@@ -112,8 +112,8 @@ Robot Compliance "Deactivate" (0x0100C88F, the same entry as Robotics Expert's).
     crouches over the corpse and eats, no weapon in the hands. There is no first-person act.
   - It ends by itself after 8.4 to 8.6 s (GetCannibal 0), and **the view is back in first
     person** at that same sample. Chosen in third person the view stays there.
-  - The player is **held**: with forward pressed for about 2.5 s of the act the position did
-    not change. The sneak word stays on the screen, and the karma message comes at the start.
+  - With forward pressed for part of the act the position did not change, so the player is
+    held [hypothesis: one run, and the same key press was not tried outside the act]. The sneak word stays on the screen, and the karma message comes at the start.
   - HasBeenEaten was 1 from 0.2 s on, not at the end.
   - With the AI switched off (`tai`) the act does not end (`p52c_cannibal_9523`: GetCannibal
     still 1 after 50 s).
