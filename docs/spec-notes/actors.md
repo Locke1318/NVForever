@@ -2570,9 +2570,23 @@ Per prefix (length of equip / unequip in seconds; where the weapon hangs, §9.2)
   rifle would settle it.
 - **The held model's own root is left out** (#9461). A shape of the held model hangs at
   bone ∘ `Weapon` (the clip's place) ∘ the shape's place below the model's root; the
-  root's own transform is not applied, as a placed reference's own place replaces it
-  [hypothesis: from the data below; the original not captured, observer check
-  9461-turned-weapon-models]. This holds for the player in both views (`player_body`)
+  root's own transform is not applied, as a placed reference's own place replaces it.
+  Measured in the original, third person: the `ProjectileNode` of the turned model stands
+  where the plain sibling's does, relative to the `Weapon` node (game units along the
+  world's axes, the actor facing south; the hand itself moves by up to 1 unit between
+  readings) [observed: p52o_turned_weapon_root_9461, 2026-12-24, save nvfairport]:
+
+  | Who, how | Plain | Turned |
+  |---|---|---|
+  | Player, missile launcher drawn (0x00004340, 0x00162019) | (12.0, −40.4, −5.8) | (11.1, −40.6, −5.3) |
+  | Player, missile launcher holstered | (30.8, 15.7, −24.7) | the same |
+  | Player, Tesla cannon drawn (0x000E2BEC, 0x0015A47F) | (11.4, −15.6, −1.5) | (11.6, −15.2, −1.6) |
+  | Player, Tesla cannon holstered | (17.6, 6.0, −5.3) | the same |
+  | NPC, missile launcher holstered | (30.8, 15.5, −24.8) | the same |
+
+  Not measured, so the same rule is a [hypothesis] there: a weapon an NPC has drawn,
+  Elijah's own cannon (the same model file as 0x0015A47F's), the SMMG and the other turned
+  models, and first person. This holds for the player in both views (`player_body`)
   and for NPCs, their muzzle included (`weapons::spawn_model`, `PreparedPart::muzzle`).
   A creature's rigid parts and head parts do keep theirs ("bone ∘ root ∘ shape" below).
   Survey of the 243 models the 506 WEAP of the ten plugins name as `MODL`: ten have a root
