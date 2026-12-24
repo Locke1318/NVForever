@@ -306,7 +306,8 @@ watcher 91 in all five pairs (FAIL).
   fight by being detected, and is no reason to search to an actor that knows nothing of it
   and hears no shot of its (`Game::fights_cloaked`, `Game::knows_of`, `Detection::cloaked`)
   [design, #9149, #9881: the simplest rule that fits every trial of the original]. The
-  trials [observed: capture of 2026-12-24, one Powder Ganger in daylight, one run each]:
+  trials [observed: captures of 2026-12-24, one Powder Ganger in daylight; the tables are in
+  docs/design/detection.md §9]:
   - a player standing still with a Stealth Boy was not detected and GetPCDetectionState
     stayed hidden, down to about 170 units, sneaking down to about 100; standing against
     the hostile it was detected for 2.7 s;

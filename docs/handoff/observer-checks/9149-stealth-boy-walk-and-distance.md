@@ -7,7 +7,8 @@ Spec: #9149, #9881, [actor-behaviour.md](../../spec-notes/actor-behaviour.md) §
 
 Known [observed: the captures of 2026-12-24, one hostile]: running, standing still, sneaking,
 a shot past the hostile and a Stealth Boy put on in a fight; no fight began in any of them.
-The results are in the spec note. The trials meant as a walk moved at the running speed.
+The table: [detection.md](../../design/detection.md) §9. The trials meant as
+a walk moved at the running speed.
 
 Ours [design, `Game::fights_cloaked`, `Game::knows_of`]: steps alone start nothing at any
 speed; a shot has the hostile search; a hit or a comrade's call has it fight [hypothesis].
