@@ -418,7 +418,6 @@ fn keys(
     }
 }
 
-/// Carry out what the player did.
 /// A teammate keeps the authored companion wheel; its Talk opens the Code Mods 0.2
 /// programmatic dialogue root registered for the companion when there is one
 /// (`Phase2cBridge::find_dialogue_root`, ref or base), in the shape activation opens it
@@ -446,6 +445,7 @@ fn codemod_talk(rt: &mut crate::script::Runtime, sim: &mut SimState, bridge: &cr
     true
 }
 
+/// Carry out what the player did.
 #[allow(clippy::too_many_arguments)]
 fn apply(
     mut input: MessageReader<WheelInput>,
