@@ -186,7 +186,20 @@ killed Gibson's dogs.
     after a kill: with the first one dead it was *hidden* until one detected the player.
   - The delay is not one number: 2.2 s in one run, more than 5.9 s in another of the same
     set-up. What it depends on was not found.
-  - A standing player in the open gets no delay. Not tried: the same indoors.
+  - A standing player in the open gets no delay.
+- **The original, indoors** [observed: capture job `p53C_indoors_8021_9443`, 2026-12-24, the
+  Searchlight gold mine (0x001555FE), the first about 295 units from the player, the other two
+  about 1,120 (B) and 880 (C) units from the player with no line to them, one run each]:
+
+  | Run | The first one | The other two |
+  |---|---|---|
+  | player sneaking | left alive | in combat with the player at 2.7 and 7.0 s, without detecting the player |
+  | player sneaking | dead at 1.4 s | did not join, and did not attack in 47 s |
+  | player sneaking | dead at 6.3 s | both joined at 2.4 s, undetected, and fought on after the death |
+  | player standing | dead at 0.8 s | C had come to detect the player and fought at once (0.0 s); B, detecting the player at 0.8 s, joined at 3.1 s |
+
+  The same rule as outdoors, then: they join the fight without a view of the player, after
+  about 2 s or more, and stay out when the first is dead by then.
 - **NVForever** (`fnv_game::joining`) [design, the simplest rule that fits those runs]: a
   hostile in Normal that perceives a sneaking player while a comrade's fight with that
   player is younger than `JOIN_DELAY`, 1.5 s, waits: no search, no fight. So does one that
