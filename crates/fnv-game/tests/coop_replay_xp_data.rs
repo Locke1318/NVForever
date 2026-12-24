@@ -40,7 +40,7 @@ fn quest(l: &Loaded, edid: &str) -> FormId {
 /// The character's own world: the ledger waits in the character, as after a co-op session.
 fn own_world<'a>(l: &'a Loaded, claims: &[(&str, i32)]) -> Game<'a> {
     let world = World::new(&l.forms, &l.refs, SimConfig::default());
-    let mut g = Game::new(&l.data, world, GameConfig::default());
+    let mut g = fnv_extender::new_game(&l.data, world, GameConfig::default());
     g.new_game();
     for (edid, stage) in claims {
         let q = quest(l, edid);
