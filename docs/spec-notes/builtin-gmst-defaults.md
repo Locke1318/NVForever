@@ -179,37 +179,39 @@ dump.
 - With `FalloutNV.esm` and its add-ons loaded, the settings below refused a
   `SetNumericGameSetting` `[observed: 2026-12-22, each name set from the console]`. They are
   seeded at the value the reader already fell back to, so nothing changes until a mod sets one.
-  The value's own source is in the note named.
+  None is a GMST record of the ten official masters `[observed: 2026-12-23, fnvtool esm
+  inventory of each]`. The wiki pages are the ones the notes named already gave for these
+  values; they were not opened again for this change.
 - `fAISocialRadiusToTriggerConversation` used to follow the indoor setting; it is now its own,
   with the same 1000 `[hypothesis: the original's default]`.
 - `iKarmaMin` and `iKarmaMax` are not seeded here: they are #9148's.
 
-| Setting | Kind | Default | Note | Read by |
-|---|---|---|---|---|
-| `fMoveNoWeaponMult` | `Float` | `1.1` | docs/spec-notes/actors.md §8.10 | `fnv_ai::carry` |
-| `fPathingLargeActorRadius` | `Float` | `80.0` | docs/design/navmesh.md | `fnv_ai::carry` |
-| `fAISocialRadiusToTriggerConversation` | `Float` | `1000.0` | docs/spec-notes/dialogue.md | `fnv_ai::social` |
-| `fJumpFallHeightMult` | `Float` | `0.0252` | docs/spec-notes/physics.md §6.10 | `nvf_play::falls` |
-| `fItemConditionValueExp` | `Float` | `1.5` | docs/spec-notes/barter-menu.md | `nvf_play::menu::barter` |
-| `fRepairMax` | `Float` | `2.0` | docs/spec-notes/repair.md | `fnv_game::repair` |
-| `fRepairMin` | `Float` | `0.5` | docs/spec-notes/repair.md | `fnv_game::repair` |
-| `fRepairScavengeMult` | `Float` | `0.05` | docs/spec-notes/repair.md | `fnv_game::repair` |
-| `fPickPocketTargetSkillBase` | `Float` | `0.0` | docs/spec-notes/pickpocket.md | `fnv_game::pickpocket` |
-| `fPickPocketAmountBase` | `Float` | `0.0` | docs/spec-notes/pickpocket.md | `fnv_game::pickpocket` |
-| `fPickPocketMinChance` | `Float` | `5.0` | docs/spec-notes/pickpocket.md | `fnv_game::pickpocket` |
-| `fAITrespassWarningTimer` | `Float` | `5.0` | docs/spec-notes/crime-karma.md | `fnv_game::crime` |
-| `fKarmaModKillingVeryEvilActor` | `Float` | `2.0` | docs/spec-notes/crime-karma.md | `fnv_game::crime` |
-| `iCoolDownTimerSetting` | `Int` | `3` | docs/spec-notes/crime-karma.md | `fnv_game::crime` |
-| `iMapMarkerRevealDistance` | `Int` | `1000` | docs/spec-notes/hud.md | `nvf_play::pipboy::data` |
-| `fSandboxSleepStartMin` | `Float` | `19.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxSleepStartMax` | `Float` | `1.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxSleepDurationMin` | `Float` | `6.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxSleepDurationMax` | `Float` | `10.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxBreakfastMin` | `Float` | `6.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxBreakfastMax` | `Float` | `9.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxLunchMin` | `Float` | `11.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxLunchMax` | `Float` | `14.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxDinnerMin` | `Float` | `17.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxDinnerMax` | `Float` | `20.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxMealDurationMin` | `Float` | `0.5` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
-| `fSandboxMealDurationMax` | `Float` | `2.0` | docs/spec-notes/sandbox-game-settings.md | `fnv_ai::sandbox` |
+| Setting | Kind | Default | Source | Note | Read by |
+|---|---|---|---|---|---|
+| `fMoveNoWeaponMult` | `Float` | `1.1` | `[documented: GECK wiki Movement Settings]` | docs/spec-notes/actors.md §8.10 | `fnv_ai::carry` |
+| `fPathingLargeActorRadius` | `Float` | `80.0` | `[hypothesis: #5547 cites the GECK wiki; not checked]` | docs/design/navmesh.md | `fnv_ai::carry` |
+| `fAISocialRadiusToTriggerConversation` | `Float` | `1000.0` | `[hypothesis: the indoor setting's value]` | docs/spec-notes/dialogue.md | `fnv_ai::social` |
+| `fJumpFallHeightMult` | `Float` | `0.0252` | `[observed fit; the original's value is not known]` | docs/spec-notes/physics.md §6.10 | `nvf_play::falls` |
+| `fItemConditionValueExp` | `Float` | `1.5` | `[documented: GECK wiki Item Condition And Value]` | docs/spec-notes/barter-menu.md | `nvf_play::menu::barter` |
+| `fRepairMax` | `Float` | `2.0` | `[documented: GECK wiki Item Repair Formula]` | docs/spec-notes/repair.md | `fnv_game::repair` |
+| `fRepairMin` | `Float` | `0.5` | `[documented: GECK wiki Item Repair Formula]` | docs/spec-notes/repair.md | `fnv_game::repair` |
+| `fRepairScavengeMult` | `Float` | `0.05` | `[documented: GECK wiki Item Repair Formula]` | docs/spec-notes/repair.md | `fnv_game::repair` |
+| `fPickPocketTargetSkillBase` | `Float` | `0.0` | `[documented: GECK wiki Pickpocket]` | docs/spec-notes/pickpocket.md | `fnv_game::pickpocket` |
+| `fPickPocketAmountBase` | `Float` | `0.0` | `[documented: GECK wiki Pickpocket]` | docs/spec-notes/pickpocket.md | `fnv_game::pickpocket` |
+| `fPickPocketMinChance` | `Float` | `5.0` | `[documented: GECK wiki Pickpocket]` | docs/spec-notes/pickpocket.md | `fnv_game::pickpocket` |
+| `fAITrespassWarningTimer` | `Float` | `5.0` | `[documented: GECK wiki Guard Package]` | docs/spec-notes/crime-karma.md | `fnv_game::crime` |
+| `fKarmaModKillingVeryEvilActor` | `Float` | `2.0` | `[observed 2026-11-25: GetNumericGameSetting in the running game, w6d8p4_31c_karma_gmsts_and_extra_kills]` | docs/spec-notes/crime-karma.md | `fnv_game::crime` |
+| `iCoolDownTimerSetting` | `Int` | `3` | `[documented: GECK wiki Category:Crime; Complete List of GameSettings]` | docs/spec-notes/crime-karma.md | `fnv_game::crime` |
+| `iMapMarkerRevealDistance` | `Int` | `1000` | `[documented: GECK wiki Complete List of GameSettings]` | docs/spec-notes/hud.md | `nvf_play::pipboy::data` |
+| `fSandboxSleepStartMin` | `Float` | `19.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxSleepStartMax` | `Float` | `1.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxSleepDurationMin` | `Float` | `6.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxSleepDurationMax` | `Float` | `10.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxBreakfastMin` | `Float` | `6.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxBreakfastMax` | `Float` | `9.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxLunchMin` | `Float` | `11.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxLunchMax` | `Float` | `14.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxDinnerMin` | `Float` | `17.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxDinnerMax` | `Float` | `20.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxMealDurationMin` | `Float` | `0.5` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |
+| `fSandboxMealDurationMax` | `Float` | `2.0` | `[documented: GECK wiki Sandbox Package]` | docs/design/actor-behaviour.md | `fnv_ai::sandbox` |

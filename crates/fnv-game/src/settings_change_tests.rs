@@ -154,7 +154,7 @@ fn no_game_code_reads_a_setting_past_the_run_time_changes() {
     assert_eq!(code_of(sample), "aforms.settings.get", "code after a test module is read too");
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
-    for dir in ["crates/fnv-ai/src", "crates/fnv-game/src", "engine/nvf-play/src", "engine/nvforever/src"] {
+    for dir in ["crates/fnv-ai/src", "crates/fnv-extender/src", "crates/fnv-game/src", "engine/nvf-play/src", "engine/nvforever/src"] {
         visit(&root.join(dir), &mut files);
     }
     assert!(files.len() > 300, "the sources are read: {} files", files.len());
