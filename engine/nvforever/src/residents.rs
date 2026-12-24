@@ -391,6 +391,60 @@ const OBSTACLE_REACH: f32 = 24.0;
 const OBSTACLE_LOW: f32 = 28.0;
 const OBSTACLE_HIGH: f32 = fnv_nav::jump::JUMP_HEIGHT + 8.0;
 
+/// The longest a jump over an obstacle is held to its way, seconds [design: a jump of
+/// `fnv_nav::jump::JUMP_HEIGHT` lands after 0.85 s on the level; past this the actor hangs
+/// on something, and the stuck rule takes over in the air as well].
+const LEAP_MAX: f32 = 1.5;
+
+/// How far from its first jump an actor's climb is still the same one, game units [design].
+const SAME_CLIMB: f32 = 128.0;
+
+/// An actor's jumps at an obstacle (actor-jumps.md §4): what is decided at the take-off
+/// holds until it lands, whatever the frames between.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Leap {
+    /// In the air on it, or about to take off, until then at the latest.
+    until: Option<f32>,
+    /// The way it jumped when that was not its path's (a detour): kept to in the air.
+    along: Option<[f32; 2]>,
+    /// Where it first took off, and the greatest height it has landed at since.
+    from: [f32; 3],
+    top: f32,
+}
+
+impl Leap {
+    /// It takes off at `feet`, heading `h` with its path going `dir`, after `before`.
+    fn take_off(before: Option<&Leap>, feet: [f32; 3], h: [f32; 2], dir: [f32; 2], now: f32) -> Leap {
+        let same = before.filter(|l| (feet[0] - l.from[0]).hypot(feet[1] - l.from[1]) <= SAME_CLIMB);
+        Leap { until: Some(now + LEAP_MAX), along: (h[0] * dir[0] + h[1] * dir[1] < 0.99).then_some(h), from: same.map_or(feet, |l| l.from), top: same.map_or(feet[2], |l| l.top) }
+    }
+
+    /// Whether it is still on its jump at `feet`; `down`: standing, no jump asked for.
+    /// The second: it landed more than a step above any place it had landed at, which is
+    /// getting on, though no nearer along its path.
+    fn step(&mut self, feet: [f32; 3], down: bool, now: f32) -> (bool, bool) {
+        let Some(until) = self.until else { return (false, false) };
+        if !down {
+            return (now < until, false);
+        }
+        self.until = None;
+        let climbed = feet[2] > self.top + fnv_phys::CharacterParams::default().step_height;
+        if climbed {
+            self.top = feet[2];
+        }
+        (false, climbed)
+    }
+}
+
+/// The way of an actor in the air on a [`Leap`]: the one it jumped (`along`), or its path's
+/// (`dir`). Its stuck rule counts on and advises nothing (`Unstuck::aloft`).
+fn keep_way(rule: Option<&mut Unstuck>, feet: [f32; 3], along: Option<[f32; 2]>, dir: [f32; 2], dt: f32) -> Advice {
+    if let Some(u) = rule {
+        u.aloft(feet, dir, dt);
+    }
+    Advice::Head(along.unwrap_or(dir))
+}
+
 /// What an actor walking with physics does at a ledge link or an obstacle: its velocity
 /// over the ledge, and whether it jumps now.
 fn hop_or_obstacle(phys: &mut PhysState, id: u32, f: &fnv_nav::Follower, walker: &Walker, want: [f32; 2], stats: &mut [usize; 6], hopped: &mut HashMap<u32, (usize, usize)>) -> ([f32; 2], bool) {
@@ -445,7 +499,9 @@ fn hop_or_obstacle(phys: &mut PhysState, id: u32, f: &fnv_nav::Follower, walker:
         let past = low.unwrap_or(reach) + radius;
         let from = [feet[0] + dir[0] * past, feet[1] + dir[1] * past, feet[2] + OBSTACLE_HIGH];
         let top = phys.ray(from, [0.0, 0.0, -1.0], OBSTACLE_HIGH + OBSTACLE_LOW, filter.clone()).map(|hit| hit.point[2]);
+        // Up to an item out of reach from its way it does (issue #9899).
         let way = f.path.legs.get(f.leg).and_then(|l| l.points.get(f.next)).map_or(feet[2], |p| p[2]);
+        let way = walker.climbs_for(feet, way).map_or(way, |z| z.max(way));
         let step = fnv_phys::CharacterParams::default().step_height;
         if fnv_nav::jump::obstacle_lands_on_top(top, feet[2], way, step) {
             if hopped.insert(id, (usize::MAX, 0)) != Some((usize::MAX, 0)) {
@@ -533,6 +589,8 @@ struct PhysMover<'a> {
     /// The ledge each actor last went over (its path's leg and the hop's take-off point):
     /// counted and logged once.
     hopped: &'a mut HashMap<u32, (usize, usize)>,
+    /// Actors' jumps at obstacles, under way or their last ([`Leap`]).
+    leaps: &'a mut HashMap<u32, Leap>,
     /// The keyframed barrier (a force field, a gate) each actor stands held at: logged once.
     barred: &'a mut HashMap<u32, u32>,
     now: f32,
@@ -713,6 +771,16 @@ impl Mover for PhysMover<'_> {
             give_up(phys, walker, f);
             return None;
         }
+        // On a jump over an obstacle it keeps to its way until it is down (`Leap`).
+        let (mut leaping, mut along) = (false, None);
+        if let Some(l) = self.leaps.get_mut(&id) {
+            let b = &phys.npcs[&id];
+            let (on, climbed) = l.step(feet, (b.ch.grounded && !b.jump) || b.ch.swimming, self.now);
+            (leaping, along) = (on, l.along);
+            if let Some(u) = self.unstuck.get_mut(&id).filter(|_| climbed) {
+                u.reset();
+            }
+        }
         let mut steer = f.steer(feet);
         // On its way round a door's open leaf: along that, not along the path.
         let round = matches!(steer, Steer::Walk { .. }).then(|| self.rounds.way(&leaf_round::Asks { id, feet, walker, now: self.now }, self.doors, &mut f)).flatten();
@@ -725,6 +793,8 @@ impl Mover for PhysMover<'_> {
                 f = new;
                 (WalkEvent::Moved, [0.0, 0.0])
             }
+            // Over its goal in the air: it comes down there first.
+            Steer::Arrived | Steer::OffPath if leaping => (WalkEvent::Moved, [0.0, 0.0]),
             Steer::Arrived | Steer::OffPath => {
                 phys.remove_npc(id);
                 walker.travelled += (feet[0] - walker.feet[0]).hypot(feet[1] - walker.feet[1]);
@@ -789,7 +859,7 @@ impl Mover for PhysMover<'_> {
             // On a mismatch the walker would end the walk on the navmesh under the feet, or
             // where there is none lift it towards the goal's height: a new path from here
             // first, as above.
-            Steer::Walk { remaining, .. } if remaining < LAST_STRETCH && f.leg + 1 == f.path.legs.len() && !self.fighting.contains_key(&actor) && !self.creatures_fighting.contains(&id) => {
+            Steer::Walk { remaining, .. } if !leaping && remaining < LAST_STRETCH && f.leg + 1 == f.path.legs.len() && !self.fighting.contains_key(&actor) && !self.creatures_fighting.contains(&id) => {
                 match (judged && !f.fits_goal(feet)).then(|| walker.off_path(nav, feet, &f)).flatten() {
                     Some(new) => {
                         f = new;
@@ -826,12 +896,16 @@ impl Mover for PhysMover<'_> {
             // the walker does (not counted as being stuck).
             // (Not a sidestep, which keeps its heading: `fnv_nav::Walker::sidestep`.)
             Steer::Walk { dir, .. }
-                if !walker.sidestep && dir != [0.0, 0.0] && (walker.turning || (!walker.moving && heading_delta(walker.heading, heading_of(dir)).abs() > walker.spot_turn_start)) =>
+                if !leaping && !walker.sidestep && dir != [0.0, 0.0] && (walker.turning || (!walker.moving && heading_delta(walker.heading, heading_of(dir)).abs() > walker.spot_turn_start)) =>
             {
                 walker.turning = !walker.face(heading_of(dir), dt);
                 (WalkEvent::Turned, [0.0, 0.0])
             }
-            Steer::Walk { dir, remaining, .. } => match self.rounds.advise(&leaf_round::Asks { id, feet, walker, now: self.now }, stuck_rule(self.unstuck, id, walker.moving_speed()), dir, dt, &f, nav, self.doors, phys) {
+            Steer::Walk { dir, remaining, .. } => match if leaping {
+                keep_way(stuck_rule(self.unstuck, id, walker.moving_speed()), feet, along, dir, dt)
+            } else {
+                self.rounds.advise(&leaf_round::Asks { id, feet, walker, now: self.now }, stuck_rule(self.unstuck, id, walker.moving_speed()), dir, dt, &f, nav, self.doors, phys)
+            } {
                 Advice::Head(h) => {
                     // The heading turns at the walking rate and the actor walks along it
                     // (an arc round a corner), slowing while it is off the way to go
@@ -848,7 +922,12 @@ impl Mover for PhysMover<'_> {
                     let speed = walker.moving_speed().min(remaining / dt.max(1e-3)) * slow;
                     let want = [along[0] * speed, along[1] * speed];
                     // Over a ledge link, or jumping what it walks into.
-                    let (v, jump) = hop_or_obstacle(phys, id, &f, walker, want, self.stats, self.hopped);
+                    let hop = f.hop().is_some();
+                    let (v, jump) = if leaping && !hop { (want, false) } else { hop_or_obstacle(phys, id, &f, walker, want, self.stats, self.hopped) };
+                    if jump && !hop {
+                        let l = Leap::take_off(self.leaps.get(&id), feet, h, dir, self.now);
+                        self.leaps.insert(id, l);
+                    }
                     if let Some(b) = phys.npcs.get_mut(&id) {
                         b.jump |= jump;
                     }
@@ -1540,6 +1619,7 @@ struct Core {
     unstuck: HashMap<u32, Unstuck>,
     skip_until: HashMap<u32, Skip>,
     hopped: HashMap<u32, (usize, usize)>,
+    leaps: HashMap<u32, Leap>,
     barred: HashMap<u32, u32>,
     coasting: HashMap<u32, Coasting>,
     skip_refusals: SkipRefusals,
@@ -2178,6 +2258,7 @@ impl Residents {
             unstuck: HashMap::new(),
             skip_until: HashMap::new(),
             hopped: HashMap::new(),
+            leaps: HashMap::new(),
             barred: HashMap::new(),
             coasting: HashMap::new(),
             skip_refusals: SkipRefusals::default(),
@@ -3955,7 +4036,7 @@ impl Core {
         let searching: HashSet<u32> = self.ai.agents.iter().filter(|(_, a)| a.search.is_some()).map(|(f, _)| f.0).collect();
         let creatures_fighting: HashSet<u32> = self.list.iter().filter(|r| r.creature && game.awareness.get(r.actor).is_some_and(|x| x.state == fnv_game::awareness::State::Combat)).map(|r| r.actor.0).collect();
         let wandering: HashSet<u32> = self.list.iter().filter(|r| r.creature && self.ai.agents.get(&r.actor).and_then(|a| a.sandbox.as_ref()).is_some_and(|s| s.walks_to_wander())).map(|r| r.actor.0).collect();
-        let mut mover = PhysMover { doors, phys: phys.as_deref_mut(), unstuck: &mut self.unstuck, skip_until: &mut self.skip_until, hopped: &mut self.hopped, barred: &mut self.barred, now, stats: &mut moved, held: &held, refusals: &mut self.skip_refusals, rounds: &mut self.leaf_rounds, coasting: &mut self.coasting, fighting: &self.aims, searching: &searching, creatures_fighting: &creatures_fighting, wandering: &wandering };
+        let mut mover = PhysMover { doors, phys: phys.as_deref_mut(), unstuck: &mut self.unstuck, skip_until: &mut self.skip_until, hopped: &mut self.hopped, leaps: &mut self.leaps, barred: &mut self.barred, now, stats: &mut moved, held: &held, refusals: &mut self.skip_refusals, rounds: &mut self.leaf_rounds, coasting: &mut self.coasting, fighting: &self.aims, searching: &searching, creatures_fighting: &creatures_fighting, wandering: &wandering };
         {
             // Every high-process actor's update and the low-process ones due (package,
             // goal and walk; path searches are `nav::find_path` inside).
