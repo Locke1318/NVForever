@@ -54,6 +54,8 @@ fn fixture() -> World {
     let beast = record(b"CREA", 0, BASE, &[
         sub(b"EDID", z("TestBeast")),
         sub(b"LNAM", u32s(&[LIST])),
+        // Aggression, confidence (Foolhardy: without it a coward, which only flees), the rest nought.
+        sub(b"AIDT", [vec![2, 4], vec![0; 18]].concat()),
         sub(b"DATA", data),
         sub(b"RNAM", vec![200]),
     ]);
@@ -149,6 +151,7 @@ fn current(world: &mut World) -> Option<usize> {
 
 #[test]
 fn a_creature_that_takes_up_its_own_attack_strikes_and_fires_no_more() {
+    let _ = bevy::log::tracing_subscriber::fmt().with_test_writer().try_init(); // TEMP
     let mut world = fixture();
     let (shots, blows) = fought(&mut world, 700.0, 4.0);
     assert!(shots > 0, "its flame at a distance");
