@@ -130,3 +130,60 @@ killed Gibson's dogs.
 - Not measured: how far the original's dogs hear it (the one dog that stayed out was the
   farthest, past 1,300 units, in run 2, and joined from 1,335 in run 3), and when their
   combat with the player ends.
+
+## 5. When the others join, and a first fighter killed early (#9443)
+
+- **The original** [observed: 2026-12-24, three Powder Gangers in the open, the player
+  sneaking, one run each; the full notes: docs/design/combat-ai.md §12.3 and hud.md §9 once
+  #9854 is merged]:
+  - The first one's fight begins at once (`[DANGER]` within about 0.6 s). The others join
+    1 to 2 s after that (1.1 and 1.5 s in one run), once they detect the player as well.
+  - The first shot dead before they join (after 0.4 s and 1.4 s): they do not take the fight
+    up, although they detect the player at that moment. The word is `[DETECTED]`, then
+    `[HIDDEN]` if they lose the player. They attacked about 20 s later, close up, in one
+    run, one of them after about 60 s in another, and not within 40 s in the third.
+  - Shot dead after they joined (after 1.8 s and 5.8 s): they fight on to the end of the
+    run, 40 s or more, under `[DANGER]`.
+  - A death alone starts no fight, and `[CAUTION]` never came after a kill.
+- **The original, the comrades behind a wall** [observed: capture job
+  `p53e_comrades_no_view_9443`, 2026-12-24, open ground, the first at 450 units in sight of the
+  player, the other two at 1,007 units behind a goods wagon, no line to the player, one run each;
+  times from the first one's fight beginning]:
+
+  | Run | The first one | The two behind the wall |
+  |---|---|---|
+  | player sneaking | left alive | both in combat with the player at 2.2 and 2.4 s, without detecting the player, and coming on; they detected the player only at 14.7 and 18.2 s |
+  | player sneaking | dead at 0.7 s | did not join; both went off, to 3,500 units and more; one attacked at 59 s, once it detected the player itself, the other 3 s later without detecting them |
+  | player sneaking | dead at 5.9 s | had not joined by then and did not after; the same, attacks at 62 and 64 s |
+  | player standing | dead at 1.5 s | did not join; one attacked at 39.2 s, the other 0.2 s later |
+  | player standing, all three in the open (815 units) | dead at 1.5 s | in combat in the same reading as the first (0.0 s), before they detected the player (0.4 s), and fought on |
+
+  - So a comrade without a view joins the fight itself (Combat, the player its target); it does
+    not search first. The state read *caution* only in the first 0.2 to 0.5 s of a fight, never
+    after a kill: with the first one dead it was *hidden* until one detected the player.
+  - The delay is not one number: 2.2 s in one run, more than 5.9 s in another of the same
+    set-up. What it depends on was not found.
+  - A standing player in the open gets no delay. Not tried: the same indoors.
+- **NVForever** (`fnv_game::joining`) [design, the simplest rule that fits those runs]: a
+  hostile in Normal that perceives a sneaking player while a comrade's fight with that
+  player is younger than `JOIN_DELAY`, 1.5 s, waits: no search, no fight. So does one that
+  is called (§1) with a clear line to the player.
+  - The comrade still fights after the delay: it joins (Combat when it detects the player;
+    a called one that does not, Alert).
+  - The comrade is dead, down or calm by then: nobody called it. It leaves the player be
+    until it has lost it, or for 20 s (`Timers::alarm`) [design: a bound].
+  - The player stands up, is heard firing or hurts it: the wait is over at once.
+  - One delay for all, though the original's varied: 1.5 s lies between the latest kill
+    that left the others out (1.4 s) and the earliest that did not (1.8 s); no game setting
+    is known for it.
+  - Once in Combat the others keep their own target and timers: the caller's death takes
+    nothing from them. (They go Lost, `[CAUTION]`, only 15 s after none of them detects the
+    player. The word goes by detection alone, alert.md §2: it leaves `[DANGER]` in any
+    moment none of the fighters detects the player [design, #9215]; in the original's runs
+    it never did, with the player in open view.)
+- Before, all that detected the player fought in the same round and the rest were alarmed in
+  it, so an early kill left `[DANGER]` or `[CAUTION]` behind.
+- **Left as they were, not tried in the original**: a standing player, targets other than a
+  player, comrades without a clear line to the player (called at once, they search), and
+  one that had noticed the player for itself (Alert) before the first fight began. Indoors
+  the rule is the same [hypothesis]. Observer check 9443-comrades-without-a-view.
