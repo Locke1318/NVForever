@@ -9,7 +9,7 @@ args = ["--cell", "Goodsprings", "--pos=-61000,4500,8500", "--heading", "0", "--
 run_seconds = 45
 order = [[
   { re = 'npc combat: .*fights the player with LakelurkSonic2HL \(gun\)', label = "it fights with its body gun as a gun" },
-  { re = 'npc combat: .*0xFF000000 opens fire on the player from \d+ units', label = "it fires from afar" },
+  { re = 'npc combat: .*0xFF000000 opens fire on the player from (7[5-9]|[89]\d|1\d\d)\d units', label = "it fires from afar, not from within 750 units" },
   { re = 'body weapons: FF000000 switches from LakelurkSonic2HL to its own attack', label = "near, it takes up its own attack" },
   { re = 'npc combat: (\S+ )?0xFF000000 swings at the player from', label = "and strikes" },
 ]]

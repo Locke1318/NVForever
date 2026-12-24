@@ -2188,7 +2188,25 @@ bloatfly and protectron folders also keep stance clips there.
   [observed: the original's lakelurk and centaur, styles 0x0014F451 and 0x0003A37D, one run
   each, issue #9851]. On its way in it takes no cover, whatever its style's Take Cover
   Chance [design: the original's centaur kept coming on open ground; cover to be had was
-  not tried]. The distance at which it changes over is the rule above, unchanged. Before, the gun taken up at a distance became fists: 0 shots.
+  not tried]. Before, the gun taken up at a distance became fists: 0 shots.
+  **When it changes over** (`body_weapon::restrict_melee_first`), for such creatures only:
+  - Within 750 units of a target it can reach it starts no shot. In the original, fights
+    begun at 750 units or nearer had none, those begun at 950 or further one to six; the
+    nearest shots began at 738 to 788 units, one at 573 [observed: captures
+    `p52g_melee_only_9851` and `p53c_lurk_centaur_9836`, 2026-12-24, one trial a distance,
+    the player standing on open ground, #9851].
+  - It takes up its own attack at once if it has not fired, else 2.5 s after its last shot
+    (the original: 2.2 to 2.7 s), wherever it is by then: 363 to 689 units off in those
+    trials, no fixed distance [observed, as above].
+  - A target no way reaches (§24) is shot at from any distance: with the player on a roof
+    both took their own attack up, then the ranged one again after about 5 s and fired on
+    [observed, as above].
+  - That this is one limit for all, and not from the weapon, is a [hypothesis]: the two had
+    nearly the same limit with different Min and Max Ranges, and the lakelurk's lies above
+    its weapon's Max Range. No documented field or setting fits: the only one near by name,
+    `fCombatDistanceMin`, is unused and much shorter [documented: GECK wiki Unused Game
+    Settings; Complete List of GameSettings].
+  - A target that moves off again is shot at beyond the limit plus 15 % [design: not tried].
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the

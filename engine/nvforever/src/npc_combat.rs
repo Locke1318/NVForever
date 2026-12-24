@@ -835,6 +835,9 @@ pub struct Fighters {
     /// Within what distance each creature with such an attack strikes with it
     /// ([`creature_spacing`]'s), centre to centre, for `body_weapons`' choice.
     own_strike: HashMap<u32, f32>,
+    /// When (clock) a Melee Only creature last fired its body gun in this fight, for
+    /// `body_weapons`' change to its own attack (#9851).
+    melee_first_shot: HashMap<u32, f32>,
     /// When each gunman may next throw a grenade, and at whom that wait was rolled
     /// (`npc_grenades`): kept over a change of fighter, rolled again for a new target.
     grenade_at: HashMap<u32, (FormId, f32)>,
@@ -1007,6 +1010,11 @@ impl Fighters {
     /// `None` when it has no arm beside its guns, or is not known yet (#9836).
     pub fn own_strike(&self, actor: u32) -> Option<f32> {
         self.own_strike.get(&actor).copied()
+    }
+
+    /// When (clock) Melee Only creature `actor` last fired its body gun in this fight.
+    pub fn melee_first_shot(&self, actor: u32) -> Option<f32> {
+        self.melee_first_shot.get(&actor).copied()
     }
 
     /// Whether `actor` means to use cover, by its last roll.
@@ -2612,6 +2620,9 @@ pub(crate) fn fight(
             // beyond its gun's reach or with no line of fire on it a while (§24, #5260
             // review): no path to a player on a rock in range is no reason to stop shooting.
             let marked = !fleeing && g.awareness.tactics.out_of_reach.get(&me).is_some_and(|o| o.target == target);
+            // Near a target it can reach, a Melee Only creature starts no more shots with its
+            // body gun, on its way to its own attack (`body_weapon::restrict_melee_first`).
+            hold_fire |= fires_closing_in && !marked && f.own_attack.contains(&id) && away <= fnv_combat::body_weapon::MELEE_FIRST_WITHIN;
             let no_line = !sees || fighter.tactic.wall.is_some_and(|w| w.step.is_none());
             let blind_before = fighter.gun_blind_for;
             fighter.gun_blind_for = if no_line { fighter.gun_blind_for + dt } else { 0.0 };
@@ -3624,6 +3635,9 @@ pub(crate) fn fight(
                                 fire.write(ActorFire { shooter: me, weapon: *w, origin, aim, cone, muzzle, harmless: false, sure: None });
                                 anims.write(PlayAttack { actor: id, weapon: Some(*w), melee: false, sights: fighter.sights, kind: Move::Attack, power: None, swing: None });
                                 f.stats.shots += 1;
+                                if fires_closing_in {
+                                    f.melee_first_shot.insert(id, clock);
+                                }
                                 f.stats.shot_offs.push(off.to_degrees());
                                 if let Some(r) = gun.and_then(|r| r.reach).filter(|r| *r > 0.0) {
                                     let share = shot_distance / r;
@@ -3980,6 +3994,7 @@ pub(crate) fn fight(
         for id in gone {
             f.fighters.remove(&id);
             f.own_strike.remove(&id);
+            f.melee_first_shot.remove(&id);
             g.awareness.engage.remove(&FormId(id));
             g.awareness.aiming.remove(&FormId(id));
             g.awareness.pace.remove(&FormId(id));

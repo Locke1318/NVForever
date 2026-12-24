@@ -198,18 +198,43 @@ fn a_creature_that_takes_up_its_own_attack_strikes_and_fires_no_more() {
 /// #9851: a Melee Only creature took its gun up at a distance and then had only fists.
 #[test]
 fn a_melee_only_creature_fires_from_afar_as_it_closes_in_then_strikes() {
+    use fnv_game::combat_group::OutOfReach;
     let mut world = fixture(true, "Missile");
-    let (shots, blows) = fought(&mut world, 700.0, 4.0);
+    let (shots, blows) = fought(&mut world, 900.0, 4.0);
     assert!(shots > 0, "it fires from afar");
     assert!(!world.resource::<Fighters>().uses_cover(BEAST.0), "it keeps coming, whatever its Take Cover Chance");
     assert_eq!((blows, current(&mut world)), (0, Some(0)));
     let strike = world.resource::<Fighters>().own_strike(BEAST.0).unwrap();
     let stop = |world: &World| world.resource::<ScriptState>().rt.as_ref().unwrap().game.awareness.engage[&BEAST].0;
     assert!(stop(&world) < strike, "it closes in all the time, to {}", stop(&world));
-    fought(&mut world, strike - 10.0, 2.0);
+    // Nearer: no more shots; it changes over once the last one is over, still out of reach.
+    assert_eq!((fought(&mut world, 600.0, 1.0), current(&mut world)), ((0, 0), Some(0)));
+    assert_eq!((fought(&mut world, 600.0, 4.0), current(&mut world)), ((0, 0), Some(1)));
+    assert!(stop(&world) < strike);
     let (shots, blows) = fought(&mut world, strike - 10.0, 10.0);
     assert_eq!((shots, current(&mut world)), (0, Some(1)));
     assert!(blows >= 2, "its own attack, not fists: {blows}");
+
+    // A fight begun near: its own attack at once, no shot.
+    let mut world = fixture(true, "Missile");
+    assert_eq!((fought(&mut world, 600.0, 4.0), current(&mut world)), ((0, 0), Some(1)));
+    // The player found out of its reach: the gun again, from where it stands.
+    let mark = |world: &mut World, on: bool| {
+        let mut script = world.resource_mut::<ScriptState>();
+        let marks = &mut script.rt.as_mut().unwrap().game.awareness.tactics.out_of_reach;
+        marks.clear();
+        if on {
+            marks.insert(BEAST, OutOfReach { target: FormId::PLAYER_REF, since: 0.0, probe_at: f64::MAX });
+        }
+    };
+    mark(&mut world, true);
+    let (shots, blows) = fought(&mut world, 600.0, 6.0);
+    assert!(shots > 0);
+    assert_eq!((blows, current(&mut world)), (0, Some(0)));
+    // Down again: its own attack.
+    mark(&mut world, false);
+    fought(&mut world, 600.0, 4.0);
+    assert_eq!((fought(&mut world, 600.0, 3.0), current(&mut world)), ((0, 0), Some(1)));
 
     // The same creature with no restriction stands off with a gun that is no flame.
     let mut world = fixture(false, "Missile");

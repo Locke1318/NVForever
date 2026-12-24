@@ -36,7 +36,9 @@
 //!   a melee arm ([`BodyMelee`]) does not step back from a target too near
 //!   (`npc_combat`, `combat_tactics::BACK_OFF_WITHIN`) [design]: it strikes. A creature
 //!   whose combat style is Ranged Only takes up no melee arm while a gun can be used
-//!   (`body_weapon::restrict_ranged`, #2351), and so steps back. An arm whose limb (WEAP "Embedded Weapon Actor Value": Mister Handy's
+//!   (`body_weapon::restrict_ranged`, #2351), and so steps back. One whose style is Melee
+//!   Only fires its gun from afar and at a target it cannot get to, else uses its own
+//!   attack (`body_weapon::restrict_melee_first`, #9851). An arm whose limb (WEAP "Embedded Weapon Actor Value": Mister Handy's
 //!   flamer Left Attack, buzzsaw Right Attack) is crippled to 0 is left out
 //!   [hypothesis: the wiki's "the condition value affected when the weapon is targeted"];
 //!   with none left it fights with the creature's own damage and no clip.
@@ -462,16 +464,17 @@ fn switch(
         }
         // Arms on a crippled limb are left out; a blast counts unless its combat style
         // ignores damaging itself; a Ranged Only style leaves the melee arms out while a
-        // gun can be used (#2351).
+        // gun can be used (#2351), a Melee Only one is for its own attack first (#9851).
         let limbs: Vec<Option<u16>> = body.arms.iter().map(|a| a.limb).collect();
-        let (usable, ignores_self, ranged_only, held_fast): (Vec<bool>, bool, bool, bool) = match script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+        let (usable, ignores_self, restrictions, held_fast, out_of_reach): (Vec<bool>, bool, u32, bool, bool) = match script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
             Some(rt) => with_world(rt, &mut sim, |rt| {
                 let usable = limbs.iter().map(|l| l.is_none_or(|code| !rt.game.is_crippled(FormId(id), code))).collect();
                 let style = rt.game.combat_style(FormId(id));
                 let held_fast = rt.game.prevent_weapon_switch(FormId(id));
-                (usable, style.as_ref().is_some_and(|s| s.ignore_damaging_self), style.as_ref().is_some_and(|s| s.weapon_restrictions == 2), held_fast)
+                let out_of_reach = rt.game.awareness.tactics.out_of_reach.contains_key(&FormId(id));
+                (usable, style.as_ref().is_some_and(|s| s.ignore_damaging_self), style.as_ref().map_or(0, |s| s.weapon_restrictions), held_fast, out_of_reach)
             }),
-            None => (vec![true; limbs.len()], false, false, false),
+            None => (vec![true; limbs.len()], false, 0, false, false),
         };
         // SetPreventWeaponSwitch: the arm it has drawn stays, a spent gun reloads instead
         // of handing on its turn (`Game::prevent_weapon_switch`, #7379); a creature with
@@ -494,12 +497,17 @@ fn switch(
             }
         }
         let mut rules: Vec<Arm> = body.arms.iter().map(|a| a.rule).collect();
-        if ranged_only {
+        if restrictions == 2 {
             body_weapon::restrict_ranged(&mut rules);
+        }
+        let own_attack = body.arms.iter().zip(&rules).any(|(a, r)| a.weapon.is_none() && r.usable);
+        if restrictions == 1 && own_attack {
+            let since_shot = fighters.melee_first_shot(id).map(|t| now - t);
+            body_weapon::restrict_melee_first(&mut rules, d, body.current, since_shot, out_of_reach);
         }
         fighters.set_takes_turns(id, body_weapon::takes_turns(&rules));
         // A flame's bearer that can also strike closes in (`npc_combat::fire_closing_in`).
-        fighters.set_own_attack(id, body.arms.iter().zip(&rules).any(|(a, r)| a.weapon.is_none() && r.usable));
+        fighters.set_own_attack(id, own_attack);
         let turn = if spent { body_weapon::next_turn(&rules, d, body.current) } else { None };
         let to = turn.or_else(|| body_weapon::choose(&rules, d, body.current));
         if to == body.current {
