@@ -247,8 +247,9 @@ original does: observer check 9602-fired-at-when-the-target-dies]:
   shooter stood when it fired, and is in Combat with it once it detects it.
 - If its records would leave the shooter alone it holds a grudge, as if hit
   (combat-ai.md §12.4). An ally's or friend's shots are strays.
-- An actor with a target it detects keeps to it, and one in Normal is left to what it
-  hears. The alarm is the fighter's own; how far alarms reach is unchanged (#8021).
+- An actor with a target it detects keeps to it, and so does one that still knows of a
+  living foe it no longer detects (§2, up to 10 s, #9215): it turns to the shooter after
+  that. A target that died is dropped at once. One in Normal is left to what it hears. The alarm is the fighter's own; how far alarms reach is unchanged (#8021).
 - An actor someone in Combat is fighting (`Game::fought_by_someone`) says no ObserveCombat
   line (`fnv_ai::social`).
 
