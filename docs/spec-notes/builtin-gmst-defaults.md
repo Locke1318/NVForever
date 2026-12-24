@@ -97,40 +97,40 @@ shipped in `FalloutNV.esm` (such as `fKnockbackForceMax`) are not seeded here.
 | `fDetectionEventExpireTime` | `Float` | `10.0` | [observed: issue #7030 probe w7_s1_01_gmst_defaults ORIG line, GetNumericGameSetting in the running game at GSDocMitchellHouse, Fallout: New Vegas 1.4.0.525, reporter jojokengly, 2026-12-13; the same numbers are the Rust fallbacks in detection.rs / awareness.rs; the probe is not committed, so not re-runnable here [hypothesis]] | None yet (script/console store parity; awareness.rs notes it is not read) |
 | `fHostileActorExteriorDistance` | `Float` | `3000.0` | `[documented: https://geckwiki.com/index.php?title=Complete_List_of_GameSettings, "fHostileActorExteriorDistance, 3000.000000"; observed: probe w6d10_45 below, hosE=3000]` | `fnv_game::rest::hostile_distance` (Wait / Sleep, fast travel, `GetPCCanFastTravel`, `IsHostilesNearby`; #8957) |
 | `fHostileActorInteriorDistance` | `Float` | `2000.0` | `[documented: https://geckwiki.com/index.php?title=Complete_List_of_GameSettings, "fHostileActorInteriorDistance, 2000.000000"; observed: probe w6d10_45 below, hosI=2000]` | `fnv_game::rest::hostile_distance` (as above) |
-| `fDamageWeaponMult` | `Float` | `1.0` | `[documented: GECK wiki Weapon Damage Formula]` | `fnv_combat::tuning::Rules` (already `1.0`) |
-| `fDamageArmConditionBase` | `Float` | `0.2` | `[documented: GECK wiki Weapon Damage Formula]` | `fnv_combat::tuning::Rules` (already `0.2`) |
-| `fDamageArmConditionMult` | `Float` | `0.8` | `[documented: GECK wiki Weapon Damage Formula]` | `fnv_combat::tuning::Rules` (already `0.8`) |
-| `fCombatDamageBonusMeleeSneakingMult` | `Float` | `5.0` | `[documented: GECK wiki Weapon Damage Formula]` | `fnv_combat::tuning::Rules` (already `5.0`) |
-| `fAVDCritLuckMult` | `Float` | `1.0` | `[documented: GECK wiki Critical Hit Chance Formula]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fDamageWeaponMult` | `Float` | `1.0` | `[documented: GECK wiki Weapon Damage Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fDamageArmConditionBase` | `Float` | `0.2` | `[documented: GECK wiki Weapon Damage Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `0.2`) |
+| `fDamageArmConditionMult` | `Float` | `0.8` | `[documented: GECK wiki Weapon Damage Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `0.8`) |
+| `fCombatDamageBonusMeleeSneakingMult` | `Float` | `5.0` | `[documented: GECK wiki Weapon Damage Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `5.0`) |
+| `fAVDCritLuckMult` | `Float` | `1.0` | `[documented: GECK wiki Critical Hit Chance Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `1.0`) |
 | `fCombatDistance` | `Float` | `107.0` | `[observed fit: docs/spec-notes/combat-rules.md §10, Reach; no documented default, the original's value is not known]` | `fnv_combat::tuning::Rules` (already `107.0`) |
-| `fVATSMeleeReachMult` | `Float` | `2.0` | `[documented: GECK wiki VATS Settings]` | `fnv_combat::tuning::Rules` (already `2.0`) |
-| `fVATSMeleeMaxDistance` | `Float` | `300.0` | `[documented: GECK wiki VATS Settings]` | `fnv_combat::tuning::Rules` (already `300.0`) |
-| `fUnaimedSpreadPenalty` | `Float` | `0.2` | `[documented: GECK wiki Gun Spread Formula (New Vegas)]` | `fnv_combat::tuning::Rules` (already `0.2`) |
-| `fWalkingSpreadPenalty` | `Float` | `0.1` | `[documented: GECK wiki Gun Spread Formula (New Vegas)]` | `fnv_combat::tuning::Rules` (already `0.1`) |
-| `fRunningSpreadPenalty` | `Float` | `0.2` | `[documented: GECK wiki Gun Spread Formula (New Vegas)]` | `fnv_combat::tuning::Rules` (already `0.2`) |
-| `fStandingSpreadPenalty` | `Float` | `0.1` | `[documented: GECK wiki Gun Spread Formula (New Vegas)]` | `fnv_combat::tuning::Rules` (already `0.1`) |
-| `fCrippledArm1HSpreadPenalty` | `Float` | `0.2` | `[documented: GECK wiki Gun Spread Formula (New Vegas)]` | `fnv_combat::tuning::Rules` (already `0.2`) |
-| `fCrippledArm2HSpreadPenalty` | `Float` | `0.4` | `[documented: GECK wiki Gun Spread Formula (New Vegas)]` | `fnv_combat::tuning::Rules` (already `0.4`) |
-| `fCrippledArms1HSpreadPenalty` | `Float` | `0.4` | `[documented: GECK wiki Gun Spread Formula (New Vegas)]` | `fnv_combat::tuning::Rules` (already `0.4`) |
-| `fCrippledArms2HSpreadPenalty` | `Float` | `0.6` | `[documented: GECK wiki Gun Spread Formula (New Vegas)]` | `fnv_combat::tuning::Rules` (already `0.6`) |
-| `fWobbleToSkillConversion` | `Float` | `0.5` | `[documented: GECK wiki Gun Spread Formula (New Vegas)]` | `fnv_combat::tuning::Rules` (already `0.5`) |
-| `fMinGunSpreadValue` | `Float` | `0.01` | `[documented: GECK wiki Gun Spread Formula (New Vegas)]` | `fnv_combat::tuning::Rules` (already `0.01`) |
-| `fKnockdownDamageMult` | `Float` | `0.3` | `[documented: GECK wiki Explosion Knockdown Formula]` | `fnv_combat::tuning::Rules` (already `0.3`) |
-| `fKnockdownDamageBase` | `Float` | `0.0` | `[documented: GECK wiki Explosion Knockdown Formula]` | `fnv_combat::tuning::Rules` (already `0.0`) |
-| `fKnockdownAgilMult` | `Float` | `1.0` | `[documented: GECK wiki Explosion Knockdown Formula]` | `fnv_combat::tuning::Rules` (already `1.0`) |
-| `fKnockdownAgilBase` | `Float` | `0.0` | `[documented: GECK wiki Explosion Knockdown Formula]` | `fnv_combat::tuning::Rules` (already `0.0`) |
-| `fKnockdownChance` | `Float` | `0.25` | `[documented: GECK wiki Explosion Knockdown Formula]` | `fnv_combat::tuning::Rules` (already `0.25`) |
-| `fKnockdownBaseHealthThreshold` | `Float` | `75.0` | `[documented: GECK wiki Explosion Knockdown Formula]` | `fnv_combat::tuning::Rules` (already `75.0`) |
-| `fKnockbackDamageMult` | `Float` | `10.0` | `[documented: GECK wiki Melee Knockback Formula]` | `fnv_combat::tuning::Rules` (already `10.0`) |
-| `fKnockbackDamageBase` | `Float` | `50.0` | `[documented: GECK wiki Melee Knockback Formula]` | `fnv_combat::tuning::Rules` (already `50.0`) |
-| `fKnockbackAgilMult` | `Float` | `-0.008` | `[documented: GECK wiki Melee Knockback Formula]` | `fnv_combat::tuning::Rules` (already `-0.008`) |
-| `fKnockbackAgilBase` | `Float` | `1.0` | `[documented: GECK wiki Melee Knockback Formula]` | `fnv_combat::tuning::Rules` (already `1.0`) |
-| `fKnockbackTime` | `Float` | `1.0` | `[documented: GECK wiki Melee Knockback Formula]` | `fnv_combat::tuning::Rules` (already `1.0`) |
-| `fGunShellLifetime` | `Float` | `5.0` | `[documented: GECK wiki Gun Shell Settings]` | `fnv_combat::tuning::Rules` (already `5.0`) |
-| `fVATSMaxChance` | `Float` | `95.0` | `[documented: GECK wiki VATS Settings]` | `fnv_combat::tuning::Rules` (already `95.0`) |
-| `fVATSHitChanceMult` | `Float` | `1.0` | `[documented: GECK wiki VATS Settings]` | `fnv_combat::tuning::Rules` (already `1.0`) |
-| `fVATSSkillFactor` | `Float` | `1.0` | `[documented: GECK wiki VATS Settings]` | `fnv_combat::tuning::Rules` (already `1.0`) |
-| `iVATSConcentratedFireBonus` | `Int` | `5` | `[documented: GECK wiki VATS Settings]` | `fnv_combat::tuning::Rules` (already `5`) |
+| `fVATSMeleeReachMult` | `Float` | `2.0` | `[documented: GECK wiki VATS Settings; page not reopened]` | `fnv_combat::tuning::Rules` (already `2.0`) |
+| `fVATSMeleeMaxDistance` | `Float` | `300.0` | `[documented: GECK wiki VATS Settings; page not reopened]` | `fnv_combat::tuning::Rules` (already `300.0`) |
+| `fUnaimedSpreadPenalty` | `Float` | `0.2` | `[documented: GECK wiki Gun Spread Formula (New Vegas); page not reopened]` | `fnv_combat::tuning::Rules` (already `0.2`) |
+| `fWalkingSpreadPenalty` | `Float` | `0.1` | `[documented: GECK wiki Gun Spread Formula (New Vegas); page not reopened]` | `fnv_combat::tuning::Rules` (already `0.1`) |
+| `fRunningSpreadPenalty` | `Float` | `0.2` | `[documented: GECK wiki Gun Spread Formula (New Vegas); page not reopened]` | `fnv_combat::tuning::Rules` (already `0.2`) |
+| `fStandingSpreadPenalty` | `Float` | `0.1` | `[documented: GECK wiki Gun Spread Formula (New Vegas); page not reopened]` | `fnv_combat::tuning::Rules` (already `0.1`) |
+| `fCrippledArm1HSpreadPenalty` | `Float` | `0.2` | `[documented: GECK wiki Gun Spread Formula (New Vegas); page not reopened]` | `fnv_combat::tuning::Rules` (already `0.2`) |
+| `fCrippledArm2HSpreadPenalty` | `Float` | `0.4` | `[documented: GECK wiki Gun Spread Formula (New Vegas); page not reopened]` | `fnv_combat::tuning::Rules` (already `0.4`) |
+| `fCrippledArms1HSpreadPenalty` | `Float` | `0.4` | `[documented: GECK wiki Gun Spread Formula (New Vegas); page not reopened]` | `fnv_combat::tuning::Rules` (already `0.4`) |
+| `fCrippledArms2HSpreadPenalty` | `Float` | `0.6` | `[documented: GECK wiki Gun Spread Formula (New Vegas); page not reopened]` | `fnv_combat::tuning::Rules` (already `0.6`) |
+| `fWobbleToSkillConversion` | `Float` | `0.5` | `[documented: GECK wiki Gun Spread Formula (New Vegas); page not reopened]` | `fnv_combat::tuning::Rules` (already `0.5`) |
+| `fMinGunSpreadValue` | `Float` | `0.01` | `[documented: GECK wiki Gun Spread Formula (New Vegas); page not reopened]` | `fnv_combat::tuning::Rules` (already `0.01`) |
+| `fKnockdownDamageMult` | `Float` | `0.3` | `[documented: GECK wiki Explosion Knockdown Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `0.3`) |
+| `fKnockdownDamageBase` | `Float` | `0.0` | `[documented: GECK wiki Explosion Knockdown Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `0.0`) |
+| `fKnockdownAgilMult` | `Float` | `1.0` | `[documented: GECK wiki Explosion Knockdown Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fKnockdownAgilBase` | `Float` | `0.0` | `[documented: GECK wiki Explosion Knockdown Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `0.0`) |
+| `fKnockdownChance` | `Float` | `0.25` | `[documented: GECK wiki Explosion Knockdown Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `0.25`) |
+| `fKnockdownBaseHealthThreshold` | `Float` | `75.0` | `[documented: GECK wiki Explosion Knockdown Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `75.0`) |
+| `fKnockbackDamageMult` | `Float` | `10.0` | `[documented: GECK wiki Melee Knockback Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `10.0`) |
+| `fKnockbackDamageBase` | `Float` | `50.0` | `[documented: GECK wiki Melee Knockback Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `50.0`) |
+| `fKnockbackAgilMult` | `Float` | `-0.008` | `[documented: GECK wiki Melee Knockback Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `-0.008`) |
+| `fKnockbackAgilBase` | `Float` | `1.0` | `[documented: GECK wiki Melee Knockback Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fKnockbackTime` | `Float` | `1.0` | `[documented: GECK wiki Melee Knockback Formula; page not reopened]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fGunShellLifetime` | `Float` | `5.0` | `[documented: GECK wiki Gun Shell Settings; page not reopened]` | `fnv_combat::tuning::Rules` (already `5.0`) |
+| `fVATSMaxChance` | `Float` | `95.0` | `[documented: GECK wiki VATS Settings; page not reopened]` | `fnv_combat::tuning::Rules` (already `95.0`) |
+| `fVATSHitChanceMult` | `Float` | `1.0` | `[documented: GECK wiki VATS Settings; page not reopened]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `fVATSSkillFactor` | `Float` | `1.0` | `[documented: GECK wiki VATS Settings; page not reopened]` | `fnv_combat::tuning::Rules` (already `1.0`) |
+| `iVATSConcentratedFireBonus` | `Int` | `5` | `[documented: GECK wiki VATS Settings; page not reopened]` | `fnv_combat::tuning::Rules` (already `5`) |
 | `fVATSMaxEngageDistance` | `Float` | `5000.0` | `[observed 2026-11-08: docs/spec-notes/ext-showoff.md, the GetVATSMaxEngageDistance row]` | `fnv_combat::tuning::Rules` (already `5000.0`) |
 
 Presence in `FalloutNV.esm` was checked via `docs/spec-notes/combat-rules.md` §17
