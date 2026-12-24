@@ -64,8 +64,17 @@ Depends on `fnv-esm` and `fnv-world` only.
    doors plus a door cost (256 units). This is the "can it get there?" answer
    (`door_route`, `can_reach`): from Doc Mitchell's house to the Strip it finds
    house → Mojave → two sewer interiors → Mojave → Freeside North → Freeside → Strip in
-   11 ms. Then A* per leg; a leg that cannot be walked takes its door out of the route and
-   the route is planned again (up to 16 times). Plain A* over every space at once flooded
+   11 ms. Then A* per leg; a leg that cannot be walked takes a door out of the route and
+   the route is planned again (up to 16 times): the areas join the two sides of a door
+   that opens in place, so a route can come in on the wrong side of a locked one. For the
+   leg to the goal it is the door the route came in by, with every other door into that
+   area from which the goal cannot be walked to (a backwards search from the goal over up
+   to 16,384 triangles; larger ground: at most four such routes). For a leg to a door it
+   is that door, and with no route left the doors those legs came in by. Before, a goal's
+   leg not found ended the search [design, #9338: Mister Crowley of Tale of Two Wastelands
+   never went for Fort Constantine, whose nearer door leads to the wrong side of a door he
+   has no key for, observed 2026-12-24 with `fnvtool nav path`]. A leg searched is kept
+   for the routes planned after it. Plain A* over every space at once flooded
    the whole Mojave (575k triangles) before giving up, because no distance estimate
    exists between spaces; the door route avoids that.
 4. **Locked doors** are closed unless the actor holds the key (`keys`) or may open locks
