@@ -19,6 +19,10 @@ pub(super) const ACTS: u32 = 6398;
 /// The host's actors' stealth fields and script shaders (#9147, [`crate::stealth`]): host to
 /// guest only. A guest without it draws them from its own game, as before.
 pub(super) const STEALTH: u32 = 9147;
+/// A terminal's lockout (#9277): [`super::Msg::Lockout`], a terminal reference on the lane.
+/// Required: a lobby where one build keeps lockouts and another does not would give a
+/// locked-out terminal a second try.
+pub(super) const LOCKOUT: u32 = 9277;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -56,6 +60,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         VATS_STYLE_LOCK => Some("V.A.T.S. Style Lock"),
         SNEAK => Some("Guest Sneak"),
         STEALTH => Some("Stealth Fields"),
+        LOCKOUT => Some("Terminal Lockout"),
         _ => None,
     }
 }

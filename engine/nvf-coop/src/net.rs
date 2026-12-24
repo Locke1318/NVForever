@@ -368,6 +368,10 @@ fn door_key(reference: u32, open: bool) -> (u8, u32, u8) {
     (1, reference, u8::from(open))
 }
 
+fn lockout_key(reference: u32) -> (u8, u32, u8) {
+    (4, reference, 0)
+}
+
 fn revive_key(target: u8, by: u8, perks: u8) -> (u8, u32, u8) {
     (2, u32::from(target) | u32::from(by) << 8, perks)
 }
@@ -769,6 +773,9 @@ pub enum Msg {
     Hit { id: u16, by: u32, hit: HitView },
     /// A door, container or terminal (`terminal`) was unlocked.
     Unlock { reference: u32, terminal: bool },
+    /// A terminal's hacking game was lost: it is locked out for good (#9277). Its own
+    /// required lane ([`features::LOCKOUT`]), so a build without it never joins one with it.
+    Lockout { reference: u32 },
     /// The host's game clock.
     Clock(ClockView),
     /// What the host's scripts do to the host's player now ([`SceneView`]).
@@ -837,7 +844,8 @@ impl Msg {
             Msg::Rel { .. } => Kind::Rel,
             Msg::Npcs { .. } => Kind::Npcs,
             Msg::Hit { .. } => Kind::Hit,
-            Msg::Unlock { .. } => Kind::Unlock,
+            // A lockout ends a terminal's hacking the other way: the same rate as an unlock.
+            Msg::Unlock { .. } | Msg::Lockout { .. } => Kind::Unlock,
             Msg::Clock(_) => Kind::Clock,
             Msg::Scene(_) => Kind::Scene,
             Msg::Lines { .. } => Kind::Lines,
@@ -912,6 +920,10 @@ pub enum Event {
     /// (`terminal`). Each comes once ([`COPY_WINDOW`]). On the host, a guest's reaches the other
     /// guests only through [`Session::relay_unlock`], once the game's checks pass.
     Unlocked { id: u8, reference: u32, terminal: bool },
+    /// Player `id` (0 on a guest: whoever it was) was locked out of terminal `reference`
+    /// (#9277). Each comes once ([`COPY_WINDOW`]); on the host, a guest's reaches the other
+    /// guests only through [`Session::relay_lockout`], once the game's checks pass.
+    LockedOut { id: u8, reference: u32 },
     /// The host's game clock, each time it comes (guests only).
     Clock(ClockView),
     /// The host's [`SceneView`], each time it comes (guests only).
@@ -971,7 +983,7 @@ impl Event {
             Event::Welcomed(id) | Event::Lost(id) | Event::Back(id) | Event::Left(id) => Some(*id),
             Event::Joined { id, .. } | Event::State { id, .. } | Event::Look { id, .. } | Event::Named { id, .. } | Event::Reliable { id, .. } | Event::RelReset { id } | Event::Restarted { id } | Event::CodemodUnreliable { id, .. } => Some(*id),
             Event::Incompatible(_) | Event::JoinRejected(_) | Event::Refused | Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone | Event::Kicked { .. } => Some(0),
-            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Acts { .. } | Event::Sneak(_) | Event::Stealth(_) => None,
+            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Acts { .. } | Event::Sneak(_) | Event::Stealth(_) | Event::LockedOut { .. } => None,
         }
     }
 
@@ -1607,6 +1619,12 @@ impl Session {
         self.to_all_copies(&Msg::Unlock { reference, terminal });
     }
 
+    /// This player was locked out of terminal `reference`: to the host, or from the host to
+    /// every guest ([`COPIES`] times).
+    pub fn send_lockout(&mut self, reference: u32) {
+        self.to_all_copies(&Msg::Lockout { reference });
+    }
+
     /// This player revives player `target` (down): to the host (its game passes another
     /// guest's on, [`Session::relay_revive`]), or from the host to that guest ([`COPIES`]
     /// times).
@@ -1752,6 +1770,12 @@ impl Session {
     /// every other guest ([`COPIES`] times; host only).
     pub fn relay_unlock(&mut self, except: u8, reference: u32, terminal: bool) {
         self.relay_from(except, &Msg::Unlock { reference, terminal });
+    }
+
+    /// Guest `except`'s lockout [`Event::LockedOut`], once the game's own checks passed: to
+    /// every other guest ([`COPIES`] times; host only).
+    pub fn relay_lockout(&mut self, except: u8, reference: u32) {
+        self.relay_from(except, &Msg::Lockout { reference });
     }
 
     /// Guest `by`'s revive of guest `target` [`Event::ReviveAsked`], once the game's own
@@ -2087,6 +2111,9 @@ impl Session {
             return;
         }
         if matches!(msg, Msg::Stealth(_)) && !self.supports(to, features::STEALTH) {
+            return;
+        }
+        if matches!(msg, Msg::Lockout { .. }) && !self.supports(to, features::LOCKOUT) {
             return;
         }
         let bytes = encode(msg);
@@ -2448,6 +2475,14 @@ impl Session {
                 let id = p.id;
                 self.push_event(Event::Unlocked { id, reference, terminal });
             }
+            Msg::Lockout { reference } => {
+                let Some(p) = self.peers.iter_mut().find(|p| Some(p.id) == peer) else { return };
+                if !p.copies.first(lockout_key(reference), now) {
+                    return;
+                }
+                let id = p.id;
+                self.push_event(Event::LockedOut { id, reference });
+            }
             Msg::Door { reference, open } => {
                 let Some(p) = self.peers.iter_mut().find(|p| Some(p.id) == peer) else { return };
                 if !p.copies.first(door_key(reference, open), now) {
@@ -2656,6 +2691,8 @@ impl Session {
                 self.host_agreement = None;
                 self.item_use_in.clear();
                 self.acts_in.clear();
+                self.sneak_in.clear();
+                self.stealth_in.clear();
                 self.world.hit_copies.clear();
                 if id.is_some() {
                     *host_lost = true;
@@ -2870,6 +2907,11 @@ impl Session {
             Msg::Unlock { reference, terminal } => {
                 if self.world.heard_copies.first(unlock_key(reference, terminal), now) {
                     self.push_event(Event::Unlocked { id: 0, reference, terminal });
+                }
+            }
+            Msg::Lockout { reference } => {
+                if self.world.heard_copies.first(lockout_key(reference), now) {
+                    self.push_event(Event::LockedOut { id: 0, reference });
                 }
             }
             Msg::Door { reference, open } => {
@@ -3379,6 +3421,16 @@ impl Link {
         self.with(|s| s.relay_unlock(except, reference, terminal));
     }
 
+    /// [`Session::send_lockout`].
+    pub fn send_lockout(&self, reference: u32) {
+        self.with(|s| s.send_lockout(reference));
+    }
+
+    /// [`Session::relay_lockout`].
+    pub fn relay_lockout(&self, except: u8, reference: u32) {
+        self.with(|s| s.relay_lockout(except, reference));
+    }
+
     /// [`Session::relay_revive`].
     pub fn relay_revive(&self, target: u8, by: u8, perks: u8) {
         self.with(|s| s.relay_revive(target, by, perks));
@@ -3734,6 +3786,12 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
                 b.extend_from_slice(&body);
             }
         }
+        Msg::Lockout { reference } => {
+            b.push(32);
+            b.extend_from_slice(&features::LOCKOUT.to_le_bytes());
+            b.extend_from_slice(&4u16.to_le_bytes());
+            b.extend_from_slice(&reference.to_le_bytes());
+        }
         Msg::ItemUse(u) => {
             if let Some(body) = item_use::encode(u) {
                 b.push(32);
@@ -4033,6 +4091,7 @@ pub(crate) fn decode(b: &[u8]) -> Option<Msg> {
                 (features::ACTS, body) => Msg::Acts(acts::decode(body)?),
                 (features::SNEAK, body) => Msg::Sneak(sneak::decode(body)?),
                 (features::STEALTH, body) => Msg::Stealth(stealth::decode(body)?),
+                (features::LOCKOUT, &[a, b, c, d]) => Msg::Lockout { reference: u32::from_le_bytes([a, b, c, d]) },
                 _ => return None,
             };
             r.0 = &[];
@@ -4161,6 +4220,22 @@ mod tests {
         assert!(!c.first(revive_key(2, 3, 0), t));
         assert!(c.first(revive_key(2, 4, 0), t), "another reviver");
         assert!(c.first(door_key(0x00AB_C001, true), t + COPY_WINDOW), "after the window");
+    }
+
+    /// Every kind of copy key has its own tag: a lockout of a low reference is not taken
+    /// as a copy of a revive whose target and reviver pack to the same number.
+    #[test]
+    fn a_lockout_and_a_revive_have_different_keys() {
+        let (target, by) = (3u8, 1u8);
+        let packed = u32::from(target) | u32::from(by) << 8;
+        assert_ne!(lockout_key(packed), revive_key(target, by, 0));
+        assert_ne!(lockout_key(packed), answer_key(target, by, 0));
+        assert_ne!(lockout_key(packed), unlock_key(packed, false));
+        assert_ne!(lockout_key(packed), door_key(packed, false));
+        let mut c = Copies::default();
+        let t = Instant::now();
+        assert!(c.first(revive_key(target, by, 0), t));
+        assert!(c.first(lockout_key(packed), t), "a lockout is not a revive's copy");
     }
 
     /// A door that goes open, close, open inside the window is three events: the second
@@ -4334,6 +4409,7 @@ mod tests {
             Msg::Hit { id: 1, by: 0x00AB_C105, hit: HitView { target: 7, dealt: 0.0, weapon: 0, location: HitView::OBJECT, critical: false, power: false, limb: None, flags: 0, ammo: 0, blast: 0x0001_540D, poison: 0, at: None } },
             Msg::Hit { id: 2, by: 0x00AB_C106, hit: HitView { power: true, blast: 0x0001_540D, ..hit(0x00AB_C104) } },
             Msg::Unlock { reference: 0x0001_2345, terminal: true },
+            Msg::Lockout { reference: 0x0001_2346 },
             Msg::Clock(ClockView { year: 2281.0, month: 9.0, day: 19.0, hour: 13.25, days_passed: 6.05 }),
             Msg::Scene(SceneView::default()),
             Msg::Scene(scene()),
@@ -4570,6 +4646,60 @@ mod tests {
         b.relay_door(0, 0x0BAD, true);
         seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
         assert!(!seen[1].iter().any(|e| matches!(e, Event::Unlocked { .. } | Event::Door { .. })), "{:?}", seen[1]);
+    }
+
+    /// A guest's terminal lockout (#9277) reaches the host's game once, and the other guests
+    /// only once the game passes it on; the host's own reaches every guest.
+    #[test]
+    fn a_lockout_goes_both_ways_like_an_unlock() {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut a = Session::join_on(Box::new(hub.endpoint(addr(2))), Box::new(secret()), &[addr(1)], 0, "A", 1);
+        let mut b = Session::join_on(Box::new(hub.endpoint(addr(3))), Box::new(secret()), &[addr(1)], 0, "B", 2);
+        let mut clock = Instant::now();
+        let step = Duration::from_millis(10);
+        run(&mut [&mut host, &mut a, &mut b], &mut clock, step, |seen| welcomed(&seen[1]) && welcomed(&seen[2]));
+        let ida = a.id().unwrap();
+        // A guest's: the host has it once (sent COPIES times), the other guest not yet.
+        a.send_lockout(0x0001_7A11);
+        let mut seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+        assert_eq!(seen[0].iter().filter(|e| **e == Event::LockedOut { id: ida, reference: 0x0001_7A11 }).count(), 1, "{:?}", seen[0]);
+        assert!(!seen[2].iter().any(|e| matches!(e, Event::LockedOut { .. })), "{:?}", seen[2]);
+        // The game's checks passed: the other guest has it, the sender does not hear its own.
+        host.relay_lockout(ida, 0x0001_7A11);
+        seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+        assert_eq!(seen[2].iter().filter(|e| **e == Event::LockedOut { id: 0, reference: 0x0001_7A11 }).count(), 1, "{:?}", seen[2]);
+        assert!(!seen[1].iter().any(|e| matches!(e, Event::LockedOut { .. })), "{:?}", seen[1]);
+        // The host's own lockout: every guest has it, once.
+        host.send_lockout(0x0001_7A12);
+        seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+        for g in [1, 2] {
+            assert_eq!(seen[g].iter().filter(|e| **e == Event::LockedOut { id: 0, reference: 0x0001_7A12 }).count(), 1, "{:?}", seen[g]);
+        }
+        // A guest cannot pass anything on.
+        b.relay_lockout(0, 0x0001_7A13);
+        seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+        assert!(!seen[1].iter().any(|e| matches!(e, Event::LockedOut { reference: 0x0001_7A13, .. })), "{:?}", seen[1]);
+    }
+
+    /// The lockout lane is required (#9277): a build without it and one with it refuse each
+    /// other, so a lobby never mixes games that keep lockouts with games that do not.
+    #[test]
+    fn the_lockout_lane_is_required() {
+        let current = Offer::default();
+        let mut older = current.clone();
+        older.without(features::LOCKOUT);
+        assert_eq!(current.select(&older), Err(Mismatch::Required(features::LOCKOUT)));
+        assert_eq!(older.select(&current), Err(Mismatch::Required(features::LOCKOUT)));
+        // Its body is exactly a reference: a longer or shorter one does not parse.
+        let mut long = encode(&Msg::Lockout { reference: 7 });
+        long[5 + 1 + 4] = 5;
+        long.push(0);
+        assert!(decode(&long).is_none());
+        let mut short = encode(&Msg::Lockout { reference: 7 });
+        short[5 + 1 + 4] = 3;
+        short.pop();
+        assert!(decode(&short).is_none());
     }
 
     /// A guest's revive of another guest reaches the host's game, and its target only once
