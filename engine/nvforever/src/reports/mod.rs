@@ -1064,13 +1064,12 @@ fn list_model_sources(world: Option<Res<crate::world::WorldData>>) {
 /// The anomaly detectors that read the game's state each frame (anomaly.rs), and the ones
 /// the log lines found since the last frame, given where the player is.
 fn detect(
-    real: Res<Time<Real>>,
+    (real, frame): (Res<Time<Real>>, Res<crate::frame_parts::LastFrame>),
     loading: Option<Res<nvf_play::loading::Loading>>,
     intent: Option<Res<nvf_play::player::MoveIntent>>,
     (locks, seat): (Option<Res<nvf_play::control::ControlLocks>>, Option<Res<nvf_play::furniture::PlayerSeat>>),
     voice: Option<Res<nvf_play::voice::VoiceState>>,
     memory: Option<Res<crate::memory_budget::MemoryBudget>>,
-    frame: Res<crate::frame_parts::LastFrame>,
     mut c: ResMut<Collector>,
 ) {
     let c = &mut *c;
