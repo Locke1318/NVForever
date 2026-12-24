@@ -701,11 +701,12 @@ pub fn keep_step_speed(target_pace: f32, away: f32, keep: f32, walk: f32, run: f
 /// A target that has moved this far from where the way to it was planned to is planned
 /// for again, and not more often than every [`REPLAN_SECONDS`] [our choice].
 const REPLAN_DISTANCE: f32 = 64.0;
+const REPLAN_SECONDS: f64 = 0.5;
+
 /// Seconds between two looks of an actor waiting for its package's furniture, which others
 /// hold ([`Ai::look_for_freed_seat`]): as long as one the engine refused waits
 /// (`fnv_actor::furniture_retry::BUSY_RETRY_SECONDS`) [design, #8204].
 const SEAT_LOOK_SECONDS: f64 = 5.0;
-const REPLAN_SECONDS: f64 = 0.5;
 
 /// A walking actor is asked by the next door of its way when that door is within this
 /// many units beyond the step it takes (`fnv_game::npc_doors`) [design].
