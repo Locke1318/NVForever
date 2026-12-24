@@ -164,6 +164,17 @@ wide across the way: 37 ms with the budget at 100,000 triangles, 115,072 searche
 [hypothesis] This is what set Dad's escort from Vault 112 to Rivet City aside (Tale of Two
 Wastelands); which leg ran out there has not been read from the game's navmesh.
 
+[design, #9535: `fnv_nav::detour`] **A long way round is explained, not refused.** A walk of
+a package within one space, more than 4 times as long as the straight line and 8,192 units
+longer, is followed by a log line "goes a long way round": one more search, with everything open (obstacles, closed
+doors, navmeshes switched off, triangles the actor keeps off or pays more for), finds the
+direct way and names what it crosses, or says that the navmesh has no short way. It is
+asked once per actor and place, looks at 50,000 triangles at most, and changes no walk.
+`fnvtool nav path` gives the same as `direct`; `--obstacle <ref>` stands an obstacle up
+that the data place disabled. Whether such a walk should be refused is an open question
+(docs/owner-review.md): none of the notes here say what the original does with an actor
+whose way is cut (docs/design/actor-behaviour.md, "No way there").
+
 [design, #5547: `PathParams::fallback`, `fnv_ai::Ai::set_nav_body`, engine
 `nav_bodies.rs`] Ways are planned for an actor's own body where the engine measured
 it: its clearance is its blocking radius (held within 10..40 units), its slope limit

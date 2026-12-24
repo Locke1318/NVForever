@@ -118,6 +118,10 @@ pub struct PathParams {
     /// as a shortcut"; hypothesis: a way without them is taken however long, and one through
     /// them is costed as any other].
     pub through_minimal_use: bool,
+    /// Cut and switched-off triangles, closed doors and every kind of triangle this actor
+    /// keeps off count as open: only for asking what the direct way is closed by
+    /// ([`NavGraph::direct_way`]), never for a walk.
+    pub through_closed: bool,
 }
 
 impl Default for PathParams {
@@ -146,6 +150,7 @@ impl Default for PathParams {
             through_disabled: false,
             fallback: None,
             through_minimal_use: false,
+            through_closed: false,
         }
     }
 }
@@ -358,7 +363,7 @@ impl NavGraph {
     fn passable_for_path(&self, t: u32, e: usize, p: &PathParams, door_endpoints: &[u32]) -> Option<u32> {
         let tri = &self.tris[t as usize];
         let n = tri.next[e];
-        if n == NONE || !self.usable(n) {
+        if n == NONE || !(self.usable(n) || p.through_closed && !self.tris[n as usize].has(tri_flags::DELETED)) {
             return None;
         }
         match tri.kind[e] {
@@ -369,6 +374,9 @@ impl NavGraph {
             }) => {}
             EdgeKind::LedgeUp if p.ledges && self.ledge_rise(t, e) <= p.ledge_rise_max => {}
             _ => return None,
+        }
+        if p.through_closed {
+            return Some(n);
         }
         if p.large && self.tris[n as usize].has(tri_flags::NO_LARGE_CREATURES) {
             return None;
@@ -905,6 +913,13 @@ impl NavGraph {
             Err(PathError::Unreachable { expanded }) => Err(PathError::Unreachable { expanded: spent + expanded }),
             Err(e) => Err(e),
         }
+    }
+
+    /// One leg within `space` with `p` as it stands, by triangles alone (no areas, no
+    /// second search): for [`NavGraph::direct_way`].
+    pub(crate) fn leg_in_space(&self, start: u32, s_at: [f32; 3], goal: u32, g_at: [f32; 3], space: Space, p: &PathParams) -> Option<Leg> {
+        let (chain, _) = self.search(start, s_at, goal, g_at, space, p, &[], 1.0).ok()?;
+        self.legs_of(&chain, s_at, g_at, space, space, p).pop()
     }
 
     /// Whether `goal` provably cannot be reached from `start`: a backwards search from

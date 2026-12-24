@@ -3008,6 +3008,36 @@ fn a_follower_whose_target_stays_out_of_reach_gives_up_after_the_cap() {
     assert!(set_aside(&s), "{ev:?}");
 }
 
+/// #9535: the short way is cut by an obstacle that stands now, so the walk goes a long way
+/// round: the log names the obstacle, once for that place.
+#[test]
+fn a_long_way_round_says_what_cuts_the_direct_one() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_RUN]);
+    // A wall along x = 100..200, open at its near end and 5,900 units off.
+    let mut m = grid(1, [0.0, 0.0], 60, 0.0);
+    for j in 1..59 {
+        for h in 0..2 {
+            m.triangles[(j * 60 + 1) * 2 + h].flags |= tri_flags::DELETED;
+        }
+    }
+    s.nav = NavGraph::assemble(&[(&m, Some(CELL_A), Some(A))]);
+    let block = fnv_nav::obstacles::Obstacle { reference: 0x5B0, space: A, position: [150.0, 50.0, 0.0], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0, bounds: ([-30.0, -30.0, 0.0], [30.0, 30.0, 90.0]), initially_enabled: false };
+    s.nav.set_obstacles(vec![block], |_| true);
+    s.run(2.0);
+    let detours = |s: &Sim<'_>| s.events(R_RUN).into_iter().filter(|e| matches!(e, AiEvent::Detour { .. })).cloned().collect::<Vec<_>>();
+    let said = detours(&s);
+    let [AiEvent::Detour { straight, length, direct: Some(d), .. }] = &said[..] else { panic!("{:?}", s.events(R_RUN)) };
+    assert!(*straight < 500.0 && *length > 11_000.0 && d.length < 700.0, "{said:?}");
+    assert_eq!(d.obstacles, [0x5B0]);
+    assert_eq!(s.ai.agents[&FormId(R_RUN)].activity, Activity::Travelling);
+    // Planned again for the same place: not said again.
+    s.game.evaluate_package(FormId(R_RUN));
+    s.ai.agents.get_mut(&FormId(R_RUN)).unwrap().activity = Activity::None;
+    s.run(2.0);
+    assert_eq!(detours(&s).len(), 1);
+}
+
 /// Cell A in two parts that only cell B joins, a door to it from each (#9509): one
 /// at the origin with DOOR_A, the other 2,000 east of it with a door of its own.
 fn two_parts_joined_by_cell_b() -> NavGraph {

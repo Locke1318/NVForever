@@ -4227,6 +4227,7 @@ impl Core {
                 || matches!(
                     e.event,
                     AiEvent::Trip { .. }
+                        | AiEvent::Detour { .. }
                         | AiEvent::Unreachable { .. }
                         | AiEvent::PutThere { .. }
                         | AiEvent::DoorsClosedToIt { .. }
@@ -4493,6 +4494,27 @@ pub fn log_startup(mut res: ResMut<Residents>) {
     }
 }
 
+/// What the direct way is closed by, for a long way round ([`AiEvent::Detour`]).
+fn direct_way(d: Option<&fnv_nav::DirectWay>) -> String {
+    let Some(d) = d else { return "the navmesh has no short way there, whatever were open".to_string() };
+    let refs = |what: &str, l: &[u32]| (!l.is_empty()).then(|| format!("{what} {}", l.iter().map(|r| format!("0x{r:08X}")).collect::<Vec<_>>().join(", ")));
+    let count = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}"));
+    let on_it: Vec<String> = [
+        refs("obstacles", &d.obstacles),
+        refs("closed doors", &d.doors),
+        refs("navmeshes switched off", &d.navmeshes),
+        count(d.large, "triangles closed to large creatures"),
+        count(d.water, "water triangles"),
+        count(d.steep, "triangles too steep"),
+        count(d.narrow, "edges too narrow"),
+        count(d.avoided, "triangles in places it avoids"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    format!("the direct way of {:.0} units has {}", d.length, if on_it.is_empty() { "nothing closed on it".to_string() } else { on_it.join("; ") })
+}
+
 /// One line for the log.
 fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
     let n = |f: &FormId| data.name(*f);
@@ -4579,6 +4601,7 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             away.map(|a| format!("{a:.0} units away, ")).unwrap_or_else(|| "in another cell, ".into()),
             doors.len()
         ),
+        AiEvent::Detour { package, straight, length, direct } => format!("goes a long way round ({}): {length:.0} units for {straight:.0} in a straight line; {}", n(package), direct_way(direct.as_ref())),
         AiEvent::RoundTrip { door, target } => format!("went through load door {door} and came straight back while {} stayed here: leaves it out until {} leaves", n(target), n(target)),
         AiEvent::CaughtUp { target, away, stop_at, .. } => format!("has caught up with {}: {away:.0} units away, stops within {stop_at:.0}", n(target)),
         AiEvent::FollowNoWay { package, target, why, retry } => format!("finds no way after {} ({}): {why}; stands, tries again in {retry:.0}s", n(target), n(package)),

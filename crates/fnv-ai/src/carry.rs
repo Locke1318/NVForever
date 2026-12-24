@@ -328,6 +328,10 @@ pub enum AiEvent {
     PushedBack { package: FormId, away: f32 },
     /// A walk was planned.
     Trip { package: FormId, to: [f32; 3], space: Space, length: f32, doors: Vec<FormId>, running: bool, patrol_point: Option<FormId> },
+    /// The way just planned is a long way round (`length` units for `straight` in a
+    /// straight line): `direct` is the way with everything open and what closes it, `None`
+    /// when the navmesh has none (`fnv_nav::detour`, #9535). Said once per place.
+    Detour { package: FormId, straight: f32, length: f32, direct: Option<fnv_nav::DirectWay> },
     /// Already where the package wants it.
     AlreadyThere { package: FormId },
     Door { door: FormId, to_door: FormId },
@@ -1056,6 +1060,8 @@ pub struct Ai {
     /// seconds): for [`TRIGGER_AGAIN_SECONDS`] after it, it greets where the player
     /// stands instead of waiting for the trigger location (#3464).
     talk_ended: BTreeMap<FormId, f64>,
+    /// The place each actor's last long way round led to ([`AiEvent::Detour`]).
+    detoured: BTreeMap<FormId, Place>,
     /// Progress a loaded save kept, by actor, until the actor takes up that package again
     /// ([`crate::progress`]).
     pub(crate) restored: BTreeMap<FormId, crate::progress::Progress>,
@@ -1243,7 +1249,7 @@ fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), laid: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), laid: Default::default(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -4250,8 +4256,8 @@ impl Ai {
         let a = self.agents.get_mut(&actor).expect("listed");
         (a.walker.speed, a.walk_pace) = (speed, own);
         let from = Place { space: a.walker.space, pos: a.walker.feet };
-        let way = |a: &mut Agent, to: Place| a.walker.go_to(nav, to, &params).map(|path| (path.legs.iter().filter_map(|l| l.door.map(|d| FormId(d.door))).collect::<Vec<_>>(), path.length));
-        let mut planned = way(a, to).map(|(doors, length)| (doors, length, to));
+        let way = |a: &mut Agent, to: Place| a.walker.go_to(nav, to, &params).map(|path| (path.legs.iter().filter_map(|l| l.door.map(|d| FormId(d.door))).collect::<Vec<_>>(), path.length, fnv_nav::detour::is_detour(path, from, to)));
+        let mut planned = way(a, to).map(|(doors, length, round)| (doors, length, to, round));
         // [design, #7226] A place inside the bounds of a door that opens in place and is
         // closed to it (locked, refused) is no end for a path: the bounds take in the
         // space the leaf swings through, and a marker in front of the closed leaf lies
@@ -4264,14 +4270,14 @@ impl Ai {
             let clear = params.radius + fnv_nav::doors::STOP_MARGIN;
             let stands: Vec<Place> = nav.doors_holding(to, &params).into_iter().filter_map(|d| nav.in_place.get(&d)).flat_map(|d| d.outside(to.pos, clear)).map(|pos| Place { space: to.space, pos }).collect();
             for stand in stands {
-                if let Ok((doors, length)) = way(a, stand) {
-                    planned = Ok((doors, length, stand));
+                if let Ok((doors, length, round)) = way(a, stand) {
+                    planned = Ok((doors, length, stand, round));
                     break;
                 }
             }
         }
         match planned {
-            Ok((doors, length, end)) => {
+            Ok((doors, length, end, round)) => {
                 let event = AiEvent::Trip { package, to: end.pos, space: end.space, length, doors, running, patrol_point };
                 // A walk planned at speeds of 0 keeps its gait for when they come back; an
                 // earlier walk's stop is not this one's (issue #2118).
@@ -4287,6 +4293,12 @@ impl Ai {
                 a.trip_started = game.time;
                 a.trip_from = a.walker.travelled;
                 self.log(game, actor, event);
+                // A long way round: what closes the direct one is looked for once per
+                // place, so one more search for a walk of minutes (#9535).
+                if round && self.detoured.insert(actor, end) != Some(end) {
+                    let direct = nav.direct_way(from, end, &params);
+                    self.log(game, actor, AiEvent::Detour { package, straight: goal::dist(from.pos, end.pos), length, direct });
+                }
             }
             Err(e) => {
                 a.talk = None;

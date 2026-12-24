@@ -10,6 +10,7 @@ use std::collections::HashSet;
 const W: Space = Space::World(0x3C);
 
 mod budget;
+mod detour;
 mod reach;
 
 /// A navmesh over a grid of `nx` × `ny` squares of side `size` from `origin`, each
