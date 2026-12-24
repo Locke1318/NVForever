@@ -2252,6 +2252,13 @@ fallbacks (an empty list, e.g. capabilities not read); upstream panics there (`u
 FIFO is the one present mode every Vulkan surface must offer [documented: Vulkan spec,
 `VkPresentModeKHR`]. Nothing else changes.
 
+Marks for the stall watch (marked `NVForever (#9254)` or by `crate::nvf_waits`; the new
+`src/nvf_waits.rs` holds them): counters around the calls that can hold a frame up
+(`block_on_render_pipeline`, a pipeline's compile task from its asking to its end, the
+swapchain's take and present, the frame's submissions, a screenshot's readback) and where the
+main and the render thread are in their frame (`pipelined_rendering.rs`). Relaxed atomics
+only, read by nvforever's `stall_watch.rs` from a thread of its own; nothing else changes.
+
 ## bevy_shader 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
 
 The shader cache, for composed shaders kept between runs (perf/pipeline-cache, 2026-11-19).
