@@ -375,6 +375,8 @@ the speaker is a drawn NPC with head parts:
   beards, eyebrows; eyes and upper teeth have nothing to apply) is drawn from a mesh of
   its own; each frame its vertices are: the model's, FaceGen-shaped as the actor's face
   is, plus Σ weight × displacement over the channels applied;
+- on Linux the mouth's time runs 70 ms behind the sound's, start, emotion and end alike,
+  since the larger output buffer there has the voice heard that much later (`AudioOut::added_delay`, #8618) [design];
 - **channels applied to the morphs**: the 16 phonemes, BlinkLeft/Right, the six brow
   channels, the squints and (since 2026-10-18) LookDown/Left/Right/Up — 30 channels; the
   Look channels move the eyes and the lids round them (§3.3); the brow-down, brow-in and

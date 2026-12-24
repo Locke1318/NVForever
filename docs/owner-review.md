@@ -73,6 +73,19 @@ the bullet and note the ruling in the spec it links to.
   interval is observer check 221. Ruling otherwise: back to 1 ÷ Attack Shots/Sec for
   NPCs (`fnv_combat::attack::npc_clip_timing`)
   ([combat-rules section 4.1](spec-notes/combat-rules.md)).
+- **Linux: every sound 70 ms later, for no pops through short stalls (#8618).** [design,
+  #8618] On Linux and the Steam Deck the sound buffer is now twice as long: a stall of the
+  sound thread under about 85 ms should no longer pop (before: about 43 ms; measured with a
+  stand-in device, not yet on a Deck). The price is that every
+  sound there, shots and menu clicks too, is heard 70 ms later on average (162 ms after its
+  start instead of 92, 93 ms more at most), and that quick shots start on a coarser beat (a
+  sound can start every 85 to 128 ms, before every 43 to 85). Mouths wait the 70 ms with
+  the voice; the opening film's picture does not. Windows and macOS are unchanged. The
+  size tried in between (3072 frames) still popped at 50 ms. Ruling otherwise: back to the old size (`alsa_frames`
+  returns `None`) and the pops of the reports stay. Not built, and yours to ask for: a
+  real-time priority for the sound thread on Linux, which might let the buffer be short
+  again, or a Sound tab row for its length
+  (`engine/nvf-play/src/audio_out.rs`, "The buffer on Linux").
 - **Pip-Boy pages from their menu files by default (#2215).** [design, #2215] An absent
   `[UI] TileMenus` selects StatsMenu, InventoryMenu, RepairMenu, ItemModMenu, MapMenu and
   QuantityMenu, keeping the hand-built fallback for missing or cut-down files. An empty
