@@ -1632,7 +1632,7 @@ below cover them all.
 ### A control (keyboard and mouse)
 
 - On the page: Enter or a click: bind a new key or mouse button to the control (a control
-  that had it gets the old one). Delete clears its key.
+  that had it gets the old one). Delete clears both.
 - In full: a key replaces the control's key, a mouse button its mouse button. Kept under the
   control's name in [Controls] of NVForever.ini. Sprint (NVForever's own, at the end of
   Movement) is greyed and cannot be rebound while its NVF Features › Advanced Movement switch

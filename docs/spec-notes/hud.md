@@ -553,7 +553,9 @@ menu's (`dialogue_menu.rs`).
   `Map Markers`] An actor is a tick over the strip, red when hostile and amber (the HUD's
   colour) otherwise; a map marker is a small triangle under the letters, hollow before
   the player has been there (`glow_hud_compass_landmark.dds`) and filled after
-  (`…_landmark_discovered.dds`). The triangle's size and place are fitted to those
+  (`…_landmark_discovered.dds`). The HUD file names only the hollow one, so the code sets
+  the other [hypothesis]; the tile-drawn HUD does the same (#9765, `ui_hud::copies`), and
+  a HUD mod's own hollow picture stays. The triangle's size and place are fitted to those
   screenshots: drawn at 0.6 of its texture with its middle 46.7 down the window. So were
   the tick's until #3310 (26 units high, its top 9 below the window's).
 - **The actor ticks' box** (#3310; the hand-built HUD, `compass::mark_box`; the tile HUD
