@@ -279,3 +279,147 @@ fn a_cloaked_player_that_gave_itself_away_is_searched_for_and_fought() {
     watches(&mut g, &measured(true, Situation { distance: 170.0, ..Default::default() }), 1.0);
     assert_eq!(g.player_sneak_state(), (SneakState::Caution, Some(FIRST)));
 }
+
+/// A measurement of the sneaking player with a clear line to it.
+fn sneaker(band: Band) -> Detection {
+    Detection { target_sneaking: true, clear: true, ..seen(band) }
+}
+
+/// A round of the three raiders each measuring the sneaking player in the open.
+fn three(g: &mut Game, bands: [Band; 3]) {
+    g.time += 0.25;
+    g.detection.measures_player = true;
+    let raiders = [(FIRST, 300.0), (SECOND, 600.0), (THIRD, 900.0)];
+    for ((r, _), band) in raiders.into_iter().zip(bands) {
+        if !g.is_dead(r) {
+            g.detection.record(r, PLAYER, sneaker(band), g.time);
+            g.observe_threat(r, PLAYER, &sneaker(band), [100.0, 0.0, 0.0]);
+        }
+    }
+    g.detection.forget_older_than(g.time - 1.0);
+    let near: BTreeMap<FormId, [f32; 3]> = raiders.into_iter().filter(|(r, _)| !g.is_dead(*r)).map(|(r, x)| (r, [x, 0.0, 0.0])).collect();
+    g.lose_unmeasured(&near.keys().copied().collect());
+    g.settle_awareness();
+    g.raise_alarms(&near);
+    g.awareness.take_changes();
+}
+
+fn states(g: &Game) -> [State; 2] {
+    [g.awareness.state(SECOND), g.awareness.state(THIRD)]
+}
+
+use Band::{Detected, Hidden, Noticed};
+
+/// #9443: three raiders find the sneaking player, the first is shot dead 0.4 s or 1.4 s
+/// after its fight began: the others take up neither the fight nor a search, though they
+/// detect the player; the sneak word is `[DETECTED]`, then `[HIDDEN]` once they lose it.
+#[test]
+fn a_kill_before_the_others_join_leaves_them_out() {
+    let f = fixture();
+    // Whether the others have the player from the first moment, a little later, or only half.
+    for later in [Detected, Noticed, Hidden] {
+        for rounds in [2, 6] {
+            let mut g = game(&f);
+            three(&mut g, [Detected, later, later]);
+            assert_eq!(g.player_sneak_state(), (SneakState::Danger, Some(FIRST)));
+            for _ in 1..rounds {
+                three(&mut g, [Detected; 3]);
+                assert_eq!(states(&g), [State::Normal; 2], "{later:?}: they wait");
+            }
+            g.kill(FIRST, Some(PLAYER));
+            assert_eq!(g.player_sneak_state().0, SneakState::Detected, "on the frame of the death");
+            for band in [Detected, Noticed].into_iter().flat_map(|b| [b; 20]) {
+                three(&mut g, [Hidden, band, band]);
+                assert_eq!(states(&g), [State::Normal; 2]);
+                assert_eq!(g.player_sneak_state().0, if band == Detected { SneakState::Detected } else { SneakState::Hidden });
+            }
+            assert_eq!(hunters(&g), 0);
+            // Lost, and found again: one attacks, and calls the other, who is left alive to join.
+            three(&mut g, [Hidden; 3]);
+            three(&mut g, [Hidden, Detected, Detected]);
+            assert_eq!(states(&g), [State::Combat, State::Normal]);
+            for _ in 0..7 {
+                three(&mut g, [Hidden, Detected, Detected]);
+            }
+            assert_eq!(states(&g), [State::Combat; 2]);
+        }
+    }
+}
+
+/// #9443: left alive, the first is joined 1 to 2 s after its fight began, in Combat; killed
+/// after that, the others fight on for 40 s under `[DANGER]`. With the player undetected for
+/// a few seconds at a time they stay in Combat too, but the word goes by detection (#9215).
+#[test]
+fn a_kill_after_the_others_joined_leaves_them_fighting() {
+    let f = fixture();
+    let mut g = game(&f);
+    three(&mut g, [Detected; 3]);
+    let began = g.time;
+    while states(&g) != [State::Combat; 2] {
+        three(&mut g, [Detected; 3]);
+        assert!(g.time - began < 2.0, "{:?}", states(&g));
+    }
+    assert!(g.time - began > 1.4, "{}", g.time - began);
+    g.kill(FIRST, Some(PLAYER));
+    for i in 0..160 {
+        assert_eq!(states(&g), [State::Combat; 2], "{} s after the kill", f64::from(i) * 0.25);
+        let band = if i >= 80 && i % 40 < 24 { Hidden } else { Detected };
+        three(&mut g, [Hidden, band, band]);
+        assert_eq!(g.player_sneak_state().0, if band == Detected { SneakState::Danger } else { SneakState::Hidden });
+    }
+}
+
+/// One that waits when the first still fights but has lost the player by then is called: it
+/// searches. One without a clear line is called in the round the fight begins, as before.
+#[test]
+fn the_call_reaches_those_that_do_not_detect_the_player() {
+    let f = fixture();
+    let mut g = game(&f);
+    three(&mut g, [Detected; 3]);
+    for _ in 0..7 {
+        assert_eq!(states(&g), [State::Normal; 2]);
+        three(&mut g, [Detected, Hidden, Hidden]);
+    }
+    assert_eq!(states(&g), [State::Alert; 2]);
+    let mut g = game(&f);
+    let behind_a_wall = Detection { clear: false, ..sneaker(Hidden) };
+    g.detection.record(SECOND, PLAYER, behind_a_wall, 0.25);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Detected)]);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Detected)]);
+    assert_eq!(g.awareness.state(SECOND), State::Alert);
+}
+
+/// The wait ends at once when the player gives itself away: it stands up, or hurts one.
+#[test]
+fn a_waiting_comrade_joins_at_once_when_the_player_stands_up_or_hurts_it() {
+    let f = fixture();
+    for stands in [true, false] {
+        let mut g = game(&f);
+        three(&mut g, [Detected; 3]);
+        g.kill(FIRST, Some(PLAYER));
+        three(&mut g, [Hidden, Detected, Detected]);
+        assert_eq!(states(&g), [State::Normal; 2]);
+        if stands {
+            round(&mut g, 0.25, &[(SECOND, PLAYER, Detected)]);
+        } else {
+            g.hurt_by(SECOND, PLAYER, [100.0, 0.0, 0.0]);
+            three(&mut g, [Hidden, Detected, Hidden]);
+        }
+        assert_eq!(g.awareness.state(SECOND), State::Combat, "stands: {stands}");
+    }
+}
+
+/// After the first one's death nobody watches the player for good.
+#[test]
+fn a_comrade_left_out_attacks_a_player_it_never_loses_after_a_while() {
+    let f = fixture();
+    let mut g = game(&f);
+    three(&mut g, [Detected; 3]);
+    g.kill(FIRST, Some(PLAYER));
+    let killed = g.time;
+    while g.awareness.state(SECOND) != State::Combat {
+        three(&mut g, [Hidden, Detected, Detected]);
+        assert!(g.time - killed <= Timers::default().alarm + 0.5);
+    }
+    assert!(g.time - killed >= Timers::default().alarm - 0.5);
+}

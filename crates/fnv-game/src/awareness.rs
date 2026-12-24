@@ -854,6 +854,8 @@ pub struct Awarenesses {
     /// Who fired at whom last (`crate::under_fire`, #9602). Not saved: the next shot tells it
     /// again.
     pub(crate) under_fire: crate::under_fire::UnderFire,
+    /// Who waits to join a comrade's fight with whom (`crate::joining`, #9443). Not saved.
+    pub(crate) waiting: BTreeMap<(FormId, FormId), crate::joining::Waiting>,
     rng: u64,
 }
 
@@ -875,6 +877,9 @@ impl Awarenesses {
             *at -= seconds;
         }
         self.under_fire.age(seconds);
+        for w in self.waiting.values_mut() {
+            w.since -= seconds;
+        }
     }
 
     /// The share of the running speed `actor` keeps ([`Self::pace`]).
@@ -1559,6 +1564,9 @@ impl Game<'_> {
             return;
         }
         if det.cloaked && !self.knows_of(detector, target) {
+            return;
+        }
+        if self.waits_to_join(detector, target, det) {
             return;
         }
         let t = self.awareness_timers();

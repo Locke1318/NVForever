@@ -304,7 +304,7 @@ impl Settings {
 
         let value = self.base_value + sound + visual + self.skill_mult * (detector_skill - target_skill);
         let cloaked = p.target_invisible && self.stealthboy_mult <= 0.0 && s.action_sound <= 0.0;
-        Detection { cloaked, value, band: self.band(value), attenuation: a, sound, visual, detector_skill, target_skill, seen: s.camera_sight.unwrap_or(seen), clear: s.line_of_sight, ambush_sighting: None }
+        Detection { cloaked, target_sneaking: s.sneaking, value, band: self.band(value), attenuation: a, sound, visual, detector_skill, target_skill, seen: s.camera_sight.unwrap_or(seen), clear: s.line_of_sight, ambush_sighting: None }
     }
 }
 
@@ -503,6 +503,8 @@ pub struct Detection {
     /// knows nothing of it yet starts neither a search nor a fight over that
     /// ([`Game::knows_of`], #9149).
     pub cloaked: bool,
+    /// The target was sneaking ([`crate::joining`]).
+    pub target_sneaking: bool,
     /// Where the target and trigger were when a waiting ambusher detected the target.
     pub ambush_sighting: Option<AmbushSighting>,
 }

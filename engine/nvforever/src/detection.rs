@@ -246,6 +246,8 @@ pub struct DetectionState {
     last: HashMap<u32, ([f32; 3], f32)>,
     /// Each actor's compass heading at the last measurement, and when.
     headings: HashMap<u32, (f32, f32)>,
+    /// `NVF_PLAY_TEST_KILL_FIRST`: who first fought the player, since when, killed.
+    first_fighter: Option<(FormId, f64, bool)>,
     /// The loudest shot each shooter fired since the last measurement.
     shots: HashMap<u32, f64>,
     /// Impacts (where, whose, how loud: [`impact_loudness`]), and actors hit (who, by
@@ -401,6 +403,14 @@ fn see_through() -> layers::LayerSet {
 fn unseen() -> bool {
     static UNSEEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *UNSEEN.get_or_init(|| std::env::var("NVF_PLAY_TEST_UNSEEN").is_ok_and(|v| v == "1"))
+}
+
+/// Test aid `NVF_PLAY_TEST_KILL_FIRST=<seconds>`: the first actor to go into Combat with the
+/// player dies by the player's hand that many seconds (`Game::time`) after its fight began,
+/// once a run, so a kill does not hang on when the actor happened to see the player (#9443).
+fn kill_first_after() -> Option<f64> {
+    static AFTER: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *AFTER.get_or_init(|| std::env::var("NVF_PLAY_TEST_KILL_FIRST").ok().and_then(|v| v.trim().parse().ok()))
 }
 
 /// An actor's eyes, game space: `eye` above its feet (its origin), but for a body that is
@@ -1179,6 +1189,7 @@ fn measure(
     let player_shot = shots.get(&FormId::PLAYER_REF.0).copied().unwrap_or(0.0);
     let mut player_noise = 0.0;
     let mut player_cover = 0.0;
+    let first_fighter = &mut state.first_fighter;
     let (alert_changes, barks, held, companions) = with_world(rt, sim, |rt| {
         let g = &mut rt.game;
         // The player's own noise, for the sneak gauges (nvf_play::sneak_gauges).
@@ -1442,6 +1453,17 @@ fn measure(
             debug!("alert: {} does not say {topic}: {} said a line of that kind {:.0} s ago (group cooldown)", g.data.name(*who), g.data.name(*by), g.awareness.said.iter().rev().find(|s| s.speaker == *by).map_or(0.0, |s| g.time - s.time));
         }
         let changes = g.awareness.take_changes();
+        if let Some(after) = kill_first_after() {
+            if first_fighter.is_none() {
+                *first_fighter = changes.iter().find(|c| c.to == State::Combat && c.about == Some(FormId::PLAYER_REF)).map(|c| (c.actor, c.time, false));
+            }
+            if let Some((who, began, done)) = first_fighter.as_mut().filter(|f| !f.2 && g.time - f.1 >= after) {
+                *done = true;
+                if g.kill(*who, Some(FormId::PLAYER_REF)) {
+                    info!("test aid: the player killed {who}, the first to fight, {:.2} s after its fight began", g.time - *began);
+                }
+            }
+        }
         // Why each one that went into Combat about someone fights them (#3335: a player's
         // report showed an actor going for the companion and nothing saying why).
         let why: Vec<Option<String>> = changes.iter().map(|c| (c.to == State::Combat).then_some(c.about).flatten().map(|o| g.combat_reason(c.actor, o))).collect();
