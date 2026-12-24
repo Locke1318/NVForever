@@ -380,8 +380,9 @@ const STARTED_VALUE: f64 = 100.0;
 
 /// A fighter that detects no target now still knows of the one it fights for this many
 /// seconds after it last detected it ([`Awareness::combat_target`]): it turns back to where
-/// it last knew it to be, and the player's hits on it are no sneak attacks. The state still
-/// goes by detection alone: Lost comes [`Timers::lost`] after the last detection, as before
+/// it last knew it to be. The state still goes by detection alone: Lost comes
+/// [`Timers::lost`] after the last detection, as before. So do sneak attacks and the sneak
+/// word ([`Game::fighting_target_of`])
 /// [design, #9215: the band of the latest measurement alone made a fighter that turned
 /// towards cover forget a sneaking player 270 units behind it within a quarter of a second
 /// (player report R-QQ6LZA5M); the length: in the original most stretches in which a
@@ -2806,9 +2807,10 @@ impl Game<'_> {
             && self.present_in_loaded_space(t, self.space_of(FormId::PLAYER_REF))
     }
 
-    /// The actor `r` fights now, as its combat AI sees it: in Combat, ITR's
-    /// ForceCombatTarget, else the target [`Awareness::combat_target`] picks; none once it
-    /// has detected none for [`TARGET_HOLD`]. What [`Game::combat_target_of`] read before #2121; kept
+    /// The actor `r` fights and detects now: in Combat, ITR's ForceCombatTarget, else the
+    /// target [`Awareness::detected_target`] picks, while it detects that one; not one it
+    /// only still knows of ([`TARGET_HOLD`]). The sneak word's `[DANGER]` goes by it
+    /// ([`Game::fights_player`]). What [`Game::combat_target_of`] read before #2121; kept
     /// for the player reports' snapshot (`nvforever` `reports/snapshot.rs`), whose
     /// `combat_target` field keeps its meaning.
     pub fn fighting_target_of(&self, r: FormId) -> Option<FormId> {
@@ -2816,7 +2818,7 @@ impl Game<'_> {
         if let Some(t) = self.itr_forced_target(r) {
             return Some(t);
         }
-        a.combat_target().map(|(t, _)| t)
+        a.detected_target().filter(|(_, x)| x.band == Band::Detected).map(|(t, _)| t)
     }
 
     /// Whether `actor` has `target` in its sight as a fighter does, to fire at it: in plain
@@ -2824,15 +2826,6 @@ impl Game<'_> {
     /// ([`Awareness::perceives`]).
     pub fn fighter_sees(&self, actor: FormId, target: FormId) -> bool {
         self.detection.get(actor, target).is_some_and(|d| d.seen && (d.band == Band::Detected || self.awareness.get(actor).is_some_and(|a| a.perceives(target))))
-    }
-
-    /// Whether `actor` is in Combat with the player and knows of the player
-    /// ([`Awareness::combat_target`]): the player's hits on it are no sneak attacks, also
-    /// when its latest measurement does not have the player Detected (its back turned,
-    /// say) [design, #9215]. The same rule as the sneak word's `[DANGER]`
-    /// ([`Game::fights_player`]), so no hit is a sneak attack on the one behind that word.
-    pub fn knows_it_fights_the_player(&self, actor: FormId) -> bool {
-        self.awareness.get(actor).is_some_and(|a| a.state == State::Combat && a.combat_target().is_some_and(|(t, _)| t == FormId::PLAYER_REF))
     }
 }
 

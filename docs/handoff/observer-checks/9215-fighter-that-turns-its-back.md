@@ -9,9 +9,11 @@ Spec: #9215, #9213, [alert.md](../../design/alert.md) §2,
 **NVForever now.** The detection value is measured as before, so a fighter that turns away
 from a sneaking player 250-300 units behind it reads about -8, noticed and not detected
 [observed: player report R-QQ6LZA5M]. For 10 s after it last detected the player it still
-knows of it: it turns back to where it last knew the player to be, the sneak word stays
-`[DANGER]`, and a hit on it is no sneak attack [design]. It also goes on firing in that
-time at a foe in its plain view that it does not detect (a Stealth Boy, the dark).
+knows of it and turns back to where it last knew the player to be [design]. The sneak word
+goes by detection, so it is not `[DANGER]` meanwhile, and a hit from a sneaking player is a
+sneak attack critical [owner 2026-10-25: "all unseen hits from a sneaking player are
+criticals"]. The fighter also goes on firing in that time at a foe in its plain view that
+it does not detect (a Stealth Boy, the dark) [design].
 
 **Steps in the original.**
 

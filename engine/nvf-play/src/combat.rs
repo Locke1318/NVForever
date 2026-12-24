@@ -4604,11 +4604,6 @@ fn sneak_attack(script: Option<&ScriptState>, attacker: FormId, sneaking: bool, 
         return target == FormId::PLAYER_REF
             && script.and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.npcs_sneak_crit_player && rt.game.detection.get(FormId::PLAYER_REF, attacker).is_some_and(|d| d.band != Band::Detected));
     }
-    // Not on a foe in Combat with the player that still knows of the player, its back
-    // turned or not (#9215).
-    if script.and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.knows_it_fights_the_player(target)) {
-        return false;
-    }
     // The player's tweak takes the sneak critical away [design: docs/design/tweaks.md].
     // The player's tweak: unseen is enough, standing or not [design: docs/design/tweaks.md].
     let standing = script.and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.standing_sneak_attacks);
@@ -10393,11 +10388,13 @@ mod tests {
         );
     }
 
-    /// #9215: a hit on a foe that has just turned its back on the sneaking player in the
-    /// middle of their fight is no sneak attack; on one that has lost the player it is.
+    /// The owner's rule of 2026-10-25, "all unseen hits from a sneaking player are
+    /// criticals", holds in a fight too: a foe that has just turned its back on the player
+    /// still knows of it (`awareness::TARGET_HOLD`, #9215), and a hit on it is a sneak
+    /// attack. While it detects the player it is none.
     #[test]
-    fn no_sneak_attack_on_a_fighter_that_only_turned_away() {
-        use fnv_game::awareness::{Awareness, Timers, TARGET_HOLD};
+    fn a_hit_on_a_fighter_that_turned_away_is_a_sneak_attack() {
+        use fnv_game::awareness::{Awareness, Timers};
         use fnv_game::detection::{Band, Detection};
         let foe = FormId(0x00104F0A);
         let t = Timers::default();
@@ -10406,17 +10403,20 @@ mod tests {
         let mut a = Awareness::default();
         a.observe(FormId::PLAYER_REF, &seen(50.0, Band::Detected), [0.0; 3], 100.0, &t);
         a.settle(foe, 100.0, &t, true);
+        let g = &mut script.rt.as_mut().unwrap().game;
+        g.detection.record(foe, FormId::PLAYER_REF, seen(50.0, Band::Detected), 100.0);
+        g.awareness.actors.insert(foe, a.clone());
+        assert!(!sneak_attack(Some(&script), FormId::PLAYER_REF, true, foe), "it detects the player");
         // Its back turned: noticed, no longer detected.
         let away = seen(-7.7, Band::Noticed);
         a.observe(FormId::PLAYER_REF, &away, [0.0; 3], 100.25, &t);
         a.settle(foe, 100.25, &t, true);
         let g = &mut script.rt.as_mut().unwrap().game;
         g.detection.record(foe, FormId::PLAYER_REF, away, 100.25);
-        g.awareness.actors.insert(foe, a.clone());
-        assert!(!sneak_attack(Some(&script), FormId::PLAYER_REF, true, foe), "it knows it fights the player");
-        a.settle(foe, 100.0 + TARGET_HOLD, &t, true);
-        script.rt.as_mut().unwrap().game.awareness.actors.insert(foe, a);
-        assert!(sneak_attack(Some(&script), FormId::PLAYER_REF, true, foe), "undetected for the whole hold");
+        assert_eq!(a.combat_target().map(|(id, _)| id), Some(FormId::PLAYER_REF), "it still knows of the player");
+        g.awareness.actors.insert(foe, a);
+        assert!(sneak_attack(Some(&script), FormId::PLAYER_REF, true, foe), "unseen");
+        assert!(!sneak_attack(Some(&script), FormId::PLAYER_REF, false, foe), "not sneaking");
     }
 
     /// A grenade's cooldown, played from the shot (the clip's `Release`, 0.867 s) as the
