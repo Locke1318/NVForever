@@ -838,8 +838,9 @@ pub struct Fighters {
     /// When (clock) a creature of `melee_first` last fired its body gun in this fight, for
     /// `body_weapons`' change to its own attack (#9851).
     melee_first_shot: HashMap<u32, f32>,
-    /// Creatures that go for their own attack first, by `body_weapons`' rule (#9836, #9851).
-    melee_first: HashSet<u32>,
+    /// Creatures that go for their own attack first, by `body_weapons`' rule (#9836, #9851),
+    /// and the body gun each may take up at a target out of its reach.
+    melee_first: HashMap<u32, FormId>,
     /// When each gunman may next throw a grenade, and at whom that wait was rolled
     /// (`npc_grenades`): kept over a change of fighter, rolled again for a new target.
     grenade_at: HashMap<u32, (FormId, f32)>,
@@ -1014,18 +1015,24 @@ impl Fighters {
         self.own_strike.get(&actor).copied()
     }
 
-    /// `actor` goes for its own attack first or not (`body_weapons`).
-    pub fn set_melee_first(&mut self, actor: u32, on: bool) {
-        if on {
-            self.melee_first.insert(actor);
-        } else {
-            self.melee_first.remove(&actor);
-        }
+    /// `actor` goes for its own attack first, with `gun` for a target out of its reach, or
+    /// (`None`) does not (`body_weapons`).
+    pub fn set_melee_first(&mut self, actor: u32, gun: Option<FormId>) {
+        match gun {
+            Some(gun) => self.melee_first.insert(actor, gun),
+            None => self.melee_first.remove(&actor),
+        };
     }
 
     /// When (clock) such a creature, `actor`, last fired its body gun in this fight.
     pub fn melee_first_shot(&self, actor: u32) -> Option<f32> {
         self.melee_first_shot.get(&actor).copied()
+    }
+
+    /// Whether `actor` hides from a target out of its reach.
+    #[cfg(test)]
+    pub(crate) fn hides(&self, actor: u32) -> bool {
+        self.fighters.get(&actor).is_some_and(|x| x.reach_hide.is_some())
     }
 
     /// Whether `actor` means to use cover, by its last roll.
@@ -2195,7 +2202,7 @@ pub(crate) fn fight(
             // strikes [observed: lakelurk and centaur, combat-ai.md §19, #9851].
             // So does one whose flame reaches less far than the distance it starts shots from
             // (`body_weapons`): it only breathes fire at a target it cannot get to (#9836).
-            let fires_closing_in = own_beside_gun.contains(&id) && (melee_only || f.melee_first.contains(&id));
+            let fires_closing_in = own_beside_gun.contains(&id) && (melee_only || f.melee_first.contains_key(&id));
             // Ranged Only: "will always use ranged weapons as their primary weapon"
             // [documented: GECK wiki Combat Style] (a creature's body arms: `body_weapons`).
             let ranged_only = style.is_some_and(|s| s.weapon_restrictions == 2);
@@ -2643,7 +2650,19 @@ pub(crate) fn fight(
                 let cloaked = g.detection_pair(me, target).target_invisible;
                 info!("npc combat: {me_name} holds fire: {target_name} {} ({away:.0} units away)", unseen_reason(g.detection.get(me, target), cloaked));
             }
-            let gun_reaches = matches!(arm, Arm::Gun(_)).then(|| GunShot { in_range: range_hold != Some(RangeHold::Far), blind_for: fighter.gun_blind_for });
+            // With its own attack in hand, a creature that goes for that first is judged by the
+            // body gun it is about to take up at such a target (`body_weapon::
+            // restrict_melee_first`): sent to hide meanwhile, it lost sight of the target and
+            // never fired [observed: smoke lakelurk-fires-at-a-roof, 2026-12-24, #9851].
+            let far = match (&arm, f.melee_first.get(&id)) {
+                (Arm::Gun(_), _) => Some(range_hold == Some(RangeHold::Far)),
+                (_, Some(w)) if marked => c.forms.weapons.get(w).map(|ws| {
+                    let mult = style.filter(|s| s.range_mult.1 > 0.0 && !ws.has_flag("Range - Fixed")).map_or(1.0, |s| s.range_mult.1);
+                    gun_reach_of(c, *w, ws, mult).holds(shot_distance) == Some(RangeHold::Far)
+                }),
+                _ => None,
+            };
+            let gun_reaches = far.map(|far| GunShot { in_range: !far, blind_for: fighter.gun_blind_for });
             let unreachable = hides_out_of_reach(marked, gun_reaches);
             if !unreachable && fighter.reach_hide.take().is_some() {
                 f.stats.reach_again += 1;

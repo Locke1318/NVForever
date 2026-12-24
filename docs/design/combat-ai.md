@@ -2218,7 +2218,9 @@ bloatfly and protectron folders also keep stance clips there.
     off on the way in.
   - It takes up its own attack at once if it has not fired, else 2.5 s after its last shot,
     wherever it is by then.
-  - A target no way reaches (§24) is shot at from any distance its gun reaches.
+  - A target no way reaches (§24) is shot at from any distance its gun reaches. Whether it
+    hides from such a target is judged by that gun also while its own attack is still in
+    hand; before, it ran to a hiding place first and never fired.
   - It closes in all the time and takes no cover, whatever its style's Take Cover Chance
     [design: the original's centaur kept coming on open ground; cover to be had was not
     tried].

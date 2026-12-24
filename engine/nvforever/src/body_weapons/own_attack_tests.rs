@@ -229,6 +229,9 @@ fn a_short_flame_is_only_for_a_target_out_of_reach() {
     let (shots, _) = fought(&mut world, 500.0, 6.0);
     assert!(shots > 0);
     assert_eq!(current(&mut world), Some(0));
+    // Beyond its flame's reach there it hides, as a gunman does.
+    fought(&mut world, 1000.0, 1.0);
+    assert!(world.resource::<Fighters>().hides(BEAST.0));
 }
 
 /// #9851: a Melee Only creature took its gun up at a distance and then had only fists.
@@ -254,6 +257,11 @@ fn a_melee_only_creature_fires_from_afar_as_it_closes_in_then_strikes() {
     assert_eq!((fought(&mut world, 600.0, 4.0), current(&mut world)), ((0, 0), Some(1)));
     // The player found out of its reach: the gun again, from where it stands.
     mark(&mut world, true);
+    // It hides from it at no moment, its own attack still in hand or not.
+    for _ in 0..30 {
+        fought(&mut world, 600.0, FRAME * 1.5);
+        assert!(!world.resource::<Fighters>().hides(BEAST.0), "with {:?} in use", current(&mut world));
+    }
     let (shots, blows) = fought(&mut world, 600.0, 6.0);
     assert!(shots > 0);
     assert_eq!((blows, current(&mut world)), (0, Some(0)));

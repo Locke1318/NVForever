@@ -495,7 +495,7 @@ fn switch(
         if held_fast && body.current.is_some() {
             fighters.set_takes_turns(id, false);
             fighters.set_own_attack(id, false);
-            fighters.set_melee_first(id, false);
+            fighters.set_melee_first(id, None);
             continue;
         }
         // Which of its guns are flames, and whether short ones (`body_weapon::short_flame`).
@@ -538,7 +538,8 @@ fn switch(
         // Its own attack first: a Melee Only style, or guns that are all short flames (the
         // fire gecko's) without a Ranged Only one.
         let melee_first = own_attack && (restrictions == 1 || (restrictions != 2 && short_flames));
-        fighters.set_melee_first(id, melee_first);
+        let gun = body.arms.iter().zip(&rules).find(|(_, r)| r.usable && !r.melee).and_then(|(a, _)| a.weapon);
+        fighters.set_melee_first(id, gun.filter(|_| melee_first));
         if melee_first {
             let since_shot = fighters.melee_first_shot(id).map(|t| now - t);
             body_weapon::restrict_melee_first(&mut rules, d, body.current, since_shot, out_of_reach);
