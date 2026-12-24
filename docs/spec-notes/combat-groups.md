@@ -41,6 +41,23 @@ town's side.
   - So a comrade within 3,000 units always joins, and from about 3,700 none was seen to. Why
     it is not sure in between was not found; no game setting is known for it. The Goodsprings
     allies farther apart than that can have been called by others between them [hypothesis].
+- **Indoors it reaches about half as far** (#8021) [observed: capture jobs
+  `p53C_indoors_8021_9443` and `p53D_indoor_reach_8021`, 2026-12-24, the Searchlight gold mine
+  (0x001555FE), the fighter 130 to 295 units from the sneaking player, one comrade alone, slowed
+  to 5 %, 20 to 25 s each; trials in which the fighter never found the player left out]:
+
+  | Distance from the fighter | Joined, not having detected the player |
+  |---|---|
+  | 988 | not in 20 s (one trial); in the runs of §5 both comrades at about this distance joined, at 2.4 to 7.0 s |
+  | 1,370 to 1,390 | all 3: at 1.5, 6.6 and 17.8 s |
+  | 1,640 | the one trial, at 8.0 s |
+  | 1,750 to 2,020 | none of 5 |
+  | 2,100 to 4,110 | none of 4 |
+
+  - So none was seen to join from farther than about 1,640 units, against about 3,560 outdoors.
+    Two trials at the same distance differ by 11 s: the time is as uneven as between 3,200 and
+    3,600 outdoors. That the reach is halved indoors as the detection distance is
+    (`fSneakExteriorDistanceMult`) is a [hypothesis].
 - **NVForever** [design]: an actor that starts fighting or notices a hostile alarms
   comrades within `ALARM_RADIUS`, **9,216 units** (the farthest observed pair rounded up
   to a quarter cell; 2,048 until playtest list 5 item 31, 4,096 until #972).
