@@ -1737,6 +1737,15 @@ pub(crate) fn is_gun(c: &Combat, w: &WeaponStats, id: FormId) -> bool {
     AttackKind::of(w) == AttackKind::Gun && c.forms.chain(id, None).is_some_and(|ch| ch.projectile.is_some())
 }
 
+/// What is drawn on whom: weapons in hand, creatures' body weapons, creatures with a melee
+/// arm, and those that have put their body weapons away.
+type Drawn<'w, 's> = (
+    Query<'w, 's, &'static HeldWeapon>,
+    Query<'w, 's, &'static BodyWeapon>,
+    Query<'w, 's, &'static ActorRig, With<BodyMelee>>,
+    Query<'w, 's, &'static ActorRig, With<BodyWeaponsAway>>,
+);
+
 /// The navmesh, the player's place, the battle's counts, and who the AI moves.
 type Where<'w> = (Option<Res<'w, NavState>>, Option<Res<'w, Location>>, ResMut<'w, Battle>, Option<Res<'w, crate::residents::Residents>>);
 
@@ -1922,7 +1931,7 @@ pub(crate) fn fight(
     motion: Option<Res<nvf_play::codemod_p4a::MotionFrame>>,
     (nav, location, mut battle, residents): Where,
     actors: Query<Fought>,
-    (held, body, body_melee, body_away): (Query<&HeldWeapon>, Query<&BodyWeapon>, Query<&ActorRig, With<BodyMelee>>, Query<&ActorRig, With<BodyWeaponsAway>>),
+    (held, body, body_melee, body_away): Drawn,
     (muzzles, nodes, staged): (Query<(&Muzzle, &GlobalTransform)>, Query<&GlobalTransform>, crate::world::StagedHold),
     (mut fire, mut strike, mut anims): (MessageWriter<ActorFire>, MessageWriter<ActorStrike>, MessageWriter<PlayAttack>),
     (mut times, shooters, door): (ResMut<AttackTimes>, Option<Res<crate::use_weapon::Shooters>>, Option<Res<nvf_play::seamless::Staged>>),
