@@ -872,6 +872,8 @@ or original-mod acceptance claims.
    them.
    - An effect already running keeps the values it started with; the change counts from
      the next use, hit or equip [design: not measured in the original].
+     How it ends follows them too, also after a load: `ActiveEffect::scripted`, saved with
+     the effect, says that they are not the record's [design].
    - A trait below 0 applies as 0, while its getter gives back what was set [design].
    - A changed base effect brings its own actor value, as an AddNewEffect entry's does;
      the EFIT's belongs to the old one [design].

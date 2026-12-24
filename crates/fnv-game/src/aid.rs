@@ -835,6 +835,28 @@ impl Game<'_> {
         }
     }
 
+    /// The entry of its item a running effect started from: the record's, or for an entry a
+    /// script had changed or added ([`ActiveEffect::scripted`]) what the effect itself kept
+    /// of it. The scripts' list as it is now may say something else, and a save does not
+    /// hold it (#9747).
+    fn started_entry(&self, e: &ActiveEffect) -> Option<std::borrow::Cow<'_, EffectItem>> {
+        use std::borrow::Cow;
+        let record = self.data.effect_items.get(&e.source).and_then(|items| items.get(e.index));
+        if !e.scripted {
+            return record.map(Cow::Borrowed);
+        }
+        Some(Cow::Owned(EffectItem {
+            effect: e.effect,
+            magnitude: e.magnitude,
+            area: 0,
+            duration: (e.duration.ceil() as u32).max(1),
+            // Another base effect brings its own actor value (`Game::applied_effects`).
+            actor_value: record.filter(|r| r.effect == e.effect).and_then(|r| r.actor_value),
+            // AddNewEffect's entries have none.
+            conditions: record.map(|r| r.conditions.clone()).unwrap_or_default(),
+        }))
+    }
+
     fn is_aid_checkpoint_member(&self, e: &ActiveEffect) -> bool {
         use crate::actor_values::{ENDURANCE, HEALTH};
         if self.as_player(e.target) == FormId::PLAYER_REF
@@ -855,12 +877,7 @@ impl Game<'_> {
         {
             return false;
         }
-        let Some(item) = self
-            .data
-            .effect_items
-            .get(&e.source)
-            .and_then(|items| items.get(e.index))
-        else {
+        let Some(item) = self.started_entry(e) else {
             return false;
         };
         if item.effect != e.effect
@@ -881,7 +898,7 @@ impl Game<'_> {
         }
         match authored.archetype {
             ARCHETYPE_VALUE_MODIFIER => {
-                value_change(authored, item, 1.0, false).is_some_and(|base| {
+                value_change(authored, &item, 1.0, false).is_some_and(|base| {
                     base.kind == ChangeKind::Modifier
                         && matches!(base.code, HEALTH | ENDURANCE)
                         && e.change.is_some_and(|c| {
@@ -909,9 +926,9 @@ impl Game<'_> {
             && self.data.sig(e.source) == Some(*b"ALCH")
             // A live modifier (including an indexed selection) is not evidence that the
             // authored effect modifies this value: a script can change its Recover flag.
-            && self.applied_effects(e.source).get(e.index)
+            && self.started_entry(e)
                 .filter(|item| item.effect == e.effect && item.duration > 0 && item.conditions.is_empty())
-                .and_then(|item| value_change(self.data.magic_effects.get(&item.effect)?, item, 1.0, false))
+                .and_then(|item| value_change(self.data.magic_effects.get(&item.effect)?, &item, 1.0, false))
                 .is_some_and(|authored| authored.kind == ChangeKind::Modifier
                     && authored.code == c.code && !authored.parts && authored.amount > 0.0)
     }

@@ -830,6 +830,10 @@ pub struct ActiveEffect {
     /// value change and no script running (aid-items.md §13).
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub inactive: bool,
+    /// It started from an entry a script had changed or added, not from the record's: its
+    /// magnitude, duration and base effect are its own (aid-items.md §13 item 10).
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub scripted: bool,
     #[serde(skip)]
     pub aid_state: AidEffectState,
 }
@@ -11189,6 +11193,9 @@ impl<'a> Game<'a> {
                 usage,
                 worn: mods.worn,
                 inactive: !pass,
+                scripted: data.effect_items.get(&self.unclone(source)).and_then(|own| own.get(index)).is_none_or(|own| {
+                    (own.effect, own.magnitude, own.duration) != (e.effect, e.magnitude, e.duration)
+                }),
                 aid_state: proof,
             });
             self.emit(EventKind::EffectStarted { id, target, source, effect: e.effect });
@@ -13581,6 +13588,7 @@ mod effect_lookup_tests {
             usage: 0.0,
             worn: None,
             inactive: false,
+            scripted: false,
             aid_state: Default::default(),
         }
     }
