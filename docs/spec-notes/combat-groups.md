@@ -18,6 +18,29 @@ town's side.
 - **The original** [observed: §3.5]: in the Goodsprings gunfight an actor's combat allies
   stood a median 1,044 units from it, 4,864 at the 95th percentile and up to 9,026
   (19,752 pairs).
+- **How far one fighter's alarm reaches, outdoors** (#8021) [observed: capture jobs
+  `p53A_alarm_reach_8021` and `p53B_alarm_pinned_8021`, 2026-12-24, save nvfairport, daylight,
+  flat open ground, the player sneaking; one Powder Ganger (0x0016BA69) begins to fight the
+  player from 450 units, one comrade of the same base stands alone, turned away, at the distance
+  given; 25 s each; in the second job the comrade moves at 5 % of its speed]:
+
+  | Distance from the fighter | Joined |
+  |---|---|
+  | 2,000 to 3,000 | all 10 trials, 1.7 to 3.3 s after the fight began |
+  | 3,200 to 3,600 | 4 of 9: at 2.5, 2.5, 8.2 and 16.3 s |
+  | 4,000 | none of 2; two more, free to walk, joined at 9.7 and 19.0 s, by then 3,284 and 3,335 units away |
+  | 5,000 to 9,000 | none of 7 (one of 5,000 watched for 60 s) |
+
+  - They joined in Combat, the player their target, before they detected the player (in the
+    trials nearer than 2,000 units and one at 2,000, left out of the table, they detected the
+    player first). With no fighter there, a comrade at 2,000 and at 3,000 units stayed out for
+    26 s.
+  - The distance counts from the fighter, not from the player: one 4,000 units from the fighter
+    and 3,550 from the player stayed out, one 3,600 from the fighter and 4,050 from the player
+    joined.
+  - So a comrade within 3,000 units always joins, and from about 3,700 none was seen to. Why
+    it is not sure in between was not found; no game setting is known for it. The Goodsprings
+    allies farther apart than that can have been called by others between them [hypothesis].
 - **NVForever** [design]: an actor that starts fighting or notices a hostile alarms
   comrades within `ALARM_RADIUS`, **9,216 units** (the farthest observed pair rounded up
   to a quarter cell; 2,048 until playtest list 5 item 31, 4,096 until #972).
