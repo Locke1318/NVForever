@@ -1563,9 +1563,18 @@ impl Game<'_> {
         if self.neutral_out_of_reach(detector, target, at) {
             return;
         }
-        if det.cloaked && !self.knows_of(detector, target) {
-            return;
+        let mut det = *det;
+        if det.cloaked && !self.fights_cloaked(detector, target) {
+            if !det.loud && !self.knows_of(detector, target) {
+                return;
+            }
+            // Something to look for, not to fight (#9881). The pair's own record keeps the
+            // band measured.
+            if det.band == Band::Detected {
+                det.band = Band::Noticed;
+            }
         }
+        let det = &det;
         if self.waits_to_join(detector, target, det) {
             return;
         }
@@ -1599,19 +1608,34 @@ impl Game<'_> {
     /// (about anyone), or `other` is on its alert or target list (it heard a shot of
     /// `other`'s, was hurt by it, was called by an ally, or a script set it on `other`).
     ///
-    /// Without one, a hostile takes up neither a search nor a fight over a cloaked `other`
-    /// that it perceives by its steps or by its own skill alone ([`Detection::cloaked`])
+    /// Without one, a hostile takes up no search over a cloaked `other` that it perceives by
+    /// its steps or by its own skill alone ([`Detection::cloaked`]); a fight takes more
+    /// ([`Self::fights_cloaked`])
     /// [design, #9149, the simplest rule that fits every trial of the original (observed:
     /// one hostile, no walk tried): a player standing still with a Stealth Boy was never
     /// noticed, down to about 170 units, while by the formula the hostile's skill term
     /// alone, with no sneak skill against it as the player does not sneak, is above
     /// fSneakNoticedMin there; one running was detected out to about 1,200 units, and no
     /// fight began]. The detection value stays the formula's, so GetDetected and the sneak
-    /// word's `[DETECTED]` read a running one as detected, as observed. How long the
-    /// original lets it run, a walk and nearer distances: observer check
-    /// 9149-stealth-boy-walk-and-distance.
+    /// word's `[DETECTED]` read a running one as detected, as observed. A walk was not tried:
+    /// observer check 9149-stealth-boy-walk-and-distance.
     pub fn knows_of(&self, actor: FormId, other: FormId) -> bool {
         self.awareness.get(actor).is_some_and(|a| a.state.in_combat() || a.targets.contains_key(&other) || a.alarms.iter().any(|x| x.owner == other && x.expires > self.time))
+    }
+
+    /// Whether `actor` takes up a fight with a cloaked `other` it detects: it fights already
+    /// (anyone; Combat or Lost), or `other` hurt it, an ally called it against `other`, or a
+    /// script set it on `other`. A noise alone, a shot included, has it search [observed:
+    /// 2026-12-24, one hostile, a shot past it from 600 units by a player under a Stealth
+    /// Boy: detected for about 5 s, it came within 148 units, no fight; nor did being
+    /// detected begin one in any other trial, #9149, #9881]. That a hit or a call does begin
+    /// one is [hypothesis]: neither was tried.
+    pub fn fights_cloaked(&self, actor: FormId, other: FormId) -> bool {
+        self.awareness.get(actor).is_some_and(|a| {
+            matches!(a.state, State::Combat | State::Lost)
+                || a.scripted.contains(&other)
+                || a.alarms.iter().any(|x| x.owner == other && x.expires > self.time && matches!(x.cause, Cause::Hurt | Cause::Ally))
+        })
     }
 
     /// `actor` finished a search for `about` without finding a navmesh path to any search

@@ -257,15 +257,44 @@ fn a_hostile_takes_no_notice_of_a_cloaked_player() {
     assert_eq!(g.player_sneak_state(), (SneakState::Detected, Some(FIRST)));
 }
 
-/// #9149: the cloak hides nothing from one that has a reason to look: its shot is heard, it
-/// hurt the raider, or the raider is fighting already.
+/// #9881, the trial in the original: a cloaked player's shot past a hostile has it look and
+/// detect the player, under `[DETECTED]`, and starts no fight, run as the player may; the
+/// cloak gone, it fights.
+#[test]
+fn a_cloaked_players_shot_is_looked_into_and_starts_no_fight() {
+    let f = fixture();
+    let still = Situation { distance: 600.0, ..Default::default() };
+    let mut g = game(&f);
+    let shot = measured(true, Situation { action_sound: 100.0, ..still });
+    assert!(shot.band == Band::Detected && shot.cloaked && shot.loud, "{shot:?}");
+    watches(&mut g, &shot, 0.25);
+    assert_eq!(g.awareness.state(FIRST), State::Alert, "it searches");
+    assert_eq!(g.awareness.state(SECOND), State::Normal, "nobody is called");
+    assert_eq!(g.player_sneak_state(), (SneakState::Detected, Some(FIRST)));
+    let running = Situation { distance: 300.0, moving: true, running: true, ..Default::default() };
+    for det in [measured(true, running), measured(true, still), measured(true, Situation { distance: 150.0, ..still })] {
+        watches(&mut g, &det, 2.0);
+        assert_eq!(g.awareness.state(FIRST), State::Alert, "{det:?}");
+    }
+    watches(&mut g, &measured(false, still), 0.25);
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+}
+
+/// #9149, #9881: the cloak keeps no fight from one it hurt, one that a script set on it or
+/// one that is fighting already.
 #[test]
 fn a_cloaked_player_that_gave_itself_away_is_searched_for_and_fought() {
     let f = fixture();
     let running = Situation { distance: 300.0, moving: true, running: true, ..Default::default() };
-    // A shot, measured with the pair.
+    // Fighting before the cloak went on.
     let mut g = game(&f);
-    watches(&mut g, &measured(true, Situation { action_sound: 100.0, ..running }), 0.25);
+    watches(&mut g, &measured(false, running), 0.25);
+    watches(&mut g, &measured(true, running), 1.0);
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+    // Set on the player by a script.
+    let mut g = game(&f);
+    g.start_combat(FIRST, PLAYER);
+    watches(&mut g, &measured(true, running), 1.0);
     assert_eq!(g.awareness.state(FIRST), State::Combat);
     // Hurt: Alert, and in Combat once its steps are heard.
     let mut g = game(&f);
