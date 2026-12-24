@@ -148,6 +148,15 @@ the point the camera really follows was not measured.]
 
 Not tried: zoomed out further with the wheel.
 
+NVForever's camera, worked out on a plane slope of 46° and placed at 126 units [observed:
+`nvf_play::control`'s test `the_camera_circled_into_a_steep_hill_keeps_most_of_its_distance`]:
+101 units straight uphill with the view level, at an unchanged height, and all of its distance
+40° to either side, as the original. Tilted low it is 67 at the nearest, 12 nearer than the
+original's 79: on such a plane 75 is all there is from that point to the ground, and ours stops
+8 units short of the ground along its line (`WALL_MARGIN`). Tilted all the way it ends beside
+the feet, 10 units up. On the hill itself it has not been measured yet: the smoke scenario
+`orbit-camera-steep-hill` does that.
+
 ## 4. Captures wanted
 
 - The hold time that holsters with Ready Item, and whether a tap with the weapon out

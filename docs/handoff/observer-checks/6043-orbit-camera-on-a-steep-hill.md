@@ -15,7 +15,8 @@ shoulder, then back along the view, and the camera stops just before the first t
 hits [observed: the code, `nvf_play::control::place_camera`]. On a hillside of about 46° at
 (-78361, 1413, 8613) in WastelandNV (cell 0x000DAEBF; uphill is heading 332°), with Toggle
 POV held and the camera circled round, the spot it wants lies inside the hill, so it is
-drawn in along that line to just above the player's hat. The point it follows never lags
+drawn in along that line: to about 100 units with a level view on a plane of that slope, 67 at
+the nearest tilted low (controls.md §3.1), not to the player's hat as this check first said. The point it follows never lags
 more than about 25 units behind the feet, and only in the first 0.2 s of a run [observed:
 per-frame probe, main at 7b6e3bbb1, in the comment of 2026-12-05 on #6043]. A player took
 that for the camera coming away from the body.

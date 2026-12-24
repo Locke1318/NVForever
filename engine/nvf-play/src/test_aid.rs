@@ -88,7 +88,9 @@
 //!   `sneak` (Left Ctrl), `weapon` (R), `aim` (the right mouse button, pressed or
 //!   released), `view` (F), `jump` (Space), `zoom=<units>` (the third-person distance),
 //!   `orbit=<yaw deg>:<pitch deg>` (Toggle POV held with the camera circled that far
-//!   round the player) or `release` (Toggle POV let go); for combat (step C4): `fire`
+//!   round the player), `release` (Toggle POV let go) or `camera` (log how far the camera
+//!   stands from the player: `test aid: camera 100 units from 108 above the feet, 100 to the
+//!   side, 113 up, in the last frame`); for combat (step C4): `fire`
 //!   (Use pressed, or let go if held), `reload` (a Ready Item tap with the weapon out),
 //!   `swap` (Ammo Swap), `aimactor` (turn the view to the nearest actor's aim point: its
 //!   torso, or the middle of its single capsule), `aimflat` (face the nearest actor
@@ -294,6 +296,8 @@ enum Press {
     Zoom(f32),
     Orbit(f32, f32),
     Release,
+    /// `camera`: log where the camera stands from the player's feet ([`camera_place`]).
+    Camera,
     Fire,
     Reload,
     /// Lower Weapon (H): lower or raise the weapon (`PlayerControl::lowered`).
@@ -329,6 +333,7 @@ fn press(rest: &str) -> Result<Press, String> {
         "view" => Press::View,
         "jump" => Press::Jump,
         "release" => Press::Release,
+        "camera" => Press::Camera,
         "fire" => Press::Fire,
         "reload" => Press::Reload,
         "lower" => Press::Lower,
@@ -362,7 +367,7 @@ fn press(rest: &str) -> Result<Press, String> {
             } else if let Some(Ok((y, p))) = rest.strip_prefix("orbit=").map(look_angles) {
                 Press::Orbit(y, p)
             } else {
-                return Err(format!("{rest:?}: expected sneak, weapon, aim, view, jump, zoom=<units>, orbit=<yaw>:<pitch>, release, fire, reload, swap, aimactor or aimmate"));
+                return Err(format!("{rest:?}: expected sneak, weapon, aim, view, jump, zoom=<units>, orbit=<yaw>:<pitch>, release, camera, fire, reload, swap, aimactor or aimmate"));
             }
         }
     })
@@ -1052,6 +1057,7 @@ fn keys_and_controls(
     mut sim: ResMut<SimState>,
     mut flashlight: ResMut<crate::flashlight::Flashlight>,
     (vats, script, mates): (Res<crate::vats_mode::VatsMode>, Option<Res<crate::script::ScriptState>>, Option<Res<crate::coop_mates::SocialMates>>),
+    cams: Query<&Transform, With<crate::PlayerCamera>>,
 ) {
     let Some(now) = time.world_secs() else { return };
     for m in take_due(&mut aids.moves, now) {
@@ -1080,6 +1086,12 @@ fn keys_and_controls(
                 control.orbit = crate::control::Orbit { yaw, pitch, held: true, moved: true, ..default() };
             }
             Press::Release => control.orbit = control.orbit.released(),
+            Press::Camera => {
+                if let Ok(t) = cams.single() {
+                    let (from, side, up) = camera_place(crate::space::to_game(t.translation), player.feet);
+                    info!("test aid: camera {from:.0} units from {CAMERA_FROM:.0} above the feet, {side:.0} to the side, {up:.0} up, in the last frame");
+                }
+            }
             Press::Fire => aids.fire_held = !aids.fire_held,
             Press::Reload => control.reload = true,
             Press::Lower => control.lowered = !control.lowered,
@@ -1133,6 +1145,18 @@ fn keys_and_controls(
     if aids.fire_held {
         control.trigger = control.weapon_out;
     }
+}
+
+/// The height above the feet the `camera` press measures from: the one the original's camera
+/// was measured from (docs/spec-notes/controls.md §3.1).
+const CAMERA_FROM: f32 = 108.0;
+
+/// Where a camera at `at` stands: how far from the point [`CAMERA_FROM`] above `feet`, how
+/// far to the side of the feet and how high over them.
+fn camera_place(at: [f32; 3], feet: [f32; 3]) -> (f32, f32, f32) {
+    let side = (at[0] - feet[0]).hypot(at[1] - feet[1]);
+    let up = at[2] - feet[2];
+    (side.hypot(up - CAMERA_FROM), side, up)
 }
 
 /// Turn the view to the middle of the nearest actor hit volume that `keep` accepts
@@ -1754,6 +1778,8 @@ mod tests {
         assert!(press("shoot").is_err());
         assert_eq!(press("orbit=180:0").unwrap(), Press::Orbit(std::f32::consts::PI, 0.0));
         assert_eq!(press("release").unwrap(), Press::Release);
+        assert_eq!(press("camera").unwrap(), Press::Camera);
+        assert_eq!(camera_place([13.0, 24.0, 138.0], [10.0, 20.0, 30.0]), (5.0, 5.0, 108.0));
     }
 
     #[test]
