@@ -2568,15 +2568,27 @@ Per prefix (length of equip / unequip in seconds; where the weapon hangs, §9.2)
 - That NPCs show holstered weapons at the pelvis or on the back is [hypothesis, from the
   holster clips]; an in-game screenshot of an NPC with a holstered pistol and one with a
   rifle would settle it.
-- **The held model's own root** (#4721). A shape of the held model hangs at bone ∘
-  `Weapon` (the clip's place) ∘ the model root's own transform ∘ the shape's place below
-  the root, the rule observed for a creature's rigid parts (§ on creature head parts:
-  "bone ∘ root ∘ shape") [hypothesis: held weapons are attached the same way]. NPCs
-  (`weapons::spawn_model`) always did; the player's third-person rig hung the model at
-  the identity under `Weapon` and dropped the root until #4721
-  (`player_body::held_model_root`); its first-person rig (`WNAM` files) still does
-  [design: not checked]. The 9mm pistol's root is the identity (above), so this alone
-  does not move it. The gap a player saw between a holstered pistol or dynamite and the
+- **The held model's own root is left out** (#9461). A shape of the held model hangs at
+  bone ∘ `Weapon` (the clip's place) ∘ the shape's place below the model's root; the
+  root's own transform is not applied, as a placed reference's own place replaces it
+  [hypothesis: from the data below; the original not captured, observer check
+  9461-turned-weapon-models]. This holds for the player in both views (`player_body`)
+  and for NPCs, their muzzle included (`weapons::spawn_model`, `PreparedPart::muzzle`).
+  A creature's rigid parts and head parts do keep theirs ("bone ∘ root ∘ shape" below).
+  Survey of the 243 models the 506 WEAP of the ten plugins name as `MODL`: ten have a root
+  that is turned, none one that is moved or scaled [observed: `fnvtool nif decode`]. By the
+  turn: 180 degrees `missilelauncherunique.nif` and `nvdlc04smmg.nif`; 120
+  `baseballbat.nif` (about its own length); 109 `nvdlc05mfcmine.nif`; 90
+  `teslacannonproto.nif` (Elijah's Tesla cannon and `WeapNVTeslaCannonUnique`) and
+  `nvdlc03handteleporter.nif`; 5 `tireiron.nif`; about 1 `flamer.nif`, `flamerunique.nif`
+  and `nv_slavebackpackweapon.nif`. Below the root these models lie as their unturned
+  siblings do: the unique missile launcher's `ProjectileNode` is at the plain one's place,
+  Elijah's cannon's at `dlc03teslacannon.nif`'s; with the turn they are on the other side
+  or above, and the SMMG's muzzle points backwards [observed: the same decode]. From
+  #4721 until #9461 the player's third-person rig kept the root, as NPCs did from the
+  start, and Elijah's cannon was held over the head pointing sideways [observed: player
+  reports R-7BUFDZ7H, R-RBY875DU]. The 9mm pistol's root is the identity, so none of this
+  moves it. The gap a player saw between a holstered pistol or dynamite and the
   right thigh is the holster clips' own place: `1hpholster.kf` holds `Weapon` at (1.7,
   −2.2, −15.6) under `Bip01 Pelvis`, `1gtholster.kf` at (2.4, 0.2, −14.6), about 8 units
   off the right thigh bone's line posed with `mtidle.kf` (pistol 8.8, dynamite 7.5)
