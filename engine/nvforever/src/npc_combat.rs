@@ -2677,9 +2677,13 @@ pub(crate) fn fight(
             }
             if unreachable {
                 let posted = g.awareness.tactics.posts.get(&me).map(|p| p.kind);
+                // A creature that has its body gun for such a target only wants a line of
+                // fire: it steps back until it has one, not out of sight [design; the
+                // original's lakelurk below a box car fired on, #9851].
+                let steps_back = f.melee_first.contains_key(&id) && gun_reaches.is_some_and(|s| s.in_range);
                 let rh = fighter.reach_hide.get_or_insert_with(|| {
                     f.stats.reach_hides += 1;
-                    info!("npc combat: {me_name} cannot reach {target_name} ({away:.0} units away): it hides from it");
+                    info!("npc combat: {me_name} cannot reach {target_name} ({away:.0} units away): {}", if steps_back { "it looks for a line of fire" } else { "it hides from it" });
                     ReachHide::new(health, clock)
                 });
                 // Does its target have a line of fire on it where it stands?
@@ -2702,10 +2706,10 @@ pub(crate) fn fight(
                         avoid.extend(rh.given_up.iter().copied());
                         let chest = (eyes[2] - feet[2]) * CHEST;
                         let found = match (nav, space) {
-                            (Some(nav), Some(space)) => tactics::find_hide(nav, space, feet, teyes, tactics::HIDE_RADIUS, &avoid, |want, inward| {
+                            (Some(nav), Some(space)) => (!steps_back).then_some(()).and_then(|()| tactics::find_hide(nav, space, feet, teyes, tactics::HIDE_RADIUS, &avoid, |want, inward| {
                                 let (spot, _) = tactics::spot_with_room(nav, phys.as_deref_mut(), space, want, inward)?;
                                 (!crate::detection::clear_sight(phys.as_deref_mut(), teyes, [spot[0], spot[1], spot[2] + chest])).then_some(spot)
-                            })
+                            }))
                             .map(|at| (at, PostKind::Hide))
                             .or_else(|| tactics::withdraw_point(nav, space, feet, tfeet, tactics::WITHDRAW_STEP, &avoid).map(|at| (at, PostKind::Withdraw))),
                             _ => None,
@@ -2714,7 +2718,8 @@ pub(crate) fn fight(
                             Some((at, kind)) => {
                                 if kind == PostKind::Withdraw {
                                     f.stats.reach_withdrawals += 1;
-                                    info!("npc combat: {me_name} has nowhere to hide from {target_name}, out of its reach: it moves away, {:.0} units", flat(at, feet));
+                                    let why = if steps_back { "has no line of fire on" } else { "has nowhere to hide from" };
+                                    info!("npc combat: {me_name} {why} {target_name}, out of its reach: it moves away, {:.0} units", flat(at, feet));
                                 } else {
                                     info!("npc combat: {me_name} hides from {target_name}, out of its reach, {:.0} units away", flat(at, feet));
                                 }

@@ -1,15 +1,15 @@
 [[scenario]]
 name = "lakelurk-fires-at-a-roof"
-source = "issue #9851 (docs/design/combat-ai.md §19, Melee Only): the original's lakelurk, the player on a roof it could not get to, took up its own attack first and its ranged one again after some seconds, then kept firing [observed: capture p53c_lurk_centaur_9836, 2026-12-24]"
-note = "The place of combat-out-of-reach-roof-melee: the god-mode player on the roof of Goodsprings' general store (0x00101CA6), a lakelurk (the first created reference, 0xFF000000) 650 units west, within the distance it starts no shot from at a target it can reach. On 2026-12-24, before the fix of the hiding, it ran to a hiding place with its own attack in hand and fired no shot in 35 s. Whether the roof is in sight from where it then stands (about 440 units) is not known yet; it is from 900 and 1,300 west"
+source = "issue #9851 (docs/design/combat-ai.md §19, Melee Only): the original's lakelurk, the player on a box car it could not get onto, took up its own attack first and its ranged one again after some seconds, then kept firing [observed: capture p53c_lurk_centaur_9836, 2026-12-24]"
+note = "The set-up of the original's capture: the god-mode player on a box car (DLCPittBoxCar01, 0xFF000000, about 336 high) placed on flat ground, a lakelurk (0xFF000001) on the ground 600 units off in plain view. The box is not in the navmesh: it stops the lakelurk at its end and hides the player from it there. The roof of Goodsprings' store, the place before, hid the player at the wrong moments (run of 2026-12-24)"
 areas = ["combat", "ai", "creatures"]
 paths = ["engine/nvforever/src/npc_combat.rs", "engine/nvforever/src/body_weapons.rs", "crates/fnv-combat/src/body_weapon.rs", "crates/fnv-ai/src/alert.rs"]
-env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_CONSOLE = "1:killall;1.3:close", NVF_PLAY_TEST_SCRIPT = "2:call:player:PlaceAtMe:NVCrLakelurk:1,2.3:moveto:0xFF000000:0x00101CA6:-650:0:0,3:moveto:player:0x00101CA6:0:0:700,5:combat:0xFF000000:player" }
-args = ["--cell", "Goodsprings", "--pos=-69290,2800,8700", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_SCRIPT = "2:call:player:PlaceAtMe:DLCPittBoxCar01:1,2.5:moveto:player:0x0013DA13:851:228:460,4:call:player:PlaceAtMe:NVCrLakelurk:1,4.1:moveto:0xFF000001:0x0013DA13:1451:228:40,5.5:combat:0xFF000001:player" }
+args = ["--cell", "Goodsprings", "--pos=37000,-117160,6096", "--heading", "90", "--play", "--hour", "12", "--no-voice", "--no-messages"]
 run_seconds = 40
 order = [[
-  { re = '0xFF000000: cannot reach the player, \d+ units away: ', label = "its chase finds the player on the roof out of its reach" },
-  { re = 'body weapons: FF000000 switches from its own attack to LakelurkSonic2HL', label = "it takes up its ranged attack again" },
-  { re = 'npc combat: .*0xFF000000 opens fire on the player from \d+ units', label = "and fires" },
+  { re = '0xFF000001: cannot reach the player, \d+ units away: ', label = "its chase finds the player out of its reach" },
+  { re = 'body weapons: FF000001 switches from its own attack to LakelurkSonic2HL', label = "it takes up its ranged attack again" },
+  { re = 'npc combat: .*0xFF000001 opens fire on the player from \d+ units', label = "and fires" },
 ]]
 forbid = [{ re = 'npc combat: .*fights the player with its fists', label = "a creature with an attack of its own has no fists" }]

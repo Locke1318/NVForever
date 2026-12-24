@@ -9503,6 +9503,82 @@ fn a_target_on_a_roof_is_out_of_reach_then_hidden_from_and_attacked_once_it_come
     assert!(dist(s.feet(R_SB_NOTHING), down) < 150.0, "{:?}", s.feet(R_SB_NOTHING));
 }
 
+/// The character is stopped by something the navmesh does not know (or by a comrade): it
+/// walks on the spot.
+struct Held;
+impl fnv_ai::Mover for Held {
+    fn walk(&mut self, _: FormId, walker: &mut fnv_nav::Walker, _: &fnv_nav::NavGraph, _: f32) -> Option<fnv_nav::WalkEvent> {
+        walker.moving = true;
+        Some(fnv_nav::WalkEvent::Moved)
+    }
+}
+
+/// A chase of the player, seen at `at` for a second and then no more, until it is out of
+/// reach or `seconds` are over; `door`: it waits at one all the while. When it was found
+/// out of reach.
+fn unseen_chase(s: &mut Sim, at: [f32; 3], seconds: f64, door: bool, mover: &mut dyn fnv_ai::Mover) -> Option<f64> {
+    let actor = FormId(R_SB_NOTHING);
+    let began = s.game.time;
+    while s.game.time - began < seconds {
+        s.game.tick();
+        let (now, t) = (s.game.time, Timers::default());
+        if now - began <= 1.0 {
+            fighting(s, R_SB_NOTHING, at);
+        } else {
+            let a = s.game.awareness.actors.get_mut(&actor).unwrap();
+            a.observe(FormId::PLAYER_REF, &Detection { value: -10.0, band: Band::Noticed, ..Default::default() }, at, now, &t);
+            a.settle(actor, now, &t, true);
+        }
+        // (Its first try is made when it no longer counts as seen, `BLIND_CLOSE_AFTER`.)
+        if now - began < 3.0 {
+            continue;
+        }
+        s.game.awareness.engage.insert(actor, (100.0, 150.0));
+        s.ai.agents.get_mut(&actor).unwrap().waiting_at = door.then_some(1);
+        s.ai.update_moved(&mut s.game, &s.nav, 0.5, mover);
+        if out_of_reach(s).is_some() {
+            return Some(s.game.time - began);
+        }
+    }
+    None
+}
+
+/// The player on a box the navmesh does not know, which holds the fighter and hides the
+/// player from it (#9851): not seen, the ways that end short were never counted.
+#[test]
+fn a_chase_held_below_an_unseen_target_is_out_of_reach() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.run(1.0);
+    let t = unseen_chase(&mut s, [10500.0, 10900.0, 336.0], 10.0, false, &mut Held);
+    assert!(t.is_some_and(|t| (6.0..=9.0).contains(&t)), "{t:?} {:?}", s.events(R_SB_NOTHING));
+    assert_eq!(reach_events(&s), vec![fnv_ai::alert::ReachWhy::Stalled]);
+}
+
+/// Held as long on the way to a target on its own ground (a crowd of comrades in front of
+/// it, a chair), or waiting at a door, it is not.
+#[test]
+fn a_chase_held_on_a_way_that_reaches_or_at_a_door_is_not_out_of_reach() {
+    let f = fixture();
+    let ground = [10500.0, 10900.0, 0.0];
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.run(1.0);
+    assert_eq!(unseen_chase(&mut s, ground, 10.0, false, &mut Held), None, "{:?}", s.events(R_SB_NOTHING));
+    // Seen all the while.
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.run(1.0);
+    for _ in 0..24 {
+        s.game.tick();
+        fighting(&mut s, R_SB_NOTHING, ground);
+        s.game.awareness.engage.insert(FormId(R_SB_NOTHING), (100.0, 150.0));
+        s.ai.update_moved(&mut s.game, &s.nav, 0.5, &mut Held);
+    }
+    assert!(out_of_reach(&s).is_none(), "{:?}", s.events(R_SB_NOTHING));
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.run(1.0);
+    assert_eq!(unseen_chase(&mut s, [10500.0, 10900.0, 336.0], 10.0, true, &mut Held), None, "{:?}", s.events(R_SB_NOTHING));
+}
+
 #[test]
 fn a_target_moving_on_the_ground_is_never_out_of_reach() {
     let f = fixture();
