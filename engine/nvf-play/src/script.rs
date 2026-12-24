@@ -2587,6 +2587,8 @@ pub struct ScriptPlugin;
 
 impl Plugin for ScriptPlugin {
     fn build(&self, app: &mut App) {
+        // `errors_said_again` reads it; an app without the travel plugins has it too.
+        app.add_message::<Travel>();
         crate::save::add_save_hook(app, crate::script_trigger::SAVE_HOOK);
         let d = app.world().resource::<PlayWorld>().0;
         let refs = app.world().resource::<SimState>().refs;
