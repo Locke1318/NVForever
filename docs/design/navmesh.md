@@ -71,9 +71,14 @@ Depends on `fnv-esm` and `fnv-world` only.
    area from which the goal cannot be walked to (a backwards search from the goal over up
    to 16,384 triangles; larger ground: at most four such routes). For a leg to a door it
    is that door, and with no route left the doors those legs came in by. Before, a goal's
-   leg not found ended the search [design, #9338: Mister Crowley of Tale of Two Wastelands
-   never went for Fort Constantine, whose nearer door leads to the wrong side of a door he
-   has no key for, observed 2026-12-24 with `fnvtool nav path`]. A leg searched is kept
+   leg not found ended the search [design, #9338: Mister Crowley
+   of Tale of Two Wastelands never went for Fort Constantine, whose nearer door leads to
+   the wrong side of a door he has no key for, observed 2026-12-24 with `fnvtool nav
+   path`]. This is not the original's behaviour: there he sets off from the museum and
+   travels cell by cell, but from outside the fort he uses no door and stops, and put on
+   the wrong side of that door he stands there and does not go round, for the 2 to 3
+   minutes watched [observed: captures p54A to p54D, 2026-12-24, MS14 at stage 0]. That
+   he gets there with his keys is the owner's choice (2026-12-24). A leg searched is kept
    for the routes planned after it. Plain A* over every space at once flooded
    the whole Mojave (575k triangles) before giving up, because no distance estimate
    exists between spaces; the door route avoids that.
