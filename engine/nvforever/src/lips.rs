@@ -948,6 +948,17 @@ pub fn expression_class(s: usize) -> bool {
     (CHANNELS..SLOTS).contains(&s)
 }
 
+/// Why a speaker has no face rig, for the log (#9800): `drawn` says of each drawn body of the
+/// speaker whether it is dying or dead. A living body has none when no part drawn has a
+/// `.tri` ([`rig`]).
+fn no_rig_reason(drawn: impl Iterator<Item = bool>) -> &'static str {
+    match drawn.reduce(|a, b| a && b) {
+        None => "it is not drawn as an actor",
+        Some(true) => "it is dying or dead",
+        Some(false) => "it is drawn with no part that has morphs: a creature, a robot or a closed helmet",
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn drive(
     mut commands: Commands,
@@ -960,6 +971,7 @@ fn drive(
     data: Res<GameData>,
     mut meshes: ResMut<Assets<Mesh>>,
     rigs: Rigs,
+    drawn: Query<(&ActorRig, Has<Dying>, Has<Corpse>)>,
     camera: Query<&GlobalTransform, crate::fly::WorldCamera>,
     p2c: Option<Res<nvf_play::codemod_p2c::Phase2cBridge>>,
     talk: Option<Res<crate::dialogue_look::Looks>>,
@@ -1031,7 +1043,8 @@ fn drive(
                 continue;
             }
             st.skipped += 1;
-            info!("lip: skipped {lip_path}: speaker {who} has no face rig here (a creature, a robot, an activator, or not drawn)");
+            let why = no_rig_reason(drawn.iter().filter(|d| d.0.reference == speaker.0).map(|d| d.1 || d.2));
+            info!("lip: skipped {lip_path}: speaker {who} has no face rig here ({why})");
             continue;
         };
         if let Some((_, _, since)) = st.unrigged.remove(speaker) {
@@ -1508,6 +1521,16 @@ mod tests {
         assert!(wait_for_rig(&mut un, who, path, 10.0, 20.0));
         assert!(wait_for_rig(&mut un, who, "sound/voice/b.ogg", 21.0, 22.0));
         assert!(wait_for_rig(&mut un, who, "sound/voice/b.ogg", 21.0, 22.0 + RIG_WAIT_SECONDS - 0.1), "counted from the new response's first look");
+    }
+
+    /// #9800: the log tells a speaker that is not drawn from one drawn without a face.
+    #[test]
+    fn the_log_says_why_a_speaker_has_no_face_rig() {
+        assert!(no_rig_reason([].into_iter()).contains("not drawn"));
+        assert!(no_rig_reason([true].into_iter()).contains("dying"));
+        assert!(no_rig_reason([false].into_iter()).contains("helmet"));
+        // An old body still falling beside the new one: the living one is what matters.
+        assert!(no_rig_reason([true, false].into_iter()).contains("helmet"));
     }
 
     fn lip(start: i32, frames: Vec<[f32; CHANNELS]>) -> Lip {
