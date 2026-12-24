@@ -1314,6 +1314,20 @@ lands goes into its hook here and into the frozen copy alike: the copy's `displa
 carries the flashlight's near ramp on the display sum (#5647, `nvf_flashlight_near_diffuse`
 in `NVF_LIGHTS_DISPLAY`).
 
+Another change (shadow far fade, #8996), each part marked `NVForever shadow far fade`, for
+nvforever's `graphics.rs` `ShadowFarFade` (the moon's one cascade):
+
+- `src/render/light.rs`: the render-world component `NvfShadowFarFade`. `prepare_lights` sets
+  the new `DirectionalLightFlags::NVF_FAR_FADE` (bit 6; `mesh_view_types.wesl`
+  `DIRECTIONAL_LIGHT_FLAGS_NVF_FAR_FADE_BIT`) in the GPU flags of the directional light
+  whose render entity has it.
+- `src/render/shadows.wesl` `fetch_directional_shadow`: on the last cascade (no next one to
+  blend into) of a light with that bit, the shadow is mixed towards 1 (unshadowed) from
+  `(1 - cascades_overlap_proportion) * far_bound` to `far_bound`, the same share over which
+  upstream blends a cascade into the next, instead of ending in a hard edge at the far
+  bound. Without the bit the shadows are as upstream's. nvf-shader-tests
+  `shadow_far_fade.rs` compiles it.
+
 ## Slots NVForever takes
 
 The numbers NVForever adds to Bevy's mesh pipeline and to its own sky material, in one place

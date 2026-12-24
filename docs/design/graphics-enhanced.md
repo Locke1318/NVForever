@@ -705,6 +705,12 @@ this switch says; while the light is under a tenth of its strength in its fade a
 horizon (`SHADOW_FADED`), no shadow maps are drawn. [observed 2026-11-02, i9-14900K, RTX 4070,
 1920 × 1080, 8x MSAA, enhanced] With the day's 3 cascades at 4096² (before #1367) the moon's shadows cost
 about 2.5 ms on the Strip at 22:00 (9.2 ms against 6.7 ms without sun shadows).
+The moon's one cascade fades to unshadowed over its outer fifth (the cascades' overlap share,
+2,400 to 3,000 units) instead of ending in a hard edge across the facades (#8996,
+[engineering choice]; `graphics::ShadowFarFade`, the vendored `shadows.wesl`
+`fetch_directional_shadow`); the day's last cascade keeps its edge, where the terrain's
+shadow-height map takes over (sun_visibility.rs). Whether the original fades its shadows
+out with distance: observer check 8996-night-shadow-far-edge.
 In interiors the sun is the cell's directional light (XCLL) and the clock stands still, so
 it always casts the day's shadows there. The map size (`DirectionalLightShadowMap`) is one
 setting for every directional light, so the first-person arms' shade light (`player_body.rs`
