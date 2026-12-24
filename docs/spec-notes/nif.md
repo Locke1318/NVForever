@@ -867,6 +867,17 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   display-value sum ("Additive blend"): the card adds display 0.34 at the bowl on a wall
   darker than the original's (owner's choice), so the wash is strong near the bowl. An
   observer frame of the corridor would settle its strength (observer-checks.md 201).
+  - **The step at the outline** (#9699) was not the data's. In the Vikki and Vance casino
+    `NeoclassicalSconceFreelyplaced:9`, built the same way, added 8.6 grey levels 2 pixels
+    inside its outline, 18 at 8 and 100 at 140, where its colours fall evenly to black
+    [observed: NVForever frames with and without the lamp, 2026-12-24]. The vertex colours
+    were made linear by the sRGB transfer, which is a straight line near black, and
+    `add_display` took them back by the power 1/2.2: a stored 1.1 levels came back as 6.6,
+    4.2 as 12.3 and 74 as 75, which times about 1.4 (the picture's own grade) are the levels
+    measured. An additive shape's vertex colours are now made linear by the power 2.2, so
+    the sum adds what is stored [engineering choice: one curve there and back]. Textures are
+    still decoded by the sRGB transfer (the graphics card's), so a dark texel of an additive
+    shape still adds a little more than it stores; particles' colours too.
 - **Alpha blend of unlit shapes** (SRC_ALPHA / INV_SRC_ALPHA on a
   BSShaderNoLightingProperty shape: smoke and mist sheets, dust, and every particle
   system, which `nvf_assets::particles` draws with the same material). The blend is
