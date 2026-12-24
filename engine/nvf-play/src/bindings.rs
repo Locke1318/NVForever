@@ -3241,19 +3241,20 @@ Rumble=1"), "{text}");
         let mut world = World::new();
         world.insert_resource(Bindings::game_defaults());
         let get = |w: &World, c| w.resource::<Bindings>().get(c);
-        let key = get(&world, Control::WorldMap).key;
-        assert!(key.is_some());
-        rebind(&mut world, Control::WorldMap, Input::Mouse(MouseButton::Right));
-        assert_eq!(get(&world, Control::WorldMap), Binding { key, mouse: Some(MouseButton::Right) });
+        // The World Map has no key until the player binds one.
+        rebind(&mut world, Control::OpenWorldMap, Input::Key(KeyCode::KeyM));
+        let key = Some(KeyCode::KeyM);
+        rebind(&mut world, Control::OpenWorldMap, Input::Mouse(MouseButton::Right));
+        assert_eq!(get(&world, Control::OpenWorldMap), Binding { key, mouse: Some(MouseButton::Right) });
         assert_eq!(get(&world, Control::Block).mouse, None, "the button moved from Block");
-        clear_binding(&mut world, Control::WorldMap);
-        assert_eq!(get(&world, Control::WorldMap), Binding::default());
+        clear_binding(&mut world, Control::OpenWorldMap);
+        assert_eq!(get(&world, Control::OpenWorldMap), Binding::default());
         // The button is free: Block takes it back from nobody.
         assert!(world.resource_mut::<Bindings>().rebind(Control::Block, Input::Mouse(MouseButton::Right)).is_empty());
         let text = with_controls("", world.resource::<Bindings>());
         let mut back = Bindings::game_defaults();
         read_controls(&text, &mut back, &mut Vec::new());
-        assert_eq!(back.get(Control::WorldMap), Binding::default(), "cleared in the INI too");
+        assert_eq!(back.get(Control::OpenWorldMap), Binding::default(), "cleared in the INI too");
     }
 
     /// #6536: Vanity Camera's key is Grab's (Z) until bound elsewhere: rebinding Grab takes it
