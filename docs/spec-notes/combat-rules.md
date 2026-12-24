@@ -1327,12 +1327,31 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   - the stages' explosions go off 40 units above the object [design] and can damage
     other objects.
 
-  [hypothesis, #4798] A destroyed object in a burning stage continues advancing
-  through the stage's timed self-damage. Additional hits from outside do not
-  advance it. A destruction-stage blast can damage other destructibles and
-  does not damage its emitter. Observer check
-  [4798-burning-vehicle-stage-damage](../handoff/observer-checks/4798-burning-vehicle-stage-damage.md)
-  covers the original-game timing and stage progression.
+  **Damage to a wreck** (#4798, #9844) [observed 2026-12-24, original game, base game's
+  data, a `Car01` (0x00014E78) placed alone on the airport runway: captures
+  `p51a_car_burn_4798`, `p51b_car_after_blast_4798`, `p51c_wreck_blast_4798`]:
+  - *Left alone*, from an opening `DamageObject` that set it burning (two runs, the same
+    to 0.1 s): the first blast after 7.7 s, the next stage 2.6 s later, the big blast that
+    destroys it 3.3 s after that. The wreck then burned for 211 s before its last stage,
+    which has no blast.
+  - *The first blast does not touch its own car.* The health went on falling at the
+    burning rate only, and the next stage came by burning. The same explosion placed on
+    an intact car by a script did damage it.
+  - *Before it is destroyed every kind of damage counts* on top of the fire. From the same
+    opening the big blast came after 4.5 s with small `DamageObject` calls and after 3.0 s
+    with four shots of a 9mm pistol (two runs each), against 13.6 s alone.
+  - *Once destroyed, weapon hits and explosions do nothing.* Six pistol hits in each of
+    two runs, six hits of an anti-materiel rifle and six explosions placed on it by a
+    script took no health beyond the fire's. The hits do run OnHit. After the rifle's six
+    the last stage came at the same moment as with no hit at all.
+  - *Once destroyed, `DamageObject` still counts*, in full: four calls brought the last
+    stage 9 s after the big blast instead of 211 s. The vertibird 0x000AC3AE did the same.
+    The GECK wiki says that the function works on an object "not already destroyed"
+    [documented: GECK wiki DamageObject]; the game does not keep to that.
+
+  Ours ignores all outside damage to a destroyed object (`Game::damage_object`): right for
+  hits and blasts, wrong for the script function. Not tried: a melee hit on a wreck, and
+  hits on a wrecked vertibird (the shots there missed; three explosions did nothing).
 
   [design] Numerical policy (`crates/fnv-game/src/combat.rs`,
   `destruction_damage_threshold` / `destruction_threshold_reached`;
