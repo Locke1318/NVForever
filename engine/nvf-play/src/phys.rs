@@ -98,6 +98,10 @@ pub struct PhysState {
     /// `None` until then: the character's position may still be a default, and the
     /// fall-through rule waits for it (#6805).
     pub placed_at: Option<[f32; 3]>,
+    /// A script moved the player within the interior they are in, with no travel
+    /// (`crate::script`, #9289): the interior safety net counts it as an arrival, as it
+    /// does a [`Travel`] (#9791). Taken by the net (`crate::player`'s `interior_net`).
+    pub moved_within: bool,
     /// The last move of the player by a script: what made it and the feet it asked for,
     /// for the fall-through rule's warning (#9615).
     pub script_move: Option<(String, [f32; 3])>,
@@ -289,6 +293,7 @@ impl PhysState {
         PhysState {
             travel_serial: 0,
             placed_at: None,
+            moved_within: false,
             script_move: None,
             world: world.into(),
             sinks_owed: false,
@@ -559,6 +564,12 @@ pub const NPC_MIN_HEIGHT: f32 = 2.0 * crate::blocking::MIN_RADIUS;
 /// Actors drawn shorter than this share of the player's height get a character of their
 /// own size ([`npc_params`]) [design].
 pub const NPC_SMALL_SHARE: f32 = 0.75;
+
+/// The widest an actor's body is taken to be where [`PhysState::drawn_body_fits`] looks for
+/// room for it [design: the widest clearance its ways are planned with,
+/// `fnv_ai::carry::NAV_RADIUS_MAX`, so a place its way may lead to is not refused for a
+/// width the way itself does not keep].
+pub const DRAWN_ROOM_RADIUS_MAX: f32 = 40.0;
 
 /// The character of an actor whose drawn bounds are `height` tall (`None`: not measured
 /// yet): the player's, but for an actor under [`NPC_SMALL_SHARE`] of the player's height
@@ -2787,6 +2798,24 @@ impl PhysState {
             fnv_phys::SpotRefused::NoSupport => NpcSpotRefused::NoSupport,
             fnv_phys::SpotRefused::NoRoom => NpcSpotRefused::NoRoom,
         })
+    }
+
+    /// Whether actor `id`'s body as drawn has room at `at`, a place on the navmesh
+    /// (issue #9290; physics.md §6.8.2) [design]. False only when it is drawn larger than
+    /// its character ([`npc_params`]: taller, or with a wider BBX, taken as at most
+    /// [`DRAWN_ROOM_RADIUS_MAX`]) and what stands there leaves no room for that. True
+    /// where it cannot be told: no character, the collision not loaded, no ground at that
+    /// height. Changes nothing.
+    pub fn drawn_body_fits(&mut self, id: u32, at: [f32; 3]) -> bool {
+        let Some(b) = self.npcs.get(&id) else { return true };
+        let own = &b.ch.params;
+        let finite = |v: Option<&f32>| v.copied().filter(|v| v.is_finite());
+        let height = finite(self.actor_heights.get(&id)).unwrap_or(own.height);
+        let radius = finite(self.actor_block_radii.get(&id)).unwrap_or(own.radius).min(DRAWN_ROOM_RADIUS_MAX).max(own.radius);
+        if (height <= own.height && radius <= own.radius) || !self.ready_near(at, NPC_SPOT_MARGIN) {
+            return true;
+        }
+        self.world.body_spot(&b.ch, radius, height, at) != Err(fnv_phys::SpotRefused::NoRoom)
     }
 
     /// Where actor `id` could stand beside `from` (whoever it is put beside), of the places

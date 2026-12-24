@@ -266,8 +266,8 @@ fn requests_and_switches() {
     assert_eq!(
         g.combat_requests,
         vec![
-            CombatRequest::Dismember { actor: FormId(NPC_REF), location: 7, by: None, explode: Some(true) },
-            CombatRequest::Fire { from: FormId(NPC_REF), weapon: FormId(WEAP), muzzle: None },
+            CombatRequest::Dismember { actor: FormId(NPC_REF), location: 7, by: None, explode: Some(true), dressing: false },
+            CombatRequest::Fire { from: FormId(NPC_REF), weapon: FormId(WEAP), muzzle: None, aim: None },
         ]
     );
     q(&mut g, "NpcRef.PlaySound3DNode TestSound \"Bip01 Head\"");

@@ -82,6 +82,9 @@ mod codemod_visual;
 mod codemod_weather;
 mod codemod_world_builder;
 mod codemod_render_fx;
+mod surface_sim;
+mod surface_weather;
+mod weather_curtains;
 mod view_hold;
 mod nif_attachments;
 mod extra_camera;
@@ -178,6 +181,7 @@ mod dlss;
 mod dlss_download;
 mod nv_low_latency;
 mod frame_pace;
+mod frame_parts;
 mod menu_pace;
 mod frame_telemetry;
 mod blit_warm;
@@ -1249,9 +1253,10 @@ struct Args {
     #[arg(long, requires = "play")]
     no_third_person_motion: bool,
     /// No advanced movement: none of the settings page's Advanced movement switches acts
-    /// (inertia, eased crouch, smooth weapon animations, weapon sway, head bob, the breath,
-    /// soft recoil, landing weight, hit jolt; nvf_play::inertia::MovementInertia::advanced),
-    /// as in the original; the main switch of that section.
+    /// (inertia, eased crouch, smooth weapon animations, head bob, the breath, landing weight,
+    /// hit jolt; nvf_play::inertia::MovementInertia::advanced), as in the original; the main
+    /// switch of that section. Weapon Inertia and Advanced Recoil have their own
+    /// (`--no-weapon-sway`, `--no-advanced-recoil`).
     #[arg(long, requires = "play")]
     no_advanced_movement: bool,
     /// Movement Inertia: speeding up, gliding to a stop, an eased crouch, landings that dip
@@ -2914,6 +2919,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // Defaults snapshots this command-line/default choice before apply_stored reads the INI.
     .add_plugins(frame_gen::FrameGenPlugin(args.frame_generation.unwrap_or_default()))
     .add_plugins(blit_warm::BlitWarmPlugin)
+    // What the stall watch reads when no frame comes (#9254).
+    .add_plugins(stall_watch::plugin)
     // Bevy's GPU occlusion culling: the Graphics row Occlusion culling, read at the start
     // (the test aid NVF_OCCLUSION_CULLING overrides it).
     .add_plugins(gpu_occlusion::GpuOcclusionPlugin { read_ini: play_settings || benchmark_reads_ini })
@@ -3309,8 +3316,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(vigor_view::VigorViewPlugin);
             app.add_plugins((player_body::PlayerBodyPlugin { first_person_body: args.first_person_body, weapon_sway: !args.no_weapon_sway, head_bob: args.head_bob, weapon_lower: !args.no_weapon_lower, true_iron_sights: !args.no_true_iron_sights, third_motion: args.third_person_motion }, stealth_field::StealthFieldPlugin, pipboy_arm::PipBoyArmPlugin, deaths::DeathsPlugin, limbs::LimbsPlugin, ragdoll::RagdollPlugin, swing_traps::SwingTrapsPlugin, wrecks::WrecksPlugin, shot_fx::ShotFxPlugin, particles::ParticlesPlugin, dismember::DismemberPlugin, grass_fire_fx::GrassFireFxPlugin, pipboy_check::PipBoyCheckPlugin));
             app.insert_resource(nvf_play::aim_zoom::Scope3d { on: args.scope_3d, lens: false });
-            // Advanced Movement's parts are off unless switched on, Advanced Recoil on under
-            // the Global Toggle [design: the owner, 2026-11-16, "make sure all advanced
+            // Advanced Movement's parts are off unless switched on, Advanced Recoil on
+            // [design: the owner, 2026-11-16, "make sure all advanced
             // movement features are off by default except the improved/advanced recoil"];
             // Weapon Inertia (`PlayerBody`, above) is on too since the owner's decision of
             // 2026-11-30 (#4682, #4940).
@@ -4049,6 +4056,11 @@ fn install_code_mods(
             .unwrap_or_default();
         launch.set_phase3c_bridge(bridge3c.clone());
         app.insert_resource(bridge3c);
+        let surface = nvf_play::codemods::SurfaceWeatherBridge::default();
+        launch.set_surface_weather_bridge(surface.clone());
+        app.insert_resource(surface);
+        nvf_play::save::add_save_hook(app, surface_weather::SAVE_HOOK);
+        app.add_plugins(weather_curtains::WeatherCurtainsPlugin);
         app.add_plugins(codemod_render_fx::CodemodRenderFxPlugin);
         let bridge3e = app
             .world()
