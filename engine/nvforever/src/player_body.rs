@@ -219,6 +219,17 @@ pub fn sway_runs(switch: bool, third_view: bool, idle_holds: bool, pipboy_up: bo
     switch && !third_view && !idle_holds && (!pipboy_up || live)
 }
 
+/// Whether the movement clips the arms rig plays (as posed last frame) bob the arms by
+/// themselves (`1hp`, `1hm`), or leave them still (`mt`: two-handed weapons and fists)
+/// [observed: animation.md §9.5]. `None` with no movement clip playing.
+fn clips_bob_arms(a: &Animator) -> Option<bool> {
+    a.layers
+        .iter()
+        .filter(|l| (TAG_MOVE..TAG_MOVE + 4).contains(&l.tag) && !l.is_leaving())
+        .map(|l| l.clip.moves(crate::view_sway::ARMS_NODE))
+        .reduce(|a, b| a || b)
+}
+
 /// The clock the arms' sway and the first-person head bob step on: the game's `dt`, but
 /// under the full Pip-Boy the clip's own (`pipboy_dt`), which runs on while the picture
 /// stands still (`--menu-pause`). Both are switched off there ([`sway_runs`]) and fade
@@ -2043,6 +2054,8 @@ struct Motion {
     /// The stride's phase the walking bob and the head bob follow: the arms rig's, else the
     /// ground covered (`view_sway::StridePhase`, #7866).
     stride: crate::view_sway::StridePhase,
+    /// The arms' bob with Weapon Inertia off (`view_sway::PlainBob`, #9603).
+    plain_bob: crate::view_sway::PlainBob,
     /// Under the full Pip-Boy: seconds of its clock since it came up, and whether the
     /// sway and bob were out (logged once, #6141). `None` with no full Pip-Boy.
     pipboy_rig: Option<(f32, bool)>,
@@ -2161,6 +2174,7 @@ impl Default for Motion {
             velocity: Vec2::ZERO,
             sway: ViewSway::default(),
             stride: crate::view_sway::StridePhase::default(),
+            plain_bob: crate::view_sway::PlainBob::default(),
             pipboy_rig: None,
             head: crate::head_bob::HeadBob::default(),
             moved_at: [None; 2],
@@ -2985,6 +2999,7 @@ fn report(mut exit: MessageReader<AppExit>, body: Res<PlayerBody>) {
             m.sway.peak_lift_dip.max(0.0) + 0.0,
             if body.weapon_sway { "on" } else { "off" }
         );
+        info!("player body summary: plain bob (Weapon Inertia off), deepest {:.2} units, widest {:.2} units", m.plain_bob.peak.y, m.plain_bob.peak.x);
         let (head, pivot) = m.head.pivot_rms();
         info!("player body summary: head bob {}, deepest first-person dip {:.2} units; third-person pivot over {} frames moved {pivot:.3} units a frame (rms) against the head's {head:.3}, pivot/head {:.2}", if body.head_bob { "on" } else { "off" }, m.head.peak_dip, m.head.frames, pivot / head.max(1e-3));
         info!("player body summary: head inertia, deepest take-off or landing dip {:.2} units; breathing camera {}, highest rise {:.2} units", m.head.peak_land.max(0.0) + 0.0, if body.head_bob { "on" } else { "off" }, m.head.peak_breath.max(0.0) + 0.0);
@@ -7081,8 +7096,22 @@ fn drive_body(
             steady: if live { 1.0 } else { nvf_play::tweaks::sights_steady() },
         })
     });
-    let sway = crate::view_sway::rescale(sway, sway_share * if live { GLANCE_SWAY } else { 1.0 });
     let mut moved = [sway != SwayPose::NONE, false];
+    // Weapon Inertia off: a bob with the footsteps where the clips leave the arms still
+    // (#9603), under the same conditions as the sway.
+    let bob = body.first.as_ref().map_or(SwayPose::NONE, |f| {
+        m.plain_bob.update(crate::view_sway::PlainInput {
+            dt: rig_dt,
+            speed: m.speed,
+            phase: stride_phase.unwrap_or(f.animator.phase),
+            sights: control.aiming && !live,
+            sneaking: stance == Stance::Sneak,
+            off_feet: m.falling || stance == Stance::Swim,
+            clips_bob: clips_bob_arms(&f.animator),
+            on: sway_runs(true, !(advanced && state.weapon_sway), third_view, idles.held.is_some() || idles.first.covers(), pipboy.is_some(), live),
+        })
+    });
+    let sway = crate::view_sway::rescale(crate::weapon_lower::then(sway, bob), sway_share * if live { GLANCE_SWAY } else { 1.0 });
     // The head bob in first person moves the whole arms rig, camera node, arms and
     // weapon together (`head_bob.rs`).
     if let Some(f) = body.first.as_ref() {
@@ -7127,7 +7156,7 @@ fn drive_body(
     m.pipboy_rig = if pipboy.is_some() && !live {
         let (secs, told) = m.pipboy_rig.unwrap_or((0.0, false));
         let secs = secs + rig_dt;
-        let out = !moved[0] && !moved[1];
+        let out = !moved[0] && !moved[1] && bob == SwayPose::NONE;
         if out && !told {
             info!("pipboy: the arms' sway and bob are out {secs:.2} s after it came up");
         }

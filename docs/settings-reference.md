@@ -2946,9 +2946,10 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `weapon-inertia`: Weapon Inertia
 
-- On the page: On: in first person the arms and weapon lag behind turns and steps, bob, dip, breathe and recoil, heavier weapons more. Off: they stay still.
+- On the page: On: in first person the arms and weapon lag behind turns and steps, bob, dip, breathe and recoil, heavier weapons more. Off: they only bob with your steps.
 - Command-line switches: `--weapon-sway`, `--no-weapon-sway` (a saved `weapon-sway` is read as this row)
 - On by default (the owner, 2026-11-30, #4682 and #4940: the first-person clips stay as they are and this row bobs the arms where they leave them still; off by default from 2026-11-16).
+- Off, a two-handed weapon or raised fists still dip once a footstep and swing with the stride, as far as a pistol does from its own clips, without the row's lag, dips and weight (the owner, 2026-12-22, #9603; player-body.md §1.4a, the plain bob).
 - Registered in `engine/nvforever/src/settings.rs`
 
 ### `animation-smoothing`: Animation Smoothing
