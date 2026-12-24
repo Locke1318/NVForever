@@ -37,7 +37,7 @@
 //!   weapon at the mark (an `ActorFire`) and fades away; Friendly Help doubles the odds.
 //!   Grim Reaper's Sprint gives AP back after a sequence that killed; Nerves of Steel
 //!   speeds the AP's regeneration.
-//! - **Sounds** (§10): the base game's `UIVATS*` SOUN records, found by Editor ID.
+//! - **Sounds** (§10): the base game's `UIVATS*` SOUN records and `UIMenuCancel`, found by Editor ID.
 //! - **AP** (§7.2): reserved while marking (the HUD's bar shows what is left after the
 //!   reservations, [`VatsMode::reserved`]), spent per shot; outside the mode spent AP comes
 //!   back at `fActionPointsRestoreRate` × the maximum a second [hypothesis].
@@ -1704,6 +1704,15 @@ fn ap_to_mark(script: Option<&mut ScriptState>, sim: &mut SimState) -> f32 {
     player_ap(script, sim).map_or(f32::INFINITY, |a| a.0)
 }
 
+/// A mark set: on a body part [observed: `o50f_vats_sounds_9480`, 6 of 6]; on a whole actor,
+/// an object or a projectile the same [hypothesis] (docs/design/vats-mode.md §10, #9480).
+const MARK_SOUND: &str = "UIVATSMove";
+/// Another body part chosen [observed: `o50w_vats_part_sound_9480`].
+const PART_SOUND: &str = "UIVATSSelectTargetPart";
+/// The right click: a mark taken back, 3 of 3, and beside `UIVATSExit` when it leaves with
+/// none [observed: `o50f_vats_sounds_9480`].
+const UNMARK_SOUND: &str = "UIMenuCancel";
+
 /// The sound side of [`update`].
 #[derive(SystemParam)]
 struct Sounds<'w> {
@@ -1717,6 +1726,7 @@ struct Sounds<'w> {
 impl Sounds<'_> {
     fn play(&mut self, vats: &mut VatsMode, edid: &str) {
         if let Some(sound) = vats.sound(self.sfx.as_deref(), edid) {
+            info!("vats mode: sound {edid}");
             self.play.write(PlaySound { sound, at: None });
         }
     }
@@ -2292,9 +2302,12 @@ fn update(
                     Some(m) => {
                         let s = v.spots.pop();
                         info!("vats mode: unmarked {} ({}), {} marks left", m.target, s.map_or_else(String::new, |s| s.part), v.queue.len());
-                        sounds.play(v, "UIVATSMove");
+                        sounds.play(v, UNMARK_SOUND);
                     }
-                    None => end(v, "right click with no marks", &mut sounds),
+                    None => {
+                        end(v, "right click with no marks", &mut sounds);
+                        sounds.play(v, UNMARK_SOUND);
+                    }
                 }
             } else if keys.accept {
                 // (With nothing marked, E has already ended the mode in `read_keys`.)
@@ -2321,7 +2334,9 @@ fn update(
                     v.run = Some(run);
                     v.kills_at_fire = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.player_kill_count());
                     sounds.looping(v, false);
+                    // Both as E is pressed, none when the last shot is out (§10).
                     sounds.play(v, "UIVATSReady");
+                    sounds.play(v, "UIVATSExit");
                     info!("vats mode: firing {n} marked {what}");
                 }
             } else if keys.special && v.style == VatsStyle::Classic && v.weapon.as_ref().is_none_or(|w| w.special.is_none()) {
@@ -2687,10 +2702,11 @@ fn end(v: &mut VatsMode, why: &str, sounds: &mut Sounds) {
     v.striking = None;
     v.closing = None;
     if matches!(was, Phase::Marking | Phase::Firing) {
+        // Accepting has played the leaving sound already (§10).
         if was == Phase::Marking {
             sounds.looping(v, false);
+            sounds.play(v, "UIVATSExit");
         }
-        sounds.play(v, "UIVATSExit");
         v.left_at = Some(v.now);
         info!("vats mode: off ({} shots fired, {:.0} AP spent; {why})", v.fired, v.spent);
         if v.hits + v.misses > 0 {
@@ -3486,7 +3502,7 @@ fn classic_frame(
             v.classic.part = classic::cycle(v.classic.part, parts_len, keys.part_step);
             let p = &v.preview.parts[v.classic.part];
             info!("vats mode: classic: part {} ({})", p.spot.part, chance_text(p.spot.chance));
-            sounds.play(v, "UIVATSMove");
+            sounds.play(v, PART_SOUND);
         }
         // The pointer moved: the part whose box it is in, else the part of the target's
         // body its line into the world meets first (so a part in front of another is the
@@ -3511,7 +3527,7 @@ fn classic_frame(
                 v.classic.part = i;
                 let p = &v.preview.parts[i];
                 info!("vats mode: classic: part {} ({}), {}", p.spot.part, chance_text(p.spot.chance), if keys.pointer_moved { "under the pointer" } else { "by the left stick" });
-                sounds.play(v, "UIVATSMove");
+                sounds.play(v, PART_SOUND);
             }
         }
         v.classic.part = v.classic.part.min(parts_len - 1);
@@ -4396,7 +4412,7 @@ fn mark_actor(
                 combat.vats_cone.map_or("none".to_string(), |c| format!("{c:.2} deg")),
             );
             v.spots.push(spot);
-            sounds.play(v, if part.is_some() { "UIVATSSelectTargetPart" } else { "UIVATSSelectTarget" });
+            sounds.play(v, MARK_SOUND);
         }
         Err(r) => {
             v.stats.refused += 1;
@@ -4459,7 +4475,7 @@ fn mark_object(
             v.stats.marks += 1;
             info!("vats mode: marked object {} {object:08X}, mark {k}; {:.0} AP reserved; {:.0}% to hit; {:.0} units", spot.name, v.queue.reserved(), spot.chance, crate::combat::distance(player.eye(), point));
             v.spots.push(spot);
-            sounds.play(v, "UIVATSSelectTarget");
+            sounds.play(v, MARK_SOUND);
         }
         Err(r) => {
             v.stats.refused += 1;
@@ -4543,7 +4559,7 @@ fn mark_projectile(v: &mut VatsMode, p: crate::combat::VatsProjectile, is_grenad
             v.stats.marks += 1;
             info!("vats mode: marked projectile {} ({}), mark {k}; {:.0} AP reserved; {:.0}% to hit; {:.0} units", p.id, spot.name, v.queue.reserved(), spot.chance, crate::combat::distance(player.eye(), p.at));
             v.spots.push(spot);
-            sounds.play(v, "UIVATSSelectTarget");
+            sounds.play(v, MARK_SOUND);
         }
         Err(r) => {
             v.stats.refused += 1;
@@ -6835,7 +6851,7 @@ End)"#,
             let v = app.world().resource::<VatsMode>();
             assert_eq!(v.phase, Phase::Firing, "VATS must stay active while Kind::Kill plays");
             assert!(v.playing_back());
-            assert!(v.left_at.is_none(), "end() / UIVATSExit must not run mid-kill-cam");
+            assert!(v.left_at.is_none(), "end() must not run mid-kill-cam");
             let game = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
             assert_eq!(game.vats.mode, fnv_game::vats::MODE_PLAYBACK, "GetVATSMode stays in playback");
             assert_eq!(game.vats.player_damage_mult, Some(0.75), "fVATSPlayerDamageMult stays active");
@@ -7304,11 +7320,13 @@ End)"#,
         assert_eq!(current_ap(&mut app), 100.0, "deferred entry AP must not be deducted when classic_enter refuses");
     }
 
-    #[test]
-    fn classic_entry_and_target_switch_build_preview_and_select_part_on_same_frame() {
+    /// The classic style with a 20 AP gun, 100 AP and two actors in front of the player, each
+    /// with `body`'s parts: a part's data and its capsule (its offset to the side, its lowest
+    /// and highest point, its radius).
+    fn classic_two_targets(body: Vec<(fnv_combat::data::BodyPart, f32, f32, f32, f32)>) -> App {
         use crate::{hitvol::{PartSegment, PosedParts}, sim::test_world};
         use bevy::ecs::system::RunSystemOnce;
-        use fnv_combat::data::{BodyPart, BodyPartData};
+        use fnv_combat::data::BodyPartData;
         use fnv_phys::{HitVolume, PartCapsule};
 
         const GUN: FormId = FormId(0x640);
@@ -7363,16 +7381,12 @@ End)"#,
         );
         forms.ammo.insert(AMMO, fnv_combat::data::AmmoStats { clip_rounds: 1, ..Default::default() });
         forms.projectiles.insert(PROJ, fnv_combat::data::ProjectileStats { kind: Some("Missile".into()), speed: 2000.0, range: 4000.0, ..Default::default() });
-        // Part 0 = Head (low base chance 15), Part 1 = Torso (high base chance 80): best part is index 1, not 0.
         forms.body_parts.insert(
             BPTD,
             BodyPartData {
                 edid: None,
                 model: None,
-                parts: vec![
-                    BodyPart { name: Some("Head".into()), actor_value: Some("PerceptionCondition".into()), to_hit_chance: 15, ..BodyPart::default() },
-                    BodyPart { name: Some("Torso".into()), actor_value: Some("EnduranceCondition".into()), to_hit_chance: 80, ..BodyPart::default() },
-                ],
+                parts: body.iter().map(|b| b.0.clone()).collect(),
                 ragdoll: None,
             },
         );
@@ -7381,10 +7395,11 @@ End)"#,
         let mut parts = ActorParts::default();
         for (id, y) in [(A, -20.0), (B, 40.0)] {
             let vol = HitVolume { feet: [250.0, y, 0.0], radius: 20.0, height: 160.0, dead: false };
-            let caps = [
-                PartCapsule { part: 0, a: [250.0, y, 130.0], b: [250.0, y, 145.0], radius: 8.0 },
-                PartCapsule { part: 1, a: [250.0, y, 75.0], b: [250.0, y, 110.0], radius: 12.0 },
-            ];
+            let caps: Vec<_> = body
+                .iter()
+                .enumerate()
+                .map(|(i, &(_, side, low, high, radius))| PartCapsule { part: i as u8, a: [250.0, y + side, low], b: [250.0, y + side, high], radius })
+                .collect();
             phys.world.set_actor_parts(id, vol, &caps);
             parts.by_ref.insert(
                 id,
@@ -7393,7 +7408,7 @@ End)"#,
                     weapon: None,
                     segments: caps
                         .iter()
-                        .map(|c| PartSegment { part: c.part, limb: if c.part == 0 { fnv_combat::data::Limb::Head } else { fnv_combat::data::Limb::Torso }, a: c.a, b: c.b, radius: None, fitted: false })
+                        .map(|c| PartSegment { part: c.part, limb: fnv_combat::data::Limb::Torso, a: c.a, b: c.b, radius: None, fitted: false })
                         .collect(),
                 },
             );
@@ -7425,6 +7440,17 @@ End)"#,
             .add_message::<ActorFire>()
             .add_systems(Update, update);
         app.world_mut().run_system_once(crate::combat::equip_sync).unwrap();
+        app
+    }
+
+    fn limb(name: &str, actor_value: &str, to_hit_chance: u32) -> fnv_combat::data::BodyPart {
+        fnv_combat::data::BodyPart { name: Some(name.into()), actor_value: Some(actor_value.into()), to_hit_chance, ..Default::default() }
+    }
+
+    #[test]
+    fn classic_entry_and_target_switch_build_preview_and_select_part_on_same_frame() {
+        // Part 0 = Head (low base chance 15), Part 1 = Torso (high base chance 80): best part is index 1, not 0.
+        let mut app = classic_two_targets(vec![(limb("Head", "PerceptionCondition", 15), 0.0, 130.0, 145.0, 8.0), (limb("Torso", "EnduranceCondition", 80), 0.0, 75.0, 110.0, 12.0)]);
 
         // Frame 0 entry: preview, classic_view, classic_header, and highlighted must all be ready immediately with Torso (part 1).
         app.world_mut().resource_mut::<VatsMode>().keys.toggle = true;
@@ -7457,6 +7483,43 @@ End)"#,
         assert_eq!(v.queue.len(), 1);
         assert_eq!(v.queue.marks()[0].target, FormId(second_actor));
         assert_eq!(v.queue.marks()[0].part, Some(1), "same-frame queue must use the new target's best part");
+    }
+
+    #[test]
+    fn each_step_plays_the_sound_the_original_plays() {
+        use bevy::ecs::system::RunSystemOnce;
+        const NAMES: [&str; 8] = ["UIVATSEnter", "UIVATSMove", "UIVATSSelectTargetPart", "UIVATSSelectTarget", "UIVATSInsufficientAP", "UIVATSReady", "UIVATSExit", "UIMenuCancel"];
+        let mut app = classic_two_targets(vec![(limb("Head", "PerceptionCondition", 15), 0.0, 130.0, 145.0, 8.0), (limb("Torso", "EnduranceCondition", 80), 0.0, 75.0, 110.0, 12.0)]);
+        let mut fx = fnv_combat::fx::FxForms::default();
+        for (i, name) in NAMES.iter().enumerate() {
+            fx.sounds.insert(FormId(0x700 + i as u32), fnv_combat::fx::Sound { edid: Some((*name).into()), ..Default::default() });
+        }
+        app.insert_resource(Sfx::new(fx));
+        // What one frame with these keys plays.
+        fn step(app: &mut App, keys: impl FnOnce(&mut Keys)) -> Vec<&'static str> {
+            app.world_mut().resource_mut::<Messages<PlaySound>>().clear();
+            keys(&mut app.world_mut().resource_mut::<VatsMode>().keys);
+            app.update();
+            app.world_mut().resource_mut::<Messages<PlaySound>>().drain().map(|p| NAMES[(p.sound.0 - 0x700) as usize]).collect()
+        }
+        assert_eq!(step(&mut app, |k| k.toggle = true), ["UIVATSEnter"]);
+        assert_eq!(step(&mut app, |k| k.part_step = 1), ["UIVATSSelectTargetPart"], "another part");
+        assert_eq!(step(&mut app, |k| k.target_step = 1), ["UIVATSSelectTarget"], "another target");
+        assert_eq!(step(&mut app, |k| k.mark = true), ["UIVATSMove"], "a mark");
+        assert_eq!(step(&mut app, |k| k.unmark = true), ["UIMenuCancel"], "the mark taken back");
+        assert_eq!(step(&mut app, |k| k.unmark = true), ["UIVATSExit", "UIMenuCancel"], "left with no mark");
+        assert_eq!(app.world().resource::<VatsMode>().phase, Phase::Off);
+
+        assert_eq!(step(&mut app, |k| k.toggle = true), ["UIVATSEnter"]);
+        for _ in 0..5 {
+            assert_eq!(step(&mut app, |k| k.mark = true), ["UIVATSMove"]);
+        }
+        assert_eq!(step(&mut app, |k| k.mark = true), ["UIVATSInsufficientAP"], "100 AP buy five");
+        assert_eq!(step(&mut app, |k| k.accept = true)[..2], ["UIVATSReady", "UIVATSExit"], "both as the attacks start");
+        assert_eq!(app.world().resource::<VatsMode>().phase, Phase::Firing);
+        app.world_mut().resource_mut::<Messages<PlaySound>>().clear();
+        app.world_mut().run_system_once(|mut v: ResMut<VatsMode>, mut s: Sounds| end(&mut v, "all shots fired", &mut s)).unwrap();
+        assert!(app.world().resource::<Messages<PlaySound>>().is_empty(), "no second leaving sound when the last shot is out");
     }
 
     #[test]
