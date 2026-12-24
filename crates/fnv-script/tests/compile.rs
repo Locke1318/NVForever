@@ -3214,3 +3214,9 @@ fn idle_and_pipboy_anim_group_names_compile_with_expected_codes() {
         assert!(check.bytes.windows(8).any(|w| w[..2] == 0x1128u16.to_le_bytes() && w[6..8] == code.to_le_bytes()), "{group}: {:02X?}", check.bytes);
     }
 }
+
+#[test]
+fn adjacent_block_callbacks() {
+    let (_, p) = mod_ok("begin GameMode\nCallWhile (begin function {}\nSetFunctionValue 2\nend) (begin function {}\nSetFunctionValue 1\nend)\nend");
+    assert_eq!(call_args(&p, "CallWhile"), Some(2));
+}
