@@ -1386,8 +1386,8 @@ pub fn owned_stock(world: &World<'_>, merchant: FormId, stock: FormId, factions:
 }
 
 /// Whether `stock` is a container whose CONT record lists no items (no CNTO), whatever
-/// scripts or sales have put in the reference since. False for a merchant without a
-/// merchant container, whose stock is itself.
+/// scripts or sales have put in the reference since. A merchant without a
+/// merchant container is the other rule's (`owned_shop`, barter-menu.md §5.3).
 fn stock_authored_empty(world: &World<'_>, stock: FormId) -> bool {
     let base = world.peek(stock).map(|s| s.base).or_else(|| world.placed.get(stock).map(|p| p.base));
     base.and_then(|b| world.forms.get(b)).is_some_and(|b| matches!(&b.data, BaseData::Container(c) if c.entries.is_empty()))
