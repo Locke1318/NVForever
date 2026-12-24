@@ -403,6 +403,11 @@ pub struct RefExtra {
     /// is chosen.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub package_reached: bool,
+    /// The current package's begin script made the package's own conditions fail: the
+    /// periodic choice lets it go on to its goal ([`Game::update_package`], #9863). Cleared
+    /// when a package is chosen, or once the conditions pass again.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub package_begun_past: bool,
     /// The last periodic choice (or schedule duration end) wanted another package but
     /// Continue If PC Near held the current one with the player in the cell: what
     /// IsContinuingPackagePCNear reads ([`Game::continuing_package_pc_near`], #7376).

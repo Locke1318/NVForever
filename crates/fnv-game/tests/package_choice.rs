@@ -1752,3 +1752,66 @@ fn an_unloaded_actor_with_no_low_level_processing_runs_no_package() {
     assert_eq!(g.extra[&plain_far].current_package, Some(id(P_DEFAULT)));
     assert_eq!(g.extra[&here].current_package, Some(id(P_DEFAULT)));
 }
+
+/// #9863: a package whose begin script makes its own condition false, as the Novac
+/// nightkin's walk to the brahmin pen does. The periodic choice lets it go on to its goal,
+/// also past its hour, unless another package is valid; EvaluatePackage and a condition
+/// that something else made fail drop it.
+#[test]
+fn a_package_goes_on_when_its_own_begin_script_made_its_condition_fail() {
+    const G_SPENT: u32 = 0x901;
+    const G_OTHER: u32 = 0x902;
+    const P_ERRAND: u32 = 0x910;
+    const P_OTHER: u32 = 0x911;
+    let errand = Pack { id: P_ERRAND, edid: "Errand", flags: 0, ty: TRAVEL, location: (0, 0), hour: 0, duration: 0, dow: -1, global: Some(G_SPENT) };
+    let other = Pack { id: P_OTHER, edid: "Other", flags: 0, ty: TRAVEL, location: (0, 0), hour: -1, duration: 0, dow: -1, global: Some(G_OTHER) };
+    let begin = bc_set_global(1, b" 0");
+    let plugin = |scripted: bool| {
+        run_reentrancy_plugin(
+            vec![pack_with_scripts(&errand, scripted.then_some((&begin[..], &[G_SPENT][..])), None), pack(&other)],
+            None,
+            &[P_ERRAND, P_OTHER],
+            &[(G_SPENT, "GSpent", 1.0), (G_OTHER, "GOther", 0.0), (G_HOUR, "GameHour", 0.1)],
+        )
+    };
+    let start = |f: &'static Fixture, r: u32| {
+        let world = World::new(&f.forms, &f.refs, SimConfig::default());
+        let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, package_interval: Some(10.0), ..Default::default() });
+        set(&mut g, G_HOUR, 0.1);
+        assert_eq!(g.update_package(FormId(r)), Some(FormId(P_ERRAND)));
+        g
+    };
+    let (f, r) = plugin(true);
+    let f: &'static Fixture = Box::leak(Box::new(f));
+    let actor = FormId(r);
+
+    let mut g = start(f, r);
+    assert_eq!(g.world.global(FormId(G_SPENT)), Ok(0.0), "its begin script ran");
+    assert_eq!(g.check_package(actor, FormId(P_ERRAND)), PackageCheck::ConditionsFail);
+    assert_eq!(g.update_package(actor), Some(FormId(P_ERRAND)), "under way: it goes on");
+    assert!(g.package_none_notes.is_empty());
+    set(&mut g, G_HOUR, 1.2);
+    assert_eq!(g.update_package(actor), Some(FormId(P_ERRAND)), "past its hour too");
+    g.package_goal_met(actor);
+    assert_eq!(g.update_package(actor), None, "done: it ends");
+
+    let mut g = start(f, r);
+    set(&mut g, G_OTHER, 1.0);
+    assert_eq!(g.update_package(actor), Some(FormId(P_OTHER)), "another one is valid");
+
+    let mut g = start(f, r);
+    assert_eq!(g.evaluate_package(actor), None, "EvaluatePackage drops it");
+
+    // The condition passes again, then something else makes it fail.
+    let mut g = start(f, r);
+    set(&mut g, G_SPENT, 1.0);
+    assert_eq!(g.update_package(actor), Some(FormId(P_ERRAND)));
+    set(&mut g, G_SPENT, 0.0);
+    assert_eq!(g.update_package(actor), None);
+
+    // No begin script: the condition's failing ends it, as before (#2235).
+    let (f, r) = plugin(false);
+    let mut g = start(Box::leak(Box::new(f)), r);
+    set(&mut g, G_SPENT, 0.0);
+    assert_eq!(g.update_package(FormId(r)), None);
+}

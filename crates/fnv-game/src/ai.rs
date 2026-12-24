@@ -29,6 +29,9 @@ use std::collections::BTreeSet;
 /// window].
 pub const SCRIPT_HOUR_JUMP: f32 = 1.0;
 
+/// `GetRandomPercent`'s index in a condition (schemas/script/functions.json).
+const GET_RANDOM_PERCENT: u16 = 77;
+
 /// How long, in seconds of [`Game::time`] (the clock GetSecondsPassed reads), a script
 /// package whose goal was met stays the actor's current package (reading DONE) before a
 /// choice lets it go: 14.4 s, 0.12 game hours at TimeScale 30 [observed: packages.md §4,
@@ -419,6 +422,7 @@ impl<'a> Game<'a> {
         e.package_goal_met = false;
         e.package_relocated = false;
         e.package_reached = false;
+        e.package_begun_past = false;
         e.continuing_pc_near = false;
         if let Some(p) = package.filter(|p| self.package_def(p).is_some_and(|d| d.has(flags::ONCE_PER_DAY))) {
             let now = self.world.calendar().map(|c| c.days_passed).unwrap_or(0.0);
@@ -447,7 +451,7 @@ impl<'a> Game<'a> {
             // already switch the actor to another package.
             if let Some(p) = package {
                 if self.extra.get(&actor).and_then(|e| e.current_package) == package {
-                    self.run_package_event(actor, p, 0);
+                    self.begin_package(actor, p);
                 }
             }
         }
@@ -470,8 +474,41 @@ impl<'a> Game<'a> {
         if self.runs_packages() {
             self.package_doors(actor, package, flags::LOCK_DOORS_AT_START, flags::UNLOCK_DOORS_AT_START);
             self.package_location_doors(actor, package);
-            self.run_package_event(actor, package, 0);
+            self.begin_package(actor, package);
         }
+    }
+
+    /// The begin script of `package`, `actor`'s current one, and OnPackageStart run; noted is
+    /// whether the package's own conditions fail because of them
+    /// (`RefExtra::package_begun_past`, #9863). Not looked at where nothing asks: without a
+    /// begin script, for a type without a done state (nothing would end the hold), or with
+    /// a random roll among the conditions, which would be drawn once more [design].
+    fn begin_package(&mut self, actor: FormId, package: FormId) {
+        self.run_package_event(actor, package, 0);
+        let scripted = self.data.packages.get(&package).is_some_and(|p| p[0].is_some());
+        let rolls = self.package_def(&package).is_some_and(|d| d.conditions.iter().any(|c| c.function == GET_RANDOM_PERCENT));
+        let current = |g: &Game| g.extra.get(&actor).and_then(|e| e.current_package) == Some(package);
+        let past = scripted && !rolls && current(self) && self.package_has_done_state(package) && !self.package_conditions_pass(actor, package);
+        if let Some(e) = self.extra.get_mut(&actor).filter(|e| e.current_package == Some(package)) {
+            e.package_begun_past = past;
+        }
+    }
+
+    /// The periodic choice's own rule for a package under way whose begin script made its
+    /// conditions fail: with nothing else valid it goes on until its goal is met, whatever
+    /// its schedule says then. FalloutNV.esm's VChupacabraNightkinMoveToPen (0x000B9A27) is
+    /// one: taken up at the start of its hour by an actor already loaded, it is walked to
+    /// its end 19 game minutes later [observed: capture p53z_duration_zero_edges_9863].
+    /// [hypothesis: that this holds for every such package, and that the periodic choice
+    /// alone spares it. Taken up 32 and 54 minutes into the hour, just after the actor was
+    /// enabled, the same package was dropped at once; here it is walked then too, as what
+    /// tells the cases apart is not known.] Conditions that fail for another reason drop
+    /// the package as before (Mister Burke, #2235), and so do EvaluatePackage and a script
+    /// that moved the actor.
+    fn begun_past_its_conditions(&self, actor: FormId) -> Option<FormId> {
+        let e = self.extra.get(&actor)?;
+        let p = e.current_package.filter(|_| e.package_begun_past && !e.package_goal_met && !e.package_relocated && e.script_package.is_none())?;
+        self.package_list(actor).contains(&p).then_some(p)
     }
 
     /// [`Game::restart_package`], or, for a speaker a co-op conversation holds, once the
@@ -1144,7 +1181,17 @@ impl<'a> Game<'a> {
                 if let Some(e) = self.extra.get_mut(&actor) {
                     e.continuing_pc_near = false;
                 }
-                return self.evaluate_package(actor);
+                let (chosen, refused) = self.select_package_with_refusals(actor);
+                if chosen.is_some() {
+                    // Its conditions pass again (or it is replaced): failing later is not
+                    // its begin script's doing.
+                    if let Some(e) = self.extra.get_mut(&actor) {
+                        e.package_begun_past = false;
+                    }
+                }
+                let package = chosen.or_else(|| self.begun_past_its_conditions(actor));
+                self.note_no_package(actor, package.is_none().then_some(refused));
+                self.set_package(actor, package);
             }
         }
         self.extra.get(&actor).and_then(|e| e.current_package)
