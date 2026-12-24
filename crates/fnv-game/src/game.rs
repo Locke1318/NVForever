@@ -7690,6 +7690,8 @@ impl<'a> Game<'a> {
         self.frame_switches = Default::default();
         // The names scripts set, for the menus that read the world (#7305).
         self.sync_world_names();
+        // The icons scripts set and the player's sex, for the same menus (#9643).
+        self.sync_world_icons();
         // The world refuses power armour on an untrained player (a loaded game's flag
         // reaches it here too); the player's tweak lets anyone wear it.
         self.world.set_power_armor_training(self.player.power_armor || self.tweaks.power_armor_needs_no_training);

@@ -391,6 +391,10 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
                     t = Text { name: p.name.clone(), description: p.description.clone(), icon: p.icon.clone(), short: None };
                 }
             }
+            // The icon a script gave it (SetTexturePath), as the items' (#9643).
+            if let Some(path) = g.icon_override(perk) {
+                t.icon = Some(path).filter(|p| !p.trim().is_empty());
+            }
             // Skip unnamed helper perks (empty/whitespace FULL) so they never sort to row 0
             // and trigger a blank-row tile readiness fallback in StatsMenu [design].
             if t.name.trim().is_empty() {
