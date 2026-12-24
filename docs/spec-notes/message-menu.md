@@ -173,6 +173,9 @@ default, §4 stands. The panels of the other script menus (§4's placeholder) st
   `list_box_template.xml`; that the message box's rows do so: hypothesis], which the rows'
   `_y` makes good. The bar's arrows scroll one row, the areas past its marker 5; the
   marker's drag is not built.
+  [observed: NVForever run with game data, 2026-12-24, reported on #9829] The list
+  scrolls, but no bar is seen on the screen. The list has one (`lb_scrollbar` is among the
+  paths the tile drawing needs), so something hides it; what does is open.
 - Input: the pointer over a row chooses it, a click (or a script's ClickMenuButton)
   answers the box with that button; the keys stay §4's (a file's own key binding the
   hand-built keys lack, and a script's MenuTapKey, still act). The rows are made again
