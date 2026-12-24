@@ -657,7 +657,8 @@ pub fn console_layer(_app: &mut App) -> Option<bevy::log::BoxedFmtLayer> {
 /// with `info!` (the Base Object Swapper's load line, the hNVSE one) before Bevy's
 /// `LogPlugin` sets the global subscriber, and those lines went nowhere. While the guard
 /// lives, this thread's lines go to the run log and the console as the plugin's layers
-/// write them, under the plugin's default filter [design]. Only this thread's: a line
+/// write them, under the plugin's default filter [design]; the user's `[Log]` levels do
+/// not apply to them. Only this thread's: a line
 /// from a worker thread still goes nowhere. Drop the guard before the log plugin is
 /// added; while it lives it stands in front of the plugin's subscriber on this thread.
 pub fn early_log() -> tracing::subscriber::DefaultGuard {
