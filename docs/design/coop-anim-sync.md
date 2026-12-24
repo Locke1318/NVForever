@@ -103,7 +103,10 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
 - The two games' ragdolls still fall by their own physics from slightly different poses, so
   the body lands about the same way and not in the same spot; where it comes to rest is told
   as before (`corpses_out`).
-- A death with no blow (a script's, a poison's) is told nothing more of.
+- A death with no blow on the body (a script's, a poison's, a blast's) is told nothing more
+  of. A blast strikes no one part of the body, and this engine does not throw somebody the
+  blast itself kills, on the host either, so the body drops where it stood in both games. An
+  NPC that a blast knocks down and does not kill is #9904.
 
 ## Not covered
 
