@@ -10,6 +10,7 @@ pub(super) const GUEST_PLACE: u32 = 5942;
 pub(super) const RESTART: u32 = 5908;
 pub(super) const PARTY_GUEST_MENU: u32 = 8122;
 pub(super) const ITEM_USE: u32 = 7758;
+pub(super) const SNEAK: u32 = 8176;
 pub(super) const CHAT: u32 = 8124;
 /// Real-time V.A.T.S. and its co-op style lock (#5257).
 const VATS_STYLE_LOCK: u32 = 5257;
@@ -50,6 +51,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         CHAT => Some("Co-op Chat"),
         8167 => Some("Party Host Busy"),
         VATS_STYLE_LOCK => Some("V.A.T.S. Style Lock"),
+        SNEAK => Some("Guest Sneak"),
         _ => None,
     }
 }
@@ -156,6 +158,10 @@ impl Offer {
 
     pub(crate) fn without_item_use(&mut self) {
         self.features.retain(|f| f.id != ITEM_USE);
+    }
+
+    pub(crate) fn without_sneak(&mut self) {
+        self.features.retain(|f| f.id != SNEAK);
     }
 
     pub(crate) fn without_feature(&mut self, id: u32) {
