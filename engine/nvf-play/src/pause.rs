@@ -180,7 +180,7 @@
 //! choose; Enter, Space or a click on a row make it wait for its new key ("Press a
 //! key..."; [`Listening`]): the next key or mouse button pressed is bound
 //! (`crate::bindings::rebind`: a control that had it gets the old one), Esc cancels.
-//! Delete clears the row's key; Defaults puts back the game's keys. Each change acts at
+//! Delete clears the row's key and mouse button; Defaults puts back the game's keys. Each change acts at
 //! once and is kept in `[Controls]` of `NVForever.ini`. Its first row, Input
 //! Device, switches between the keyboard and mouse and a controller (`crate::pad`);
 //! with Controller chosen the list shows and rebinds each control's controller button
@@ -281,6 +281,7 @@
 //! `release` (the left mouse button) [design: #1953].
 
 mod codemod_settings;
+pub mod mods_native;
 mod save_rename;
 mod touch;
 pub use touch::SettingsTouch;
@@ -2462,6 +2463,10 @@ impl Plugin for PausePlugin {
         app.add_systems(PostUpdate, crate::interface::glow_follows_ink.before(bevy::ui::UiSystems::Layout));
         app.add_systems(PostUpdate, crate::vector_font::follow_sharp_texts.before(bevy::ui::UiSystems::Prepare));
         app.add_observer(draw_boxed);
+        let native_mcm_cfg = mods_native::NativeMcmConfig::for_run(crate::test_aid::Unattended::from_env().0);
+        if !app.world().contains_resource::<mods_native::NativeMcmConfig>() {
+            app.insert_resource(native_mcm_cfg);
+        }
         app.init_resource::<Paused>()
             .init_resource::<PageRequest>()
             .init_resource::<Page>()
@@ -2480,7 +2485,25 @@ impl Plugin for PausePlugin {
             .init_resource::<FormTextInput>()
             .init_resource::<ReportEntry>()
             .init_resource::<ModsEntry>()
+            .init_resource::<mods_native::LegacyModsAvailable>()
+            .init_resource::<mods_native::NativeMcmState>()
             .init_resource::<crate::tiles::mods::ModsPage>()
+            .add_systems(
+                Update,
+                (
+                    mods_native::sync_native_mcm
+                        .after(crate::tiles::TilesWriteSet)
+                        .after(PlaySet::Scripts)
+                        .before(PlaySet::Ui),
+                    mods_native::native_mods_input_system
+                        .after(mods_native::sync_native_mcm)
+                        .before(PlaySet::Ui)
+                        .before(choose),
+                    mods_native::draw_native_mods_overlay
+                        .after(mods_native::native_mods_input_system)
+                        .in_set(PlaySet::Ui),
+                ),
+            )
             .add_message::<MainMenuRequest>()
             .init_resource::<MenuPause>()
             .init_resource::<OverPipBoy>()
@@ -3353,7 +3376,7 @@ fn row_note(list: &[Setting], id: RowId, d: &Drawn) -> String {
         ControlRow::Binding(c, _) if d.listening == Some(c) && controller => format!("Press, hold or double-tap a button for {}, or hold one and press another for a combo. Start cancels.", label(c)),
         ControlRow::Binding(c, _) if d.listening == Some(c) => format!("Press the new key or mouse button for {}. Esc cancels.", label(c)),
         ControlRow::Binding(c, _) if controller => format!("A or a click: bind a controller button to {} as a press, hold, double tap or combo (a control that had it gets the old one). X or Delete clears it.", label(c)),
-        ControlRow::Binding(c, _) => format!("Enter or a click: bind a new key or mouse button to {} (a control that had it gets the old one). Delete clears its key.", label(c)),
+        ControlRow::Binding(c, _) => format!("Enter or a click: bind a new key or mouse button to {} (a control that had it gets the old one). Delete clears both.", label(c)),
     }
 }
 
@@ -4631,7 +4654,7 @@ fn act_on_row(id: RowId, action: RowAction, settings: &Settings, launch: Option<
                 info!("controls: {} waits for its new {what}", crate::bindings::Bindings::name(k));
             }
             (ControlRow::Binding(k, _), Clear) => {
-                commands.queue(move |world: &mut World| crate::bindings::clear_key(world, k));
+                commands.queue(move |world: &mut World| crate::bindings::clear_binding(world, k));
                 sounds.write(flipped);
             }
             (ControlRow::Invert, Activate | Step(_)) => {

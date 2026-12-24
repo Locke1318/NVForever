@@ -38,6 +38,15 @@ the bullet and note the ruling in the spec it links to.
   ordinary blow; (c) leave it, if the original is the same. Observer check 253 asks the
   original. Until you rule, nothing changes
   ([combat rules](spec-notes/combat-rules.md), "Knockback").
+- **How often should creatures and melee fighters strike (#9452, #6083)?** Measured in the
+  original against a player standing still [observed: campaign `creature_blows`,
+  2026-12-24]: a mole rat every 3.4 s, a gecko 2.6 s, a radscorpion 2.4 s, a super mutant
+  with a sledge 2.2 s, a deathclaw 1.6 s, with uneven pauses. Ours: 1.2, 0.7, 1.5, 1.2 and
+  1.5 s. Each blow does the same damage as in the original, so a mole rat hurts you 2.4
+  times and a gecko 2.6 times as fast. Options: (a) the original's pace per creature; (b) the
+  recovery after a run of blows in PR #7297, whose mutant struck every 2.2 to 2.4 s;
+  (c) leave it. Until you rule, nothing changes ([combat rules](spec-notes/combat-rules.md)
+  §10.2).
 - **Should hits on a foe already fighting you stop being sneak criticals for 10 s after it
   last detected you (#9215)?** Your rule of 2026-10-25, "all unseen hits from a sneaking
   player are criticals", stands and nothing about it changed: a foe that turns its back in
@@ -107,7 +116,9 @@ the bullet and note the ruling in the spec it links to.
    - A fighter in cover hides from whoever shoots at it but fires at its own target.
    - Combat barks: only the 5–30 s timer, no group cooldown (a pack of dogs all yelp).
 4. **Melee with a crippled arm.** Uses the game formula's numbers: 40 % less damage
-   with a fully crippled arm, 20 % at half. Your notes said −10 % / −5 %. Which one?
+   with a fully crippled arm, 20 % at half. Your notes said −10 % / −5 %; those came from
+   a fan wiki, which is no longer a source (#9672), so the formula stays unless the original
+   shows otherwise (observer check 9672-crippled-limbs-beyond-the-help). Agreed?
    ([crippled-limbs](spec-notes/crippled-limbs.md))
 5. **Crippled arms and head, the player's side.** Aim sways in a figure-eight: 1.5° with
    one crippled arm, 3° with both, every 2.5 s. A crippled head adds 0.2 spread on top of
@@ -387,6 +398,17 @@ the bullet and note the ruling in the spec it links to.
   ([pipboy.md §6](spec-notes/pipboy.md)).
 
 ## Tier 3: rules where we chose to differ, or that the original has no answer for
+
+- **Honest Hearts' arrival in co-op ends itself after 30 s if Jed has not greeted
+  (#9673).** [design] A temporary stand-in, in co-op only: the game asks him to choose
+  again after 8 s, and at 30 s sets the stage his greeting sets, which gives the controls
+  back and skips his opening lines. Why he did not greet is not known; the log now names
+  what he does and what could hold him, and the guard goes when that is fixed. One hold is
+  our own rule: a story NPC's greeting waits until every player is near, with no limit,
+  also while a scene has the host's controls. Rule that such a wait ends after a while and
+  a guest far off or still loading misses the lines; rule the guard out and a stall needs
+  the console. ([shared progress §6](design/coop-shared-progress.md),
+  `crates/fnv-game/src/story_guards.rs`)
 
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
@@ -1112,6 +1134,27 @@ the bullet and note the ruling in the spec it links to.
   could then move on by looking at a body. (3) The rule is narrow: `Activate` on a condition
   only still keeps its prompt, since that block may refuse the search; widening it would
   show lists a script meant to keep shut ([quick-loot.md](design/quick-loot.md) §2).
+
+- **An actor whose direct way is cut walks any distance round (#9535).** [design, #9535] In
+  Tale of Two Wastelands a quest actor set out on 208,000 units for a place 10,800 away.
+  What cuts his direct way is a vertibird that comes and goes, 0x0A07FC3B [observed: fnvtool nav path, 2026-12-24]. Nothing refuses such a walk today;
+  the log now names what cuts the direct way. *Rule otherwise
+  on:* where an obstacle that comes and goes, or a closed door, cuts a direct way at most a
+  quarter as long, the actor goes up to it and waits there until it opens, then goes on. Its
+  effect on ordinary travel: none where nothing of that kind is on the direct way, so long
+  walks round mountains, rivers and walls stay; but an actor would then wait for ever at an
+  obstacle no script ever takes away, where today it arrives late. Not known: whether a
+  script takes this vertibird away while he would wait. Recommended: check that before
+  ruling. [navmesh](design/navmesh.md) §3.
+
+- **A quest target on another map: its marker stands at the door out (#9772).** [design,
+  #9772] With a Mojave quest looked at from Zion, the original's World Map puts the marker
+  at the target's own coordinates as if they lay in Zion [observed: a capture of
+  2026-12-24]: a spot where nothing is. Chosen: the marker stands at the door that starts
+  the way there, where the compass points. The dotted way is drawn as the original draws it,
+  jumps through doors included. *Rule otherwise* to match the original exactly: the marker
+  goes to the target's own coordinates by setting `MARK_THE_DOOR_OUT` to false in
+  `engine/nvf-play/src/pipboy/data.rs`, one line ([pipboy.md §5.3](spec-notes/pipboy.md)).
 
 ## Not a gameplay decision: what the extender work needs from you (2026-10-25)
 
