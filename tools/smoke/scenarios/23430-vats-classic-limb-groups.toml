@@ -12,4 +12,5 @@ order = [[
   { re = 'vats mode: preview [^:]*: [^,]+(, [^,]+){5}\s*$', label = "six choices for the radscorpion's twelve parts" },
   { re = 'vats highlight: [0-9A-F]{8} part \d+(_\d+){3}: [1-9]\d* triangles', label = "the legs of a side are lit together" },
   { re = 'vats mode: marked .* mark 1;', label = "an attack is queued" },
+  { re = 'vats mode: mark 1 goes to part \d+ \((Left Arm 2|Right \w+ \d)\) of \d+(_\d+){3}\s*$', label = "it goes to one of the four legs, on the left the one of the lowest type (#9886)" },
 ]]
