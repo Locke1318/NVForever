@@ -597,6 +597,11 @@ impl HudTiles<'_> {
             sneak_warning: sneak.is_some_and(crate::hud::Sneak::warning),
             prompt_key: prompt.as_ref().map(|p| p.key_text().to_string()),
             prompt_verb: prompt.map(|p| if frame.prompt.as_ref().is_some_and(|p| p.locked) { "Open".into() } else { p.action }),
+            // Straight from the target, as the hand-built prompt and crosshair read it
+            // (`reticle::Prompt::bound` passes `Targeted::crime` through, and
+            // `reticle::draw` reads it whether or not a prompt shows), so both HUDs
+            // redden over the same targets (#9093).
+            target_crime: self.target.as_ref().and_then(|t| t.0.as_ref()).is_some_and(|t| t.crime),
             frame,
         }
     }
@@ -1351,7 +1356,7 @@ mod tests {
             assert_eq!(game.ui_extra.measure.as_ref().unwrap()(9.0, "ab", 0.0), (12.0, 34.0, 1.0));
             let snapshot = game.snapshot();
             let world = fnv_sim::World::restore(game.world.forms, game.world.placed, &snapshot.sim).unwrap();
-            *game = fnv_game::Game::restore(game.data, world, game.cfg, &snapshot).unwrap();
+            *game = fnv_extender::restore(game.data, world, game.cfg, &snapshot).unwrap();
             assert!(game.ui_extra.measure.is_none());
         }
         // This is the same installation used before the restart/load script runners.

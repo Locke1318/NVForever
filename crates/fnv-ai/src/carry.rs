@@ -386,6 +386,9 @@ pub enum AiEvent {
     },
     /// The conversation it started is over, or its greeting is said.
     TalkOver { package: FormId },
+    /// The player talked to it on its way over to greet the player: the greeting it says
+    /// is its Dialogue package's talk.
+    TalkedFirst { package: FormId },
     /// A Follow or Accompany package: it sets off after `target`, `away` units from it
     /// (`None`: in another space), a way of `length` units through `doors`.
     Follow { package: FormId, target: FormId, away: Option<f32>, length: f32, doors: Vec<FormId>, running: bool },
@@ -394,7 +397,8 @@ pub enum AiEvent {
     CaughtUp { package: FormId, target: FormId, away: f32, stop_at: f32 },
     /// A Follow or Accompany package found no way after `target` (`why`): it stands,
     /// keeps the package and tries again in `retry` seconds ([`Ai::follow_no_way`], #7047).
-    /// Also a Dialogue package's walk up to an actor, and a Find package's after one.
+    /// Also a Dialogue package's walk up to an actor, and a Find package's after one; and
+    /// such a walk up that ended far short ([`Ai::fell_short`], #9491).
     FollowNoWay { package: FormId, target: FormId, why: String, retry: f64 },
     /// It was to talk and did not (it has no line to say).
     NoTalk { package: FormId, why: String },
@@ -766,6 +770,9 @@ pub(crate) struct FollowNoWay {
     pub(crate) until: f64,
     pub(crate) wait: f64,
     pub(crate) since: f64,
+    /// A way was found, but the walk along it ended far short ([`Ai::fell_short`]): a way
+    /// found again does not start the count of failures afresh, only a talk does (#9491).
+    pub(crate) short: bool,
 }
 
 /// One actor the AI moves.
@@ -1038,6 +1045,9 @@ pub struct Ai {
     /// Disable ([`Game::lets_go_of_furniture`]), whose package begins again once they are
     /// up or enabled again (#7043).
     unseated: std::collections::BTreeSet<FormId>,
+    /// Actors made unconscious by their own OnLoad block that were looked at once for the
+    /// bed their Sleep package gives them ([`Ai::lay_unconscious`], #9541).
+    laid: std::collections::BTreeSet<FormId>,
     /// The columns of followers: for each one followed, its followers in their order
     /// in the line ([`Ai::ahead_in_column`]).
     columns: BTreeMap<FormId, Vec<FormId>>,
@@ -1210,7 +1220,7 @@ fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), laid: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -1920,6 +1930,8 @@ impl Ai {
         // stand again from here, or has it shoot from here when it is there already (a use
         // still on its way would otherwise hold the actor where it was put, #7057) [design].
         a.weapon_order = None;
+        // Unconscious since its OnLoad: a bed beside the new place is looked for once.
+        self.laid.remove(&actor);
         self.release(actor);
     }
 
@@ -2248,10 +2260,14 @@ impl Ai {
     /// patrol does not leave the point it waits at. Casual sandbox activities and patrol
     /// pauses run on [`Game::time`], which stands still in a menu; scheduled sleep and
     /// meals follow the advanced calendar.
+    /// Before anyone walks, the actors' awareness ages by `seconds`
+    /// ([`Game::pass_awareness_time`]): an alert that ran out in the hour sends its actor
+    /// back to its package, and nobody walks a search to where the player waits (#8958).
     /// Returns how many actors walked. [engineering choice: nothing read says what the
     /// original's actors do while the player waits.]
     pub fn pass_time(&mut self, game: &mut Game, nav: &NavGraph, seconds: f32, step: f32) -> usize {
         let step = step.max(1e-3);
+        game.pass_awareness_time(f64::from(seconds));
         // The actors processed out of the loaded cells run their scripts once in the
         // hour, as at a low-process update (`Game::run_far_frame`) [design: the loaded
         // cells' scripts wait for the game to go on; issue #2445, Chauncey's warp to the
@@ -2380,8 +2396,10 @@ impl Ai {
         self.let_go_if_fallen(game, actor);
         let held = game.extra.get(&actor).is_some_and(|e| e.dead || e.out_cold());
         if !game.present(actor) || held {
+            self.lay_unconscious(game, nav, actor);
             return;
         }
+        self.laid.remove(&actor);
         // Up or enabled again after it lost the furniture its package gave it: its
         // package begins again and takes it back there, as for an actor the player woke
         // (below) [design, #7043]; else it would stand by its seat until its package
@@ -2512,6 +2530,13 @@ impl Ai {
         }
         let current = game.current_package(actor);
         if reset || self.agents[&actor].package != current {
+            // Its talk with another actor ended as it chose (`Game::finish_package_talks`).
+            let a = &self.agents[&actor];
+            if let (Some(package), Some(Goal::Talk(talk)), Some(Talking::Speaking)) = (a.package, &a.goal, a.talk) {
+                if talk.target != FormId::PLAYER_REF && !game.in_actor_conversation(actor) {
+                    self.log(game, actor, AiEvent::TalkOver { package });
+                }
+            }
             self.log(game, actor, AiEvent::Package { package: current });
             let a = self.agents.get_mut(&actor).expect("listed");
             a.package = current;
@@ -2739,9 +2764,10 @@ impl Ai {
                 // A Say To line lasts while it is said: its voice file's length, or for a
                 // line with none its timed length (`Game::say`); a line cut short ends it
                 // too. The conversation a Say To line to an actor leads on to
-                // (`Game::say_package_line`) goes on after the package [hypothesis].
+                // (`Game::say_package_line`) is the package's as well: it lasts until
+                // that is over (`Game::package_talks_on`) [hypothesis, #9508].
                 let speaking = if talk.say_to {
-                    says_package_line(game, actor, talk.topic)
+                    says_package_line(game, actor, talk.topic) || game.package_talks_on(actor)
                 } else {
                     let with_actor = talk.target != FormId::PLAYER_REF && game.in_actor_conversation(actor);
                     game.dialogue.as_ref().is_some_and(|c| c.actor == actor) || greets(game, actor) || with_actor
@@ -2764,6 +2790,23 @@ impl Ai {
                     self.talk_done(game, actor);
                     self.log(game, actor, AiEvent::TalkOver { package });
                 }
+                return;
+            }
+            // The player talked to it first, on its way over to greet the player, and it is
+            // saying that greeting (a Goodbye line, which opens no conversation): the
+            // package has its talk and is over with the line. Before, it walked on and
+            // opened a conversation with the same line, cutting the one being said (#9512:
+            // TTW's Fawkes, freed, MQ08FawkesWaitsOutsideofCell) [documented: GECK wiki,
+            // Dialogue Package, a Must Complete one lasts "until actor has engaged in
+            // dialogue with the target"; hypothesis: that this counts as engaging]. A
+            // package with a topic of its own has another line to say and goes on; so does
+            // one still waiting for its trigger location, whose talk is due only there.
+            Talking::Approaching { .. } if talk.target == FormId::PLAYER_REF && !talk.say_to && talk.topic.is_none_or(|t| Some(t) == game.data.greeting) && game.greeted_in(actor, package) => {
+                let a = self.agents.get_mut(&actor).expect("listed");
+                a.walker.follower = None;
+                a.activity = Activity::There;
+                a.talk = Some(Talking::Speaking);
+                self.log(game, actor, AiEvent::TalkedFirst { package });
                 return;
             }
             Talking::Waiting | Talking::Approaching { .. } => {}
@@ -2828,7 +2871,12 @@ impl Ai {
                     return;
                 }
                 let moved = to.space != target.space || goal::dist(to.pos, target.pos) > REPLAN_DISTANCE;
-                if near || (!travelling && !moved) {
+                // Farther than the end of any way to an actor or an activator: the walk
+                // was cut short (`Ai::fell_short`).
+                let short = talk.target != FormId::PLAYER_REF && away > talk.distance.max(self.cfg.arrive) + fnv_nav::path::SNAP_RADIUS;
+                if !near && !travelling && !moved && short {
+                    self.fell_short(game, actor, package, &talk, away);
+                } else if near || (!travelling && !moved) {
                     // Near enough, or as near as the navmesh lets it get.
                     self.talk_start(game, actor, package, &talk, away);
                 } else if moved && game.time >= replan {
@@ -3106,9 +3154,38 @@ impl Ai {
             return self.unreachable_why(game, nav, actor, package, from, to, &params, &e);
         }
         let retry = same.map_or(NO_WAY_RETRY_SECONDS, |r| (r.wait * 2.0).min(NO_WAY_RETRY_MAX));
-        a.follow_no_way = Some(FollowNoWay { package, target: after, until: now + retry, wait: retry, since });
+        let short = same.is_some_and(|r| r.short);
+        a.follow_no_way = Some(FollowNoWay { package, target: after, until: now + retry, wait: retry, since, short });
         (a.walker.follower, a.activity) = (None, Activity::There);
         self.log(game, actor, AiEvent::FollowNoWay { package, target: after, why, retry });
+    }
+
+    /// A Dialogue package's walk up to another actor (or a talking activator) ended `away`
+    /// units from it, farther than any way to it can end: a way ends at most
+    /// `fnv_nav::path::SNAP_RADIUS` from its target, or within the activate distance of
+    /// that. The walk was cut short, its body having no room on the way ahead, say. No talk
+    /// opens from there: the actor stands, keeps the package and tries the way again after
+    /// the same waits as when it finds none ([`Ai::follow_no_way`]), and after
+    /// [`FOLLOW_NO_WAY_GIVE_UP`] seconds of such failures sets the package aside, so that it
+    /// does not wait for ever [design, #9491: TTW's MQ04MabelTalktoMartha opened its talk
+    /// from 1,759 units away; hypothesis: that the original's package goes on walking;
+    /// observer check 9491-walk-up-cut-short].
+    fn fell_short(&mut self, game: &mut Game, actor: FormId, package: FormId, talk: &Talk, away: f32) {
+        let now = game.time;
+        let why = if away.is_finite() { format!("its walk ended {away:.0} units away") } else { "its walk ended in another space".to_string() };
+        let a = self.agents.get_mut(&actor).expect("listed");
+        a.walker.follower = None;
+        a.activity = Activity::There;
+        a.talk = Some(Talking::Waiting);
+        let same = a.follow_no_way.filter(|r| r.package == package && r.target == talk.target);
+        let since = same.map_or(now, |r| r.since);
+        if now - since >= FOLLOW_NO_WAY_GIVE_UP {
+            a.follow_no_way = None;
+            return self.unreachable(game, actor, package, why);
+        }
+        let retry = same.map_or(NO_WAY_RETRY_SECONDS, |r| (r.wait * 2.0).min(NO_WAY_RETRY_MAX));
+        a.follow_no_way = Some(FollowNoWay { package, target: talk.target, until: now + retry, wait: retry, since, short: true });
+        self.log(game, actor, AiEvent::FollowNoWay { package, target: talk.target, why, retry });
     }
 
     /// Whether `r` is an actor (the player, one handed to the AI, a placed NPC or
@@ -3185,8 +3262,8 @@ impl Ai {
                 a.activity = Activity::Travelling;
                 a.talk = Some(Talking::Approaching { to: target, replan: game.time + REPLAN_SECONDS });
                 // A way found again: any prior follow retry is cleared so the next failure
-                // starts fresh.
-                a.follow_no_way = None;
+                // starts fresh. Not after walks that ended short ([`Ai::fell_short`]).
+                a.follow_no_way = a.follow_no_way.filter(|r| r.short);
                 if first {
                     let away = (from.space == target.space).then(|| goal::dist(from.pos, target.pos));
                     self.log(game, actor, AiEvent::Approach { package, target: talk.target, away, length, doors, running });
@@ -3248,9 +3325,24 @@ impl Ai {
         if needs_sight && game.story_gate_npc(actor) {
             return;
         }
+        // Nor while it is in a talk that a Dialogue package carries, its own or the other
+        // side's: the greeting would cut it (`Game::in_package_talk`, #9508) [hypothesis].
+        if needs_sight && game.in_package_talk(actor) {
+            return;
+        }
         let a = self.agents.get_mut(&actor).expect("listed");
         a.walker.follower = None;
         a.activity = Activity::There;
+        // The two talk already, the package taken up afresh meanwhile (a load, ResetAI):
+        // that is its talk, not one to begin over it, nor a reason to be done (#9508).
+        let goes_on = game.package_talks_on(actor);
+        if !needs_sight && (goes_on || (!talk.say_to && game.talk_together(actor, talk.target))) {
+            if !goes_on {
+                game.begin_package_talk(actor, package, talk.target, None);
+            }
+            self.agents.get_mut(&actor).expect("listed").talk = Some(Talking::Speaking);
+            return;
+        }
         if talk.say_to {
             let Some(topic) = talk.topic else { return };
             // The package lasts while its line is said and meets its goal when the line
@@ -3261,6 +3353,9 @@ impl Ai {
             // to VVault21SarahTourTo00 on the sample IsTalking fell to 0].
             match game.say_package_line(actor, talk.target, topic) {
                 Some(line) => {
+                    if !needs_sight {
+                        game.begin_package_talk(actor, package, talk.target, Some(topic));
+                    }
                     self.agents.get_mut(&actor).expect("listed").talk = Some(Talking::Speaking);
                     self.log(game, actor, AiEvent::Talk { package, target: talk.target, line, away, say_to: true, greeting: false });
                 }
@@ -3278,8 +3373,9 @@ impl Ai {
         // A conversation with another actor, or with a talking activator, which speaks
         // for its talking actor (`Game::start_actor_conversation`): said in the world.
         if talk.target != FormId::PLAYER_REF {
-            match game.start_actor_conversation(actor, talk.target, talk.topic) {
+            match game.start_ai_conversation(actor, talk.target, talk.topic) {
                 Ok(line) => {
+                    game.begin_package_talk(actor, package, talk.target, None);
                     self.agents.get_mut(&actor).expect("listed").talk = Some(Talking::Speaking);
                     self.log(game, actor, AiEvent::Talk { package, target: talk.target, line, away, say_to: false, greeting: false });
                 }
@@ -3310,13 +3406,19 @@ impl Ai {
     /// The Dialogue package has done what it is for: its goal is met [documented: a
     /// Must Complete Dialogue package "will not reevaluate until actor has engaged in
     /// dialogue with the target"]. The actor stays in the package until it chooses
-    /// another; it does not start over [our choice].
+    /// another; it does not start over [our choice]. One a script gave it, for a talk with
+    /// another actor, it leaves at once (`Game::let_go_script_talk`).
     fn talk_done(&mut self, game: &mut Game, actor: FormId) {
         self.awaiting_trigger.remove(&actor);
         let a = self.agents.get_mut(&actor).expect("listed");
         a.talk = Some(Talking::Done);
         a.activity = Activity::There;
+        let to_actor = matches!(&a.goal, Some(Goal::Talk(t)) if t.target != FormId::PLAYER_REF);
         game.package_goal_met(actor);
+        // A script's package that talked to an actor is over with it (#9161).
+        if to_actor {
+            game.let_go_script_talk(actor);
+        }
     }
 
     /// Turn a standing actor towards the heading it was given on arriving
@@ -3492,7 +3594,7 @@ impl Ai {
         let mut sandbox = None;
         if matches!(def.ty, PackageType::Sandbox | PackageType::Wander) {
             sandbox = Some(Sandbox::start(game, actor, package, def, a.goal.as_ref().unwrap_or(&Goal::Here), at));
-        } else if let Some(f) = goal::package_furniture(game, &self.held(game, actor), actor, def, at, &mut self.furniture) {
+        } else if let Some(f) = goal::package_furniture_at_goal(game, &self.held(game, actor), actor, def, at, a.goal.as_ref(), &mut self.furniture) {
             self.set_using(game, actor, Some(f));
         } else if let Some((centre, radius)) = guard {
             sandbox = Some(Sandbox::guard(game, actor, package, def, centre, radius));
@@ -3904,12 +4006,7 @@ impl Ai {
         let Some(def) = game.package_def(&package) else { return };
         let goal = goal::resolve(game, nav, actor, def);
         let feet = Place { space: self.agents[&actor].walker.space, pos: self.agents[&actor].walker.feet };
-        let at = |place: &Goal| match place {
-            Goal::Here => true,
-            Goal::Near { place, radius, .. } => place.space == feet.space && hdist(feet.pos, place.pos) <= radius.max(RESTRAINED_REACH) && (feet.pos[2] - place.pos[2]).abs() <= 256.0,
-            Goal::Inside { space, .. } => *space == feet.space,
-            _ => false,
-        };
+        let at = |place: &Goal| there_in_place(feet, place);
         // A Dialogue package: the actor waits where it stands, on its wait location's
         // furniture when that is within reach, and talks from there (`step_actor_inner`)
         // [documented: GECK wiki SetRestrained, restrained actors still "go into
@@ -3942,6 +4039,56 @@ impl Ai {
             self.agents.get_mut(&actor).expect("listed").activity = Activity::Staying;
             self.log(game, actor, AiEvent::NotCarriedOut { package, why: "restrained: it does not move to the package's place" });
         }
+    }
+
+    /// An actor its own OnLoad block made unconscious (`RefExtra::unconscious_on_load`),
+    /// whose current package is a Sleep that gives it furniture beside it (both the
+    /// package's place and the furniture within [`RESTRAINED_REACH`]): it is on that
+    /// furniture, without a walk, and stays there. Looked at once, when the AI first finds
+    /// it so; a load makes a new [`Ai`], so it is found again from the saved state. DLC03's
+    /// Sarah Lyons (DLC03SarahREF) is placed 45 units from the bed her package names, and
+    /// her OnLoad makes her unconscious before the package could lay her down [observed:
+    /// the records, #9541; hypothesis: that the original has the package's furniture taken
+    /// up on load whatever OnLoad does, observer check 9541-unconscious-sleeper-on-load].
+    ///
+    /// Every other unconscious actor stays as it is: one a script makes unconscious in any
+    /// other way, robots standing in their pods (no Sleep package), a sleeper whose bed is
+    /// farther off or taken.
+    pub(crate) fn lay_unconscious(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
+        if !game.extra.get(&actor).is_some_and(|e| e.unconscious && e.unconscious_on_load && !e.fallen()) || self.laid.contains(&actor) {
+            return;
+        }
+        let a = &self.agents[&actor];
+        if !game.present(actor) || a.rooted || game.ai_off(actor) {
+            return;
+        }
+        let Some(package) = game.current_package(actor) else { return };
+        self.laid.insert(actor);
+        if a.using.is_some() {
+            return;
+        }
+        let feet = Place { space: a.walker.space, pos: a.walker.feet };
+        let Some(def) = game.package_def(&package).filter(|d| d.ty == PackageType::Sleep) else { return };
+        let goal = goal::resolve(game, nav, actor, def);
+        if !there_in_place(feet, &goal) {
+            return;
+        }
+        let held = self.held(game, actor);
+        let Some(bed) = goal::package_furniture(game, &held, actor, def, feet, &mut self.furniture) else { return };
+        let beside = |p: Place| there_in_place(feet, &Goal::Near { place: p, radius: 0.0, reference: None });
+        if !goal::place_of_ref(game, bed).is_some_and(beside) {
+            return;
+        }
+        // Whatever it had begun before the block ran is over.
+        self.interrupt_sandbox(game, actor);
+        let a = self.agents.get_mut(&actor).expect("listed");
+        (a.package, a.goal, a.activity) = (Some(package), Some(goal), Activity::There);
+        (a.walker.follower, a.walker.moving, a.walker.turning) = (None, false, false);
+        (a.sandbox, a.wait_until, a.talk, a.errand, a.following) = (None, None, None, None, None);
+        (a.chat, a.search, a.face_to) = (None, None, None);
+        self.log(game, actor, AiEvent::AlreadyThere { package });
+        reached(game, actor);
+        self.set_using(game, actor, Some(bed));
     }
 
     /// Where an actor standing at `feet` has to go to be at a place to stay at
@@ -4809,8 +4956,20 @@ fn is_bed(game: &Game, furniture: FormId) -> bool {
     base.and_then(|b| game.data.furniture.get(&b)).is_some_and(|f| f & fnv_game::package::furniture::SLEEP != 0)
 }
 
-/// How far from its package's place a restrained actor counts as there, game units
-/// ([`Ai::begin_in_place`]) [our choice: the furniture code walks an actor the last steps
+/// Whether an actor at `feet` that does not walk counts as at `place`
+/// ([`Ai::begin_in_place`], [`Ai::lay_unconscious`]).
+fn there_in_place(feet: Place, place: &Goal) -> bool {
+    match place {
+        Goal::Here => true,
+        Goal::Near { place, radius, .. } => place.space == feet.space && hdist(feet.pos, place.pos) <= radius.max(RESTRAINED_REACH) && (feet.pos[2] - place.pos[2]).abs() <= 256.0,
+        Goal::Inside { space, .. } => *space == feet.space,
+        _ => false,
+    }
+}
+
+/// How far from its package's place a restrained actor counts as there, and an actor
+/// unconscious since its OnLoad from its bed too, game units
+/// ([`Ai::begin_in_place`], [`Ai::lay_unconscious`]) [our choice: the furniture code walks an actor the last steps
 /// to an entry point; a captive is placed beside its marker].
 pub const RESTRAINED_REACH: f32 = 256.0;
 
@@ -5086,7 +5245,7 @@ mod tests {
         let order = LoadOrder::new(&[]).unwrap();
         let refs = RefTable::default();
         let data = GameData::build(&order, &schema, FunctionTable::load(&functions).unwrap(), &serde_json::from_slice(&std::fs::read(&functions).unwrap()).unwrap(), &refs);
-        let mut game = Game::new(&data, World::new(&forms, &refs, Default::default()), GameConfig::default());
+        let mut game = fnv_extender::new_game(&data, World::new(&forms, &refs, Default::default()), GameConfig::default());
         test(&mut game);
     }
 
@@ -5185,7 +5344,7 @@ mod tests {
                 chat: None,
                 search: Some(crate::alert::Search::Holding { target: ENEMY }),
                 no_way_to: Some((ENEMY, 12.0, crate::alert::NO_WAY_RETRY_SECONDS)),
-                follow_no_way: Some(FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0 }),
+                follow_no_way: Some(FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0, short: false }),
                 reach_fails: Some((ENEMY, 1)),
                 was_in_combat: true,
                 face_to: None,
@@ -5219,7 +5378,7 @@ mod tests {
             let a = &ai.agents[&ACTOR];
             assert_eq!(a.no_way_to, None);
             assert_eq!(a.reach_fails, None);
-            assert_eq!(a.follow_no_way, Some(FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0 }));
+            assert_eq!(a.follow_no_way, Some(FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0, short: false }));
         });
     }
 
@@ -5285,7 +5444,7 @@ mod tests {
         const ENEMY: FormId = FormId(0x200);
         const LEADER: FormId = FormId(0x300);
         const FOLLOW_PKG: FormId = FormId(0x400);
-        let follow = FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0 };
+        let follow = FollowNoWay { package: FOLLOW_PKG, target: LEADER, until: 20.0, wait: 8.0, since: 2.0, short: false };
         let seed = |ai: &mut Ai, game: &mut Game, rooted: bool| {
             let walker = Walker::new(Space::Interior(0x1), [0.0; 3], 0.0, 100.0);
             ai.agents.insert(ACTOR, Agent {

@@ -9,6 +9,9 @@
 //! `[[test]]`; `every_test_file_is_built` fails until it is in one of them.
 
 mod common;
+mod coop_companion_downed_leader;
+#[path = "common/model_has_block.rs"]
+mod model_queries;
 mod coop_guest_hostile;
 mod far_fight_sneak;
 mod string_settings;
@@ -71,6 +74,7 @@ mod explosion_overrides;
 mod drivables_rides;
 mod extra_camera;
 mod player_source_commands;
+mod players_fight;
 mod itr_pre_pickup;
 mod pipboy_mode;
 mod extender_conditions;
@@ -206,11 +210,13 @@ mod native_mcm;
 mod ui_mcm;
 mod ui_more;
 mod ui_ysi;
+mod uncallable_handlers;
 mod ysi_expression_text_shift;
 mod unconscious;
 mod unlisted;
 mod use_weapon_arms;
 mod use_weapon_rounds;
+mod vendor_added_stock;
 mod vendor_services;
 mod voice_gate;
 mod w6d_jip_lutana_parity;

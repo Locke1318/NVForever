@@ -28,6 +28,9 @@ mod wait_sandbox;
 #[path = "carry/use_weapon_heading.rs"]
 mod use_weapon_heading;
 
+#[path = "carry/unconscious_sleep.rs"]
+mod unconscious_sleep;
+
 #[path = "carry/door_swing_goal.rs"]
 mod door_swing_goal;
 
@@ -330,7 +333,9 @@ fn plugin_bytes() -> Vec<u8> {
         pack(P_STEADY, "TravelToBInCombat", flags::MUST_REACH_LOCATION | flags::CONTINUE_DURING_COMBAT, TRAVEL, (0, MARK_B, 0), None),
         pack(P_SB_D, "SandboxInD", 0, SANDBOX, (0, MARK_D, 450), None),
         pack(P_TO_LINKED, "TravelNearLinked", 0, TRAVEL, (6, 0, 64), None),
-        pack(P_EAT_D, "EatWhereItStands", 0, EAT, (3, 0, 64), None),
+        // Both chairs (or the cross in its own corner) must be within the authored
+        // radius so the tests exercise eligibility among in-range candidates.
+        pack(P_EAT_D, "EatWhereItStands", 0, EAT, (3, 0, 256), None),
         accompany(P_ACCOMPANY, "AccompanyTheTraveller", R_TRAVEL, 128),
         accompany(P_WITH_PLAYER, "AccompanyThePlayer", 0x14, 256),
         shoot(P_SHOOT, "ShootAtTheLoner", MARK_A, R_LONER),
@@ -611,7 +616,7 @@ struct Sim<'a> {
 
 fn sim<'a>(f: &'a Fixture, actors: &[u32]) -> Sim<'a> {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let game = Game::new(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
+    let game = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
     let mut ai = Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() });
     for a in actors {
         ai.add(&game, FormId(*a)).unwrap();
@@ -2858,7 +2863,7 @@ fn an_accompanying_actor_follows_its_target_through_a_door() {
 fn a_follower_stands_when_its_running_target_stops() {
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let game = Game::new(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
+    let game = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
     let mut s = Sim { game, ai: Ai::new(AiConfig { walk_speed: 77.0, run_speed: 308.0, ..AiConfig::default() }), nav: nav() };
     let (mate, player) = (FormId(R_COMPANION), FormId::PLAYER_REF);
     for r in [player, mate] {
@@ -2896,7 +2901,7 @@ fn a_follower_stands_when_its_running_target_stops() {
 fn a_follower_keeps_step_with_a_walking_target() {
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let game = Game::new(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
+    let game = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
     let mut s = Sim { game, ai: Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() }), nav: nav() };
     let (mate, player) = (FormId(R_COMPANION), FormId::PLAYER_REF);
     // Both in the large cell C, the companion 200 units behind the player.
@@ -3460,7 +3465,7 @@ fn a_reset_saved_before_the_ai_took_it_is_carried_out_after_the_load() {
     // Loaded: a new game and a new AI from the text.
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&game_text).unwrap();
     let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
-    let game = Game::restore(&f.data, world, s.game.cfg, &back).unwrap();
+    let game = fnv_extender::restore(&f.data, world, s.game.cfg, &back).unwrap();
     assert!(game.extra[&actor].ai_reset);
     let mut ai = Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() });
     ai.add(&game, actor).unwrap();
@@ -3476,7 +3481,7 @@ fn a_reset_saved_before_the_ai_took_it_is_carried_out_after_the_load() {
     // Without the reset the same save resumes at the saved point.
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&game_text.replace("\"ai_reset\":true", "\"ai_reset\":false")).unwrap();
     let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
-    let game = Game::restore(&f.data, world, s.game.cfg, &back).unwrap();
+    let game = fnv_extender::restore(&f.data, world, s.game.cfg, &back).unwrap();
     let mut ai = Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() });
     ai.add(&game, actor).unwrap();
     ai.restore(serde_json::from_str(&progress_text).unwrap());
@@ -3969,6 +3974,28 @@ fn an_alerted_actor_searches_where_the_alarm_is_and_goes_back_after() {
     assert!(matches!(ev[over + 1], AiEvent::SearchBack { .. }), "{ev:?}");
     assert!(dist(s.feet(R_RADIUS), [350.0, 350.0, 0.0]) <= 150.0);
     assert!(s.ai.agents[&FormId(R_RADIUS)].search.is_none());
+}
+
+/// #8958: an actor searching for the player when an hour is waited does not walk the
+/// search to where the player waits; its alert has run out in the hour, and it is back
+/// at its package's place, in Normal, when the menu closes.
+#[test]
+fn an_hour_waited_ends_an_alert_and_the_searcher_walks_no_search() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_RADIUS]);
+    s.run(30.0);
+    assert_eq!(s.ai.agents[&FormId(R_RADIUS)].activity, Activity::There);
+    let stood = s.feet(R_RADIUS);
+    let player_at = [150.0, 100.0, 0.0];
+    alert(&mut s, R_RADIUS, player_at);
+    s.game.open_menu(1012);
+    s.game.choose_packages_now();
+    s.ai.pass_time(&mut s.game, &s.nav, 120.0, 0.5);
+    let state = s.game.awareness.state(FormId(R_RADIUS));
+    assert!(!matches!(state, State::Alert | State::Combat | State::Lost), "{state:?}");
+    assert!(!s.events(R_RADIUS).iter().any(|e| matches!(e, AiEvent::Search { .. })), "{:?}", s.events(R_RADIUS));
+    assert!(dist(s.feet(R_RADIUS), stood) < 5.0, "{:?} {stood:?}", s.feet(R_RADIUS));
+    assert!(dist(s.feet(R_RADIUS), player_at) > 100.0);
 }
 
 #[test]
@@ -7792,7 +7819,7 @@ fn people_are_never_ruled_out_by_what_a_folder_lacks() {
 /// pass as a person.
 #[test]
 fn what_an_actor_is_comes_from_its_own_record_and_its_skeleton_from_its_template() {
-    use fnv_game::nvse_nx::{is_creature, skeleton_model};
+    use fnv_extender::nvse_nx::{is_creature, skeleton_model};
     let f = fixture();
     let s = sim(&f, &[]);
     for (actor, creature, skeleton) in [
@@ -8726,7 +8753,7 @@ fn wide_c() -> NavGraph {
 /// Returns the sim and the gap at each update while the player stands.
 fn walk_then_stand(f: &Fixture, walk: f32, dt: f64) -> (Sim<'_>, Vec<f32>) {
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let game = Game::new(&f.data, world, GameConfig { strict: true, frame_seconds: dt, package_interval: Some(10.0), ..GameConfig::default() });
+    let game = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, frame_seconds: dt, package_interval: Some(10.0), ..GameConfig::default() });
     let mut s = Sim { game, ai: Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() }), nav: wide_c() };
     let (mate, player) = (FormId(R_COMPANION), FormId::PLAYER_REF);
     for (r, y) in [(player, 10300.0), (mate, 10200.0)] {
@@ -8805,7 +8832,7 @@ fn a_follower_with_a_short_distance_stops_as_before() {
 fn a_follower_standing_within_the_slack_stays() {
     let f = companion_at(330);
     let world = World::new(&f.forms, &f.refs, SimConfig::default());
-    let game = Game::new(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
+    let game = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, frame_seconds: 0.5, package_interval: Some(10.0), ..GameConfig::default() });
     let mut s = Sim { game, ai: Ai::new(AiConfig { walk_speed: 100.0, run_speed: 400.0, ..AiConfig::default() }), nav: wide_c() };
     let (mate, player) = (FormId(R_COMPANION), FormId::PLAYER_REF);
     for (r, y) in [(player, 10683.0), (mate, 10300.0)] {

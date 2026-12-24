@@ -48,7 +48,11 @@ smoke command refuses to run.
 - "about N" in the prose is N ± 25 % (rounded outwards); "a dozen" is 9–15; counts
   the prose says vary are not checked beyond "at least one".
 - `paths` are globs over the files a branch changed (`**` any depth); `areas` are
-  names for `--area`.
+  names for `--area`. A changed file no scenario's `paths` match still selects some:
+  tools/smoke/fallback.toml's rules and per-crate baselines (#7893; its header says how).
+  `python tools/smoke plan --uncovered` lists those files; name a new source file in the
+  `paths` of the scenarios that test it (the smoke self-tests fail for a source file the
+  branch adds that no `paths` match, counted from the merge base with origin/main).
 - `launch = "<name>"`: scenarios that share one game run (same arguments; test aids
   in suite.toml's `[timed]` are joined, others must agree). Only shares checked by running both ways
   are written down. `offset` moves a member's timed test aids in a shared run.
@@ -56,6 +60,7 @@ smoke command refuses to run.
   are set (NVIDIA's files: NVF_DLSS_DIR); `"!VAR"` skips it when that one is set.
   NVF_SMOKE_NVIDIA=1 says the machine runs NVIDIA's driver: checks of a known failure in
   that driver require it (a pass elsewhere would wrongly say the mark can go).
+  NVF_SMOKE_HDR=1 says the game's screen has HDR on, for checks that need an HDR surface.
 - `exit_known_failing` with `known_exit = <code>`: that exit code is a known bug (KNOWN,
   same syntax as `known_failing`); any other wrong code still fails (#5282).
 - `xpass_note = "…"`: printed beside each "now passes, drop its known_failing" line, for a
