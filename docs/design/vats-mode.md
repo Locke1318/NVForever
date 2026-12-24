@@ -997,6 +997,16 @@ cone   = the VATS actor spread (below) and the weapon's Min Spread, in degrees, 
   wording and look]. Same font as the marks' labels, the marks' amber, the same size on
   the screen at any range; a label that would overlap one drawn before it moves down a
   line [design].
+- **One choice for each limb condition** (#9449) [observed: combat-data.md §1.5; the actor
+  value as the key is that note's hypothesis]: the parts that damage the same condition
+  actor value have one label or box, one name and one chance, in every style, so a
+  radscorpion's four legs of a side are one choice (`vats_mode::parts_of`). A part without
+  a condition actor value, and the held weapon, stand alone. All of a choice's parts are lit on the
+  body (`VatsMode::lit_parts`), and marks on any of them count together (the label's "xN",
+  Concentrated Fire, the one "x" Mark and Fire draws). A mark is aimed at one of them
+  (`aim_part`): the part under the crosshair, else the one aimed at before while it is in
+  sight, else the nearest in sight, else the nearest [design: not seen in the original, observer check
+  9449-which-leg-a-vats-shot-is-aimed-at]. The chance shown is that part's.
 - The figure is the one a mark on that part shows: both come from the same work
   (`vats_mode::spot_on`: the part's BPTD To Hit Chance and size, the to-hit perks seeing
   it as the shot, then `chance_of` every frame: skill, the spread at range, the 95 %

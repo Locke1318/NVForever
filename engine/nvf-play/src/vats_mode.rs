@@ -530,9 +530,8 @@ pub struct VatsMode {
     /// SOUN FormIDs by Editor ID, found on first use.
     sounds: Option<HashMap<String, FormId>>,
     /// Every body part's chance on the actor under or nearest the crosshair, before it is
-    /// marked (§17.5), and the parts list it is built from (kept for its room).
+    /// marked (§17.5).
     preview: Preview,
-    preview_list: Vec<Option<u8>>,
     /// The real-time style's state while it is on (`realtime`), and V asking for it on
     /// or off this frame (`update` asks, `realtime::frame` answers).
     rt: Option<realtime::Rt>,
@@ -905,6 +904,16 @@ impl VatsMode {
         let actor = self.classic_target()?.actor()?;
         let part = self.preview.parts.get(self.classic.part).filter(|_| self.preview.target == Some(ClassicTarget::Actor(actor)))?;
         Some((actor, part.part))
+    }
+
+    /// The body parts lit on the target: every part of the choice [`VatsMode::highlighted`]
+    /// names, since one choice stands for each limb condition (§17.5, #9449); `None` in it
+    /// for a target without parts, lit whole.
+    pub fn lit_parts(&self) -> Option<(u32, Option<Vec<u8>>)> {
+        let (actor, part) = self.highlighted()?;
+        let Some(q) = part else { return Some((actor, None)) };
+        let choice = self.preview.parts.iter().filter(|_| self.preview.target == Some(ClassicTarget::Actor(actor))).find(|p| p.covers(part));
+        Some((actor, Some(choice.map_or_else(|| vec![q], |p| p.group.clone()))))
     }
 
     /// What the classic style's target screen shows now, while targets are chosen and the
@@ -1489,8 +1498,9 @@ impl VatsMode {
         look_at(self.active(), since(self.entered_at), since(self.left_at))
     }
 
-    /// The marks to draw (§8, §17.5): one "x" and one chance for each actor and part with
-    /// marks not yet fired, in the order first marked. Marks on the same part share a point,
+    /// The marks to draw (§8, §17.5): one "x" and one chance for each actor and choice (the
+    /// parts of one limb condition, #9449) with marks not yet fired, in the order first
+    /// marked. Marks on the same part share a point,
     /// so drawing each would stack them; the chance shown is the newest mark's, the one
     /// Concentrated Fire has raised the most.
     fn drawn(&self) -> Vec<([f32; 3], f32)> {
@@ -1501,10 +1511,10 @@ impl VatsMode {
         if self.style == VatsStyle::Classic {
             return Vec::new();
         }
-        let mut seen: Vec<(u32, Option<u8>)> = Vec::new();
+        let mut seen: Vec<(u32, Option<u8>, Option<u16>)> = Vec::new();
         let mut out: Vec<([f32; 3], f32)> = Vec::new();
         for (m, s) in self.queue.marks().iter().zip(&self.spots).skip(skip).take(if self.active() { usize::MAX } else { 0 }) {
-            let key = (m.target.0, m.part);
+            let key = (m.target.0, m.part.filter(|_| s.condition.is_none()), s.condition);
             match seen.iter().position(|k| *k == key) {
                 Some(i) => out[i].1 = s.chance,
                 None => {
@@ -2278,13 +2288,14 @@ fn update(
                 (v.style == VatsStyle::DeadEye || v.classic_target() == Some(target)) && v.preview.target == Some(target)
             });
             let direct_part = direct_part.and_then(|s| {
-                let i = v.preview.parts.iter().position(|p| p.part == s.part)?;
+                let i = v.preview.parts.iter().position(|p| p.covers(s.part))?;
                 if v.style == VatsStyle::Classic {
                     v.classic.part = i;
                     v.classic.part_set = Some(ClassicTarget::Actor(s.actor));
                 }
                 for (n, p) in v.preview.parts.iter_mut().enumerate() { p.under = n == i; }
-                Some(s)
+                // The choice's own aim, whose chance is shown, whichever of its parts is touched.
+                Some(touch::Selection { part: v.preview.parts[i].part, ..s })
             });
             if direct.selection.is_some() && direct_part.is_none() { touch.refuse(); }
             if !on {
@@ -3514,7 +3525,7 @@ fn classic_frame(
         if !switched && !preview_rebuilt {
             let on_body = keys.ray.and_then(|(from, dir)| match (target, phys.ray(from, dir, REACH, shot_filter(phys))?.owner) {
                 (ClassicTarget::Actor(actor), Owner::Actor { form_id, part, .. }) if form_id == actor && part != fnv_phys::actors::WHOLE => {
-                    v.preview.parts.iter().position(|p| p.part == Some(part))
+                    v.preview.parts.iter().position(|p| p.covers(Some(part)))
                 }
                 (ClassicTarget::Object(object), Owner::Ref { form_id, .. }) if form_id == object => Some(0),
                 _ => None,
@@ -3731,11 +3742,14 @@ fn selected_preview_mark(v: &VatsMode) -> Option<SelectedPreviewMark> {
     })
 }
 
-/// One body part's chance before it is marked (§17.5).
+/// One choice on the target before it is marked (§17.5): the body parts of one limb
+/// condition (#9449).
 #[derive(Debug, Clone, Default)]
 struct PreviewPart {
-    /// The part (`None`: the whole actor, one capsule).
+    /// The part a mark on it is aimed at ([`aim_part`]; `None`: the whole actor, one capsule).
     part: Option<u8>,
+    /// Every part of the choice, in the record's order (empty: no body part).
+    group: Vec<u8>,
     /// What a mark on it would be: its point now and its chance now.
     spot: Spot,
     /// Drawn this frame: in sight and not marked already.
@@ -3752,6 +3766,25 @@ struct PreviewPart {
     damage: f32,
     /// Local world-space offset for Code Mods 0.4 custom weakpoints.
     custom_offset: [f32; 3],
+}
+
+impl PreviewPart {
+    /// Whether `part` is one of this choice's.
+    fn covers(&self, part: Option<u8>) -> bool {
+        self.part == part || part.is_some_and(|q| self.group.contains(&q))
+    }
+}
+
+/// Which part of a choice a mark on it is aimed at: the part under the crosshair (`under`),
+/// which a click hits; else the one aimed at before (`was`) while it is in sight, so the label
+/// stays put; else the nearest to the eye in sight, or the nearest of all. `parts` holds each
+/// part, its distance and whether it is in sight [design, #9449: not seen in the original,
+/// observer check 9449-which-leg-a-vats-shot-is-aimed-at].
+fn aim_part(parts: &[(u8, f32, bool)], under: Option<u8>, was: Option<u8>) -> Option<u8> {
+    let has = |q: &u8| parts.iter().any(|p| p.0 == *q);
+    let seen = |q: &u8| parts.iter().any(|p| p.0 == *q && p.2);
+    let nearest = |sight: bool| parts.iter().filter(|p| p.2 || !sight).min_by(|a, b| a.1.total_cmp(&b.1)).map(|p| p.0);
+    under.filter(has).or(was.filter(seen)).or_else(|| nearest(true)).or_else(|| nearest(false))
 }
 
 /// The head among a target's parts: the one whose condition actor value is Perception
@@ -3881,23 +3914,29 @@ fn object_name(sim: &SimState, script: Option<&ScriptState>, object: u32) -> Str
         .to_string()
 }
 
-/// The parts an actor's preview shows: each body part its hit volume has a capsule for
-/// (the weapon it holds too), in the body part data's order; the whole actor with one
-/// capsule.
-fn parts_of(phys: &PhysState, parts: &ActorParts, actor: u32, out: &mut Vec<Option<u8>>) {
-    out.clear();
+/// The choices an actor's preview shows: the body parts its hit volume has a capsule for,
+/// those of one limb condition together [observed: docs/spec-notes/combat-data.md §1.5, one
+/// box, name and chance for a radscorpion's four legs of a side; the actor value as the key is
+/// the note's hypothesis] (#9449), in the order of each choice's first part in the body part
+/// data. A part without a limb condition, and the weapon it holds, stand alone; an actor with
+/// one capsule has no choice (empty).
+fn parts_of(phys: &PhysState, parts: &ActorParts, actor: u32, limb: impl Fn(u8) -> Option<u16>) -> Vec<Vec<u8>> {
+    let mut out: Vec<(Option<u16>, Vec<u8>)> = Vec::new();
     if phys.world.actor_part_count(actor) > 0 {
         if let Some(posed) = parts.by_ref.get(&actor) {
             for s in &posed.segments {
-                if !out.contains(&Some(s.part)) && phys.world.actor_part_center(actor, s.part).is_some() {
-                    out.push(Some(s.part));
+                if out.iter().any(|(_, g)| g.contains(&s.part)) || phys.world.actor_part_center(actor, s.part).is_none() {
+                    continue;
+                }
+                let key = Some(s.part).filter(|&p| p != WEAPON_PART).and_then(&limb);
+                match out.iter_mut().find(|(k, _)| key.is_some() && *k == key) {
+                    Some((_, g)) => g.push(s.part),
+                    None => out.push((key, vec![s.part])),
                 }
             }
         }
     }
-    if out.is_empty() {
-        out.push(None);
-    }
+    out.into_iter().map(|(_, g)| g).collect()
 }
 
 /// While marking, every body part's chance on the previewed target (§17.5): the target and
@@ -3934,18 +3973,36 @@ fn preview(
     };
     let target = realtime::preview_actor(v.real_time_active(), target, script.as_deref());
     let mut pv = std::mem::take(&mut v.preview);
-    if target != pv.target || v.now - pv.built_at >= PREVIEW_REBUILD {
+    // The crosshair on another part of a choice takes the choice's aim there at once.
+    let moved = under.flatten().is_some_and(|u| target == pv.target && pv.parts.iter().any(|p| p.part != Some(u) && p.group.contains(&u)));
+    if target != pv.target || moved || v.now - pv.built_at >= PREVIEW_REBUILD {
         let changed = target != pv.target;
+        let was: Vec<u8> = if changed { Vec::new() } else { pv.parts.iter().filter_map(|p| p.part).collect() };
         pv.target = target;
         pv.built_at = v.now;
         pv.parts.clear();
         pv.health = None;
         match target {
             Some(ClassicTarget::Actor(actor)) if barred(v, script.as_deref_mut(), sim, actor).is_ok() => {
-                let mut list = std::mem::take(&mut v.preview_list);
-                parts_of(phys, parts, actor, &mut list);
+                let mut groups = parts_of(phys, parts, actor, |p| combat.vats_part(parts, actor, Some(p)).and_then(|b| fnv_game::combat::limb_condition(b.actor_value.as_deref()?)));
+                if groups.is_empty() {
+                    groups.push(Vec::new());
+                }
                 let sees = throw_sees(v, combat, script.as_deref());
-                for &part in list.iter().take(MAX_PREVIEW) {
+                for group in groups.into_iter().take(MAX_PREVIEW) {
+                    let part = match group.as_slice() {
+                        [] => None,
+                        &[one] => Some(one),
+                        several => {
+                            let mut seen = Vec::with_capacity(several.len());
+                            for &q in several {
+                                if let Some(at) = point_of(phys, actor, Some(q)) {
+                                    seen.push((q, crate::combat::distance(player.eye(), at), in_sight(phys, player.eye(), at)));
+                                }
+                            }
+                            aim_part(&seen, under.flatten(), was.iter().copied().find(|q| several.contains(q)))
+                        }
+                    };
                     let Some(point) = point_of(phys, actor, part) else { continue };
                     let (mut spot, _) = spot_on(v, combat, parts, script.as_deref_mut(), sim, player, actor, part, point, 0);
                     if let (true, Some(w)) = (sees, v.weapon.as_ref()) {
@@ -3954,9 +4011,8 @@ fn preview(
                     } else if v.style == VatsStyle::Classic && !in_sight(phys, player.eye(), point) {
                         spot.chance = 0.0;
                     }
-                    pv.parts.push(PreviewPart { part, spot, shown: false, under: false, queued: 0, condition: None, damage: 0.0, custom_offset: [0.0; 3] });
+                    pv.parts.push(PreviewPart { part, group, spot, ..Default::default() });
                 }
-                v.preview_list = list;
                 // Append any Code Mods 0.4 custom VATS weakpoints registered for this actor.
                 if let Some(p4b) = p4b {
                     let base_point = pv
@@ -4000,6 +4056,7 @@ fn preview(
                         let condition = Some((custom_part.hp / custom_part.spec.max_hp.max(1.0)).clamp(0.0, 1.0));
                         pv.parts.push(PreviewPart {
                             part: None,
+                            group: Vec::new(),
                             spot,
                             shown: false,
                             under: false,
@@ -4087,7 +4144,7 @@ fn preview(
                         info!("vats mode: preview {} {object:08X}: {}", spot.name, chance_text(spot.chance));
                     }
                     let base_object_name = spot.name.clone();
-                    pv.parts.push(PreviewPart { part: None, spot, shown: false, under: false, queued: 0, condition: None, damage: 0.0, custom_offset: [0.0; 3] });
+                    pv.parts.push(PreviewPart { part: None, group: Vec::new(), spot, shown: false, under: false, queued: 0, condition: None, damage: 0.0, custom_offset: [0.0; 3] });
                     // Also append any Code Mods 0.4 custom VATS weakpoints registered on a
                     // Vehicle or Rig HandleToken explicitly bound to this world-reference FormId
                     // (never cast `FormId` directly to `HandleToken`).
@@ -4138,6 +4195,7 @@ fn preview(
                                 let condition = Some((custom_part.hp / custom_part.spec.max_hp.max(1.0)).clamp(0.0, 1.0));
                                 pv.parts.push(PreviewPart {
                                     part: None,
+                                    group: Vec::new(),
                                     spot: cspot,
                                     shown: false,
                                     under: false,
@@ -4167,7 +4225,7 @@ fn preview(
                     if changed {
                         info!("vats mode: preview {} proj:{pid}: {}", spot.name, chance_text(spot.chance));
                     }
-                    pv.parts.push(PreviewPart { part: None, spot, shown: false, under: false, queued: 0, condition: None, damage: 0.0, custom_offset: [0.0; 3] });
+                    pv.parts.push(PreviewPart { part: None, group: Vec::new(), spot, shown: false, under: false, queued: 0, condition: None, damage: 0.0, custom_offset: [0.0; 3] });
                 }
             }
             _ => {}
@@ -4195,7 +4253,7 @@ fn preview(
                 ];
             }
             let queued = match target {
-                ClassicTarget::Actor(actor) => v.queue.marks().iter().zip(&v.spots).filter(|(m, s)| s.projectile.is_none() && s.part != "object" && m.target.0 == actor && m.part == p.part && s.custom_weakpoint == p.spot.custom_weakpoint).count() as u32,
+                ClassicTarget::Actor(actor) => v.queue.marks().iter().zip(&v.spots).filter(|(m, s)| s.projectile.is_none() && s.part != "object" && m.target.0 == actor && p.covers(m.part) && s.custom_weakpoint == p.spot.custom_weakpoint).count() as u32,
                 ClassicTarget::Object(object) => v.queue.marks().iter().zip(&v.spots).filter(|(m, s)| s.projectile.is_none() && s.part == "object" && m.target.0 == object && s.custom_weakpoint == p.spot.custom_weakpoint).count() as u32,
                 ClassicTarget::Projectile(pid) => v.spots.iter().filter(|s| s.projectile == Some(pid)).count() as u32,
             };
@@ -4223,7 +4281,7 @@ fn preview(
             }
             p.spot.chance = live_chance(script.as_deref_mut(), sim, target_id, w, chance_of(&p.spot, w, eye, combat.vats_cone));
             // With one capsule the whole actor is under the crosshair whenever it is.
-            p.under = under.is_some_and(|u| one || u == p.part);
+            p.under = under.is_some_and(|u| one || p.covers(u));
             // A part marked already shows its mark's label only.
             p.shown = queued == 0 && in_sight(phys, from, p.spot.point);
         }
@@ -4345,7 +4403,9 @@ fn mark_actor(
         Ok(false) => {}
     }
     let ap_now = ap_to_mark(script.as_deref_mut(), sim);
-    let earlier = v.queue.marks().iter().filter(|m| m.target.0 == actor && m.part == part).count() as u32;
+    // The marks already on the same choice, whichever of its parts they are aimed at (#9449).
+    let choice = v.preview.parts.iter().filter(|_| v.preview.target == Some(ClassicTarget::Actor(actor))).find(|p| p.covers(part));
+    let earlier = v.queue.marks().iter().filter(|m| m.target.0 == actor && (m.part == part || choice.is_some_and(|c| c.covers(m.part)))).count() as u32;
     // The classic style's special attack costs its own AP (vats-classic.md §9).
     let special = v.weapon.as_ref().and_then(|w| w.special).filter(|_| special && v.style == VatsStyle::Classic);
     let cost = special.map_or(v.queue.cost, |(_, cost)| cost);
@@ -4388,14 +4448,14 @@ fn mark_actor(
                 (Some(AttackStyle::Burst { shots, .. }), Some(m)) if shots > 0 => m.shots as f32 / shots as f32,
                 _ => 1.0,
             };
-            spot.damage = v.preview.parts.iter().find(|p| v.preview.target == Some(ClassicTarget::Actor(actor)) && p.part == part && p.spot.custom_weakpoint == spot.custom_weakpoint).map_or(0.0, |p| p.damage) * burst_share * special.map_or(1.0, |(s, _)| s.dam_mult);
+            spot.damage = v.preview.parts.iter().find(|p| v.preview.target == Some(ClassicTarget::Actor(actor)) && p.covers(part) && p.spot.custom_weakpoint == spot.custom_weakpoint).map_or(0.0, |p| p.damage) * burst_share * special.map_or(1.0, |(s, _)| s.dam_mult);
             if let Some((s, cost)) = special {
                 info!("vats mode: classic: mark {k} is a special attack: damage x{:.2}, {cost:.0} AP", s.dam_mult);
             }
             let perk_text = if names.is_empty() { String::new() } else { format!(", perks {}", names.join(", ")) };
             let cf = if spot.perks.concentrated_fire && earlier > 0 { format!(", concentrated fire +{earlier}") } else { String::new() };
             // What the preview showed for this part (§17.5): the same figure.
-            let previewed = match v.preview.parts.iter().find(|p| earlier == 0 && v.preview.target == Some(ClassicTarget::Actor(actor)) && p.part == part && p.spot.custom_weakpoint == spot.custom_weakpoint) {
+            let previewed = match v.preview.parts.iter().find(|p| earlier == 0 && v.preview.target == Some(ClassicTarget::Actor(actor)) && p.covers(part) && p.spot.custom_weakpoint == spot.custom_weakpoint) {
                 Some(p) => format!("; previewed {}", chance_text(p.spot.chance)),
                 None => String::new(),
             };
@@ -6034,7 +6094,7 @@ mod tests {
         let head = Spot { point: [900.0, 0.0, 60.0], part: "Head".into(), base: 30.0, size: 0.4, ..Default::default() };
         let mut v = VatsMode { phase: Phase::Marking, queue: MarkQueue::new(20.0, 1, 100), weapon: Some(gun.clone()), style: VatsStyle::DeadEye, ..Default::default() };
         let previewed = chance_of(&head, &gun, [0.0; 3], Some(1.5));
-        v.preview = Preview { health: None, target: Some(ClassicTarget::Actor(7)), parts: vec![PreviewPart { part: Some(1), spot: Spot { chance: previewed, ..head.clone() }, shown: true, under: true, queued: 0, condition: None, damage: 0.0, custom_offset: [0.0; 3] }], built_at: 0.0 };
+        v.preview = Preview { health: None, target: Some(ClassicTarget::Actor(7)), parts: vec![PreviewPart { part: Some(1), group: vec![1], spot: Spot { chance: previewed, ..head.clone() }, shown: true, under: true, queued: 0, condition: None, damage: 0.0, custom_offset: [0.0; 3] }], built_at: 0.0 };
         // Marked, the part's chance is worked out again the marks' way: the same figure.
         v.queue.push(FormId(7), Some(1), f32::INFINITY).unwrap();
         v.spots.push(head);
@@ -7483,6 +7543,71 @@ End)"#,
         assert_eq!(v.queue.len(), 1);
         assert_eq!(v.queue.marks()[0].target, FormId(second_actor));
         assert_eq!(v.queue.marks()[0].part, Some(1), "same-frame queue must use the new target's best part");
+    }
+
+    #[test]
+    fn a_choice_is_aimed_at_the_part_pointed_at_then_the_one_before_then_the_nearest_in_sight() {
+        let legs = [(3, 90.0, false), (4, 120.0, true), (5, 100.0, true)];
+        assert_eq!(aim_part(&legs, Some(3), Some(4)), Some(3), "under the crosshair");
+        assert_eq!(aim_part(&legs, Some(9), Some(4)), Some(4), "the crosshair on another choice: as before");
+        assert_eq!(aim_part(&legs, None, Some(3)), Some(5), "the one before is out of sight");
+        assert_eq!(aim_part(&legs, None, None), Some(5));
+        assert_eq!(aim_part(&legs[..1], None, None), Some(3), "none in sight");
+        assert_eq!(aim_part(&[], None, None), None);
+    }
+
+    #[test]
+    fn the_parts_of_one_limb_condition_are_one_choice() {
+        use bevy::ecs::system::RunSystemOnce;
+        // A made-up creature: a body, three legs of one side, one of the other.
+        let leg = |side: f32| (limb("Left Legs", "LeftMobilityCondition", 40), side, 20.0, 50.0, 6.0);
+        let mut app = classic_two_targets(vec![
+            (limb("Body", "EnduranceCondition", 80), 0.0, 75.0, 110.0, 12.0),
+            leg(-14.0),
+            (limb("Right Legs", "RightMobilityCondition", 40), 14.0, 20.0, 50.0, 6.0),
+            leg(-5.0),
+            leg(3.0),
+        ]);
+        app.world_mut().resource_mut::<VatsMode>().keys.toggle = true;
+        app.update();
+        let actor = {
+            let v = app.world().resource::<VatsMode>();
+            let view = v.classic_view().unwrap();
+            assert_eq!(view.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Body", "Left Legs", "Right Legs"], "one box and name each");
+            assert_eq!(v.preview.parts[1].group, [1, 3, 4]);
+            v.selected().unwrap()
+        };
+        assert_eq!(app.world().resource::<VatsMode>().lit_parts(), Some((actor, Some(vec![0]))));
+
+        // The legs picked: all three are lit, and the attack is queued on one of them.
+        app.world_mut().resource_mut::<VatsMode>().keys.part_step = 1;
+        app.update();
+        app.world_mut().resource_mut::<VatsMode>().keys.mark = true;
+        app.update();
+        let aimed = {
+            let v = app.world().resource::<VatsMode>();
+            assert_eq!(v.lit_parts(), Some((actor, Some(vec![1, 3, 4]))));
+            assert_eq!(v.queue.len(), 1);
+            v.queue.marks()[0].part.unwrap()
+        };
+        assert!([1, 3, 4].contains(&aimed));
+
+        // Aimed at another leg meanwhile, the next one still counts as on the same choice.
+        let other = if aimed == 3 { 4 } else { 3 };
+        app.world_mut().resource_mut::<VatsMode>().preview.parts[1].part = Some(other);
+        app.world_mut().resource_mut::<VatsMode>().keys.mark = true;
+        app.update();
+        app.update();
+        let v = app.world().resource::<VatsMode>();
+        assert_eq!(v.queue.marks().iter().map(|m| m.part).collect::<Vec<_>>(), [Some(aimed), Some(other)]);
+        assert_eq!(v.spots.iter().map(|s| s.earlier).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(v.preview.parts.iter().map(|p| p.queued).collect::<Vec<_>>(), [0, 2, 0], "both count on the one box");
+
+        // Mark and Fire draws one label for the two of them.
+        let mut v = app.world_mut().resource_mut::<VatsMode>();
+        v.style = VatsStyle::DeadEye;
+        assert_eq!(v.drawn().len(), 1);
+        app.world_mut().run_system_once(|mut v: ResMut<VatsMode>, mut s: Sounds| end(&mut v, "done", &mut s)).unwrap();
     }
 
     #[test]
