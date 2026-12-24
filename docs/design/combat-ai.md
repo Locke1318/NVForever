@@ -2258,13 +2258,6 @@ bloatfly and protectron folders also keep stance clips there.
     too, and stands off by its flame's reach (§16: the shorter of the two, by half). That
     the weapon's Max Range makes the difference is a [hypothesis]; their weapon lists (CREA
     LNAM) differ too.
-- **A gun without rounds is none** (#9851, `fnv_combat::data::CombatForms::has_rounds`): a creature with an attack
-  of its own does not use an embedded gun it carries no accepted ammunition for (WEAP NAM0).
-  The original's melee roboscorpion carries its stinger and no round for it, the suicide
-  one both [observed: OldWorldBlues.esm's CREA inventories]; that this is why only the
-  latter fires is a [hypothesis]. Rounds are not used up ("they dont use ammo",
-  owner). A creature with no attack of its own keeps its gun [design: else it would have
-  nothing to fight with].
 - **A gun suits no target within its own blast** [design, #1621]: a gun whose projectile
   explodes counts its explosion radius as one more Min Range (a fresh choice wants the
   target 15 % beyond it, the arm in use keeps to the radius itself), unless the

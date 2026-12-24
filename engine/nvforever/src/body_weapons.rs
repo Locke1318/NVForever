@@ -11,11 +11,6 @@
 //!   `specialanims` folder: `weapons::Stance::load`), and its own attack where its folder
 //!   has `h2hattack…` clips (a fire gecko's bite). Creatures with a drawable weapon in
 //!   hand (`outfits::arm_creatures`) are left to that.
-//!   A gun whose ammunition the creature does not carry is left out, if it has an attack
-//!   of its own [observed: the original's melee roboscorpion, which carries its stinger and
-//!   no round for it, never fired in four runs, the suicide one, which carries both, did,
-//!   #9851; hypothesis: that this is why]. Rounds are not used up. A creature with no attack
-//!   of its own keeps the gun [design: it would have nothing left].
 //! - **Using one**: a body weapon is drawn as a weapon without a model: a
 //!   [`WeaponHold`] with its stance (its draw cycle plays the stance's equip, aim and
 //!   unequip clips; `alert.rs` draws it in a fight) and a [`BodyWeapon`] on the root, which
@@ -370,7 +365,6 @@ fn attach(
         let folder = folder_of(&rig.skeleton);
         let has_own = own_folders.contains(&folder);
         let mut arms = Vec::new();
-        let mut unloaded = false;
         for (item, count) in inv.iter() {
             let Some(ws) = combat.forms.weapons.get(&item).filter(|w| w.embedded && count > 0) else { continue };
             if ws.flags.iter().any(|f| f == "Player Only" || f == "Not Used In Normal Combat") || arms.iter().any(|a: &BodyArm| a.weapon == Some(item)) {
@@ -384,13 +378,6 @@ fn attach(
             }
             let Some(prefix) = ws.anim_type.as_deref().and_then(AnimType::from_name).map(AnimType::prefix) else { continue };
             let gun = is_gun(&combat, ws, item);
-            // A gun it carries no rounds for is none (module notes).
-            if gun && has_own && !combat.forms.has_rounds(item, |a| inv.count(a) > 0) {
-                let name = ws.edid.clone().unwrap_or_else(|| item.to_string());
-                info!("body weapons: {} {:08X} leaves {name} unused: it carries no ammunition for it", rig.skeleton, rig.reference);
-                unloaded = true;
-                continue;
-            }
             // A stance on a skeleton without a `Weapon` node serves guns only (the
             // protectron's lasers, a turret's gun, #1535/#1537): a melee arm there stays
             // the creature's own attack, as before [design: the change was made for the
@@ -406,10 +393,6 @@ fn attach(
         }
         commands.entity(e).insert(BodyChecked);
         if arms.is_empty() {
-            if unloaded {
-                // `npc_combat` would hand it the gun back.
-                commands.entity(e).insert(BodyWeaponsAway);
-            }
             continue;
         }
         // Its own attack, where its folder has clips for it.

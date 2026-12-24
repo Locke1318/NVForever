@@ -1801,8 +1801,7 @@ fn pace(two_handed_drawn: bool, penalty: f32) -> f32 {
 
 /// The embedded gun (WEAP Embedded Weapon, a projectile) among `me`'s items whose NNAM
 /// node is in its skeleton (`names`) and which its weapon list lets it fight with
-/// (`Game::may_fight_with`, #6656): the one it shoots with. One left without rounds is not
-/// asked about here (`body_weapons::attach`, `BodyWeaponsAway`).
+/// (`Game::may_fight_with`, #6656): the one it shoots with.
 fn embedded_gun(c: &Combat, g: &fnv_game::Game, me: FormId, names: &[Option<String>]) -> Option<FormId> {
     let usable = |id: &FormId| {
         c.forms.weapons.get(id).is_some_and(|ws| ws.embedded && is_gun(c, ws, *id) && ws.embedded_node.as_deref().is_some_and(|n| embedded_node_index(names, n).is_some())) && g.may_fight_with(me, *id)
