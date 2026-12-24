@@ -532,6 +532,9 @@ function does. Tests run the VM in strict mode; the game runs it in lenient mode
     `if` as with the first. What the original does with a ` ,` token is not observed;
     that it is passed over, so the expression stops with two values left, is a
     [hypothesis].
+- The log names the expression a script stops at so, once (`script: <unit> stops at the
+  expression: …`, `EventKind::MalformedExpression`): operands and operators in their
+  compiled order, so a surplus argument stands after its call [design, #9619].
 - Comparisons give 1 or 0; `&&` and `||` test for non-zero; arithmetic is in double
   precision [hypothesis]; vanilla `/` by 0 and `%` by 0 return the left-hand dividend
   (`10 / 0 -> 10.0`, `10 % 0 -> 10.0`) and `%` truncates operands to integers
@@ -735,8 +738,9 @@ in the 5C captures (layer5-captures.md §5) unless tagged:
   supply drop; observer check 66].
 - **GetSecondsPassed** returns the game time between the start of the instance's
   previous per-frame run (GameMode, ScriptEffectUpdate) and the start of this one, read
-  from a clock with 1/64 s resolution [observed: every drop is a multiple of 0.015625 s;
-  hypothesis that the clock, not the frame, is quantised], 0 on the first run, and the
+  unrounded: the 1/64 s clock steps read from layer5-captures.md §5.4 made a countdown
+  from 1 land on exactly 0 and stall, where the original's mailbox bomb went off in 4 of
+  4 tries [observed: o48c, observer check 9145, #9145], 0 on the first run, and the
   same value for every call in one run [documented: GECK wiki GetSecondsPassed]. It does
   **not** depend on when the script last called it [observed: VCG01's countdowns,
   restarted by a stage after a pause in which the script had not called it (the
@@ -1257,11 +1261,13 @@ Ownership lives in the reference's Layer 4 extra data; SetOwnership with no owne
 the player's base (0x7) [documented]. Destruction: the stage is the highest DSTD index
 whose health percent the remaining health (DEST health − damage) has fallen to, and
 GetDestructionStage gives it counted from 1 (index + 1), 0 when damaged above every stage,
-−1 without data or damage [documented −1: GECK wiki GetDestructionStage; the rest
-hypothesis; the count from 1 fits the masters' scripts, which compare it with values only
-it reaches: Zeta's generator core (eight stages) disables itself at 7, its Destroy stage,
-and tests 8; Point Lookout's Brain (seven stages) bursts at 7; DLC04DarMuckBubble (two
-stages) tests `>= 2` (#3053, observer check 247)]; a stage with the Destroy flag sets the
+−1 without data or damage [documented −1: GECK wiki GetDestructionStage; observed
+2026-12-24, original game, captures `p51a_car_burn_4798` and `p51b_car_after_blast_4798`
+(#9844): −1 on an untouched `Car01`, 0 once damaged above its first stage, then 1 to 6 for
+its six stages, whose damage-stage fields equal the index, so it is not that field that is
+read. The mantis egg 0x000EF40C read 2, then 3, and its script placed 12 nymphs, not 24:
+the block runs once per change, not once per stage passed]; a stage with the Destroy flag
+sets the
 destroyed state, one with Disable disables the reference, a stage change runs
 OnDestructionStageChange [hypothesis from the flag names]; a block with a parameter
 (`Begin OnDestructionStageChange 3`) runs only for the stage reached counted from 1 (DSTD

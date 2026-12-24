@@ -78,7 +78,7 @@ hence roots plus the start graph. `fnvtool coop questlines` prints the table for
 | Companions: Boone, Cass, Arcade, Veronica, Rex, ED-E | VMS53, VCassCompanion + VMS29a, VMS54, VMS49, VMS24, vDialogueEDE | One for My Baby, Heartache by the Number and Birds of a Feather, For Auld Lang Syne, I Could Make You Care, Nothin' But a Hound Dog, ED-E My Love. |
 
 The names and editor IDs are [observed] (the masters' FULL and EDID). Which quest belongs to
-which faction or companion is [hypothesis: from the Fallout Wiki's quest pages], to check
+which faction or companion is [hypothesis], to check
 with `fnvtool coop questlines`; editing a row of `coop_questlines::LINES` is the whole change.
 Raul and Lily have no quest record of their own named in the masters (their quests live in
 `VDialogueRaul` / `vDialogueLily`, dialogue holders), so they have no line yet. Quests in
@@ -255,7 +255,12 @@ Off, everything above and the guest's limits are as they were.
    The host's Pip-Boy holds no guest: while one of its pages is open (inventory, stats, data,
    repair, weapon mods) the host's game sets it aside for the length of the guest's request and
    puts it back, sending no menu event, so the guest's lines are said through
-   (`Game::party_held`, `party_swap`). Any other host menu (a container, barter, wait, message
+   (`Game::party_held`, `party_swap`). When the guest's run leaves another menu open on the host
+   (a campfire's recipe menu, #8569), that menu replaces the Pip-Boy as a second menu does and
+   the Pip-Boy is closed for the host with its close event, so the arm lowers and the new menu
+   takes input; a message box, tutorial or book waits over it as it does outside Party mode
+   [design, #9274: closing is simpler than holding the guest's menu until the host leaves the
+   Pip-Boy, and the host can always leave the new menu]. Any other host menu (a container, barter, wait, message
    box) or a loading screen holds the request: the host answers `HostBusy` (refusal code 8,
    declared as the required wire feature 8167 in `engine/nvf-coop/features/party-host-busy.wire`),
    which the guest shows as "The host is busy. Try again in a moment." and may ask again; a pick
@@ -294,10 +299,18 @@ the line, and the host runs a guest's lines. So they are not offered to a guest 
 (`Game::party_host_only`), and a pick of one is refused; Trade, Caravan and chips stay the guest's own.
 Running them on the guest's game is a follow-up.
 
-**Known gap** [design, a first step]: a result script's change to the guest's karma, reputations or perks
-(AddPerk, ModReputation and the like) is made on the stand-in character and is put back with the swap, so it is
-lost: it reaches neither the host's character nor the guest's. Items, stages and XP are carried as above. Carrying
-the change back to the guest (a diff of reputations and perks after the script, in the reply) is a follow-up.
+**Karma, reputations and perks a result script changes** [design] (#8660) are changed on the stand-in character;
+the host's own come back with the swap and the change goes to the guest (`Msg::Traits`, after the reply), whose game
+makes it (`Game::party_apply_traits`). With Shared faction standing on, a reputation change is made on the host's
+standing instead. A companion perk goes to the host (`coop-shared-progress.md` §4.1). A perk counts as the host's story
+and is taken back when the guest leaves, unless its claimed stages keep it.
+
+**Never twice** [design]: karma and perks from a quest stage's script, or from the line that set a stage, are sent
+with that source (`coop_joint::Source`). The guest marks them in its claim ledger (`ClaimLedger::live`, saved with the
+character), and the replay of that source in its own world leaves them out, once. An award that arrives after the replay
+gave it is dropped, once (`ClaimLedger::paid`). Karma and perks with no source are never left out. Reputation needs no
+mark: a guest's own save takes none of it live, only from the replay. Karma changed as an actor value (not `RewardKarma`)
+is sent without a source.
 
 **Known gap** [design, a first step]: the host checks a key item against the item list the guest sends
 (`Msg::Items`), which it cannot verify, so a guest that lies about its items can be offered a line it should not
