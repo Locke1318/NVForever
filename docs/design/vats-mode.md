@@ -322,7 +322,7 @@ AP, rounds needed, the shots in order). The engine module only feeds it.
 
 ### 9.1 The sequence
 
-On E with at least one mark (`UIVATSReady`):
+On E with at least one mark (`UIVATSReady` and `UIVATSExit` together, §10):
 
 1. The clock goes to `FIRE_SCALE` (0.5, half speed) at once; the grade stays.
 2. Every `SHOT_INTERVAL = 0.2 s` of game time, 0.4 s of real time at half speed [design:
@@ -357,8 +357,7 @@ On E with at least one mark (`UIVATSReady`):
      unfired and their AP not spent (§9.3).
    Nothing is reloaded after the last shot: the magazine stays as the sequence left it.
 3. After the last shot, `AFTER_LAST = 0.3 s` of game time (0.6 s real) [design], the
-   mode is Off, the clock back at 1
-   (`UIVATSExit`) and the grade fades out.
+   mode is Off, the clock back at 1 and the grade fades out, with no sound of its own (§10).
 
 ### 9.2 What a hit is
 
@@ -373,7 +372,7 @@ docs/spec-notes/combat-rules.md §2] [design: kept, as the original's VATS has i
 
 ### 9.3 Cut short
 
-The sequence stops (Off, `UIVATSExit`, the rest of the marks dropped and their AP not
+The sequence stops (Off, the rest of the marks dropped and their AP not
 spent) when the player dies, a menu opens, a script disables the fighting controls, or
 the weapon leaves the hand (it broke on a shot, a script unequipped it). A mark whose
 actor died before its turn is still shot at its last point [design: the body is a
@@ -381,19 +380,22 @@ target, as a shot at a corpse is].
 
 ## 10. Sounds
 
-The base game's VATS SOUN records [observed: FalloutNV.esm SOUN Editor IDs; which
-moment each belongs to is a hypothesis from its name unless said otherwise]:
+The base game's SOUN records [observed: FalloutNV.esm SOUN Editor IDs], at the moments the
+original plays them where the table below has them (#9480); the loop, a refused entry and a
+mark on anything but a body part are a [hypothesis] from the names and that table:
 
 | Moment | SOUN | FormID |
 |---|---|---|
 | Entering | `UIVATSEnter` | 0x00015630 |
 | While marking (a loop) | `UIVATSLoop` | 0x0015511B |
-| A mark on an actor without parts | `UIVATSSelectTarget` | 0x0002764D |
-| A mark on a body part | `UIVATSSelectTargetPart` | 0x00014C35 |
-| Unmarking [design: a camera move in the original] | `UIVATSMove` | 0x00015633 |
+| Another target (the classic style) | `UIVATSSelectTarget` | 0x0002764D |
+| Another body part (the classic style) | `UIVATSSelectTargetPart` | 0x00014C35 |
+| A mark: on a body part, a whole actor, an object, a projectile | `UIVATSMove` | 0x00015633 |
+| Taking a mark back | `UIMenuCancel` | 0x00014BF8 |
 | A refused mark (AP or rounds) | `UIVATSInsufficientAP` | 0x00022E16 |
-| Accepting (E) | `UIVATSReady` | 0x00015632 |
-| Leaving (after firing or unmarked) | `UIVATSExit` | 0x00015631 |
+| Accepting (E) | `UIVATSReady` and `UIVATSExit` | 0x00015632, 0x00015631 |
+| Leaving before accepting | `UIVATSExit`; by a right click `UIMenuCancel` too | 0x00015631, 0x00014BF8 |
+| The sequence over, or cut short | none | |
 | Entering refused (§3) | `UIVATSEnterFail` | 0x000039F7 |
 | Not used | `UIVATSCameraIn`, `UIVATSCameraOut` | 0x000158D3, 0x000158D4 |
 
@@ -404,18 +406,21 @@ giant radscorpion, 9mm pistol, 2026-12-23, #9480; JIP LN's `IsSoundPlaying` aske
 | Action | The original | NVForever now |
 |---|---|---|
 | Entering (V) | `UIVATSEnter` | the same |
-| Marking a part (left click), 6 of 6 | **`UIVATSMove`** | `UIVATSSelectTargetPart` |
-| Taking a mark back (right click), 3 of 3 | **`UIMenuCancel`** (0x00014BF8) | `UIVATSMove` |
-| Moving to another part, 1 of 1 | **`UIVATSSelectTargetPart`** | see below |
-| Next target (A) | `UIVATSSelectTarget` | `UIVATSSelectTarget` |
+| Marking a part (left click), 6 of 6 | `UIVATSMove` | the same |
+| Taking a mark back (right click), 3 of 3 | `UIMenuCancel` | the same |
+| Moving to another part, 1 of 1 | `UIVATSSelectTargetPart` | the same |
+| Next target (A) | `UIVATSSelectTarget` | the same |
 | A mark refused for AP, 3 of 3 | `UIVATSInsufficientAP` | the same |
-| Accepting (E) with marks | `UIVATSReady` and `UIVATSExit` together | `UIVATSReady`; `UIVATSExit` at the end |
-| Leaving with no mark (right click) | `UIVATSExit` and `UIMenuCancel` | `UIVATSExit` |
+| Accepting (E) with marks | `UIVATSReady` and `UIVATSExit` together | the same |
+| Leaving with no mark (right click) | `UIVATSExit` and `UIMenuCancel` | the same |
 
-Moving the pointer from one body part to another plays **`UIVATSSelectTargetPart`**; moving it
+Moving the pointer from one body part to another plays `UIVATSSelectTargetPart`; moving it
 within a part plays nothing [observed: `o50w_vats_part_sound_9480`, the same scene, one change of
-part (body to stinger) and 17 other moves]. So the original has that sound for the change of
-part, where NVForever has it for the mark. `UIVATSLoop` was never reported playing in either job.
+part (body to stinger) and 17 other moves].
+`UIVATSLoop` was never reported playing in either job; NVForever plays it while marking
+[hypothesis]. Mark and Fire changes part and target with the view, silently [design]. Real Time
+(§22) has no marks: it plays the entering, the leaving and the refusal only.
+Log: `vats mode: sound <Editor ID>`.
 
 They play at the listener (`PlaySound { at: None }`, the UI category), found by Editor ID
 in `Sfx::forms` (no FormID is written in the code). The loop starts on entering and
@@ -992,6 +997,16 @@ cone   = the VATS actor spread (below) and the weapon's Min Spread, in degrees, 
   wording and look]. Same font as the marks' labels, the marks' amber, the same size on
   the screen at any range; a label that would overlap one drawn before it moves down a
   line [design].
+- **One choice for each limb condition** (#9449) [observed: combat-data.md §1.5; the actor
+  value as the key is that note's hypothesis]: the parts that damage the same condition
+  actor value have one label or box, one name and one chance, in every style, so a
+  radscorpion's four legs of a side are one choice (`vats_mode::parts_of`). A part without
+  a condition actor value, and the held weapon, stand alone. All of a choice's parts are lit on the
+  body (`VatsMode::lit_parts`), and marks on any of them count together (the label's "xN",
+  Concentrated Fire, the one "x" Mark and Fire draws). A mark is aimed at one of them
+  (`aim_part`): the part under the crosshair, else the one aimed at before while it is in
+  sight, else the nearest in sight, else the nearest [design: not seen in the original, observer check
+  9449-which-leg-a-vats-shot-is-aimed-at]. The chance shown is that part's.
 - The figure is the one a mark on that part shows: both come from the same work
   (`vats_mode::spot_on`: the part's BPTD To Hit Chance and size, the to-hit perks seeing
   it as the shot, then `chance_of` every frame: skill, the spread at range, the 95 %
@@ -1116,8 +1131,7 @@ ours (§1), so where they fit in it is [design]. What they do comes from the rec
 - **Counting**: each Stranger visit adds 1 to Mysterious Stranger Visits, so 15 visits
   complete "He Moves in Mysterious Ways" and give Friendly Help through its script. Miss
   Fortune's visits are not counted [observed: the statistic and the challenge name only
-  the Stranger; the fandom wiki's Friendly Help says "15 Mysterious Stranger or Miss
-  Fortune visits", which the records do not bear out].
+  the Stranger].
 - Not built: the helpers' own attack clips (the body stands while the shot leaves), the
   original's kill camera, a helper's line.
 

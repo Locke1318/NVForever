@@ -213,10 +213,11 @@ const SETTINGS: &[(&str, f32)] = &[
     ("fVATSDistanceFactor", 2.0),
     ("fVATSSpreadMult", 0.5),
     ("iVATSConcentratedFireBonus", 5.0),
-    // The classic VATS style (docs/design/vats-classic.md §3, §7). 5000 when no plugin
-    // sets it [observed 2026-11-08: docs/spec-notes/ext-showoff.md].
+    // The classic VATS style (docs/design/vats-classic.md §3, §7): the distance
+    // [observed 2026-11-08: vats.engage, ext-showoff.md], what the damage share
+    // does [documented: GECK wiki, "VATS Settings"], its value [hypothesis: observer check
+    // 9672-vats-playback-damage].
     ("fVATSMaxEngageDistance", 5000.0),
-    // [observed: a GMST record of FalloutNV.esm, fnvtool esm inventory; it replaces this].
     ("fVATSPlayerDamageMult", 0.75),
 ];
 

@@ -171,7 +171,9 @@ angles are degrees unless a name says otherwise.
     chance comes from its parts was not measured.
   - Picking the box lights every part of the group (the cazador's legs of the right side,
     `.cazador_90`; the Gutsy's three eyes, `.gutsy_180`).
-  - Not observed: which leg the shot is aimed at.
+  - Not observed: which leg the shot is aimed at (observer check
+    9449-which-leg-a-vats-shot-is-aimed-at). NVForever groups by the actor value and aims at the
+    nearest in sight [design: docs/design/vats-mode.md §17.5].
 
 ### 1.6 ENCH, SPEL
 
