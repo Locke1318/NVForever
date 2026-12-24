@@ -1138,7 +1138,19 @@ impl NavGraph {
     /// add it to the leg, with the door stops on it.
     fn add_piece(&self, leg: &mut LegBuild, space: Space, piece: &Piece, end: [f32; 3], portals: &[([f32; 3], [f32; 3])], p: &PathParams) {
         let start_tri = if piece.start_tri != NONE { piece.start_tri } else { leg.corridor[piece.first] };
-        let points = self.shortcut(space, start_tri, funnel(piece.start, end, portals), p);
+        let corridor = &leg.corridor[piece.first..];
+        let mut bent = funnel(piece.start, end, portals);
+        // The funnel keeps to the corridor's triangles but not to where the search crossed
+        // them: near a shore it can lie longer in the water. Then the search's own way, by
+        // the middles of the portals, is straightened instead [design, #9838].
+        if corridor.iter().any(|&t| self.dearness(t, p) > 0.0) {
+            let middles: Vec<[f32; 3]> = std::iter::once(piece.start).chain(portals.iter().map(|&(l, r)| lerp(l, r, 0.5))).chain(std::iter::once(end)).collect();
+            let cost = |pts: &[[f32; 3]]| BentCost::new(self, pts, corridor, p).between(0, pts.len() - 1);
+            if cost(&bent) > cost(&middles) + COST_SLACK {
+                bent = middles;
+            }
+        }
+        let points = self.shortcut(space, start_tri, bent, corridor, p);
         let (points, stops) = self.door_stops(space, &leg.corridor[piece.first..], points, p);
         let base = leg.points.len();
         leg.stops.extend(stops.into_iter().map(|s| DoorStop { door: s.door, point: s.point + base }));
@@ -1355,11 +1367,14 @@ impl NavGraph {
     /// Drop corners of a funnelled leg wherever the straight line from a corner to a
     /// later one is walkable ([`NavGraph::walkable_line`], keeping 3/4 of the clearance):
     /// the corridor A* found need not be the best one, and this straightens what the
-    /// corridor bent. Looks at most 32 corners ahead.
-    fn shortcut(&self, space: Space, start_tri: u32, pts: Vec<[f32; 3]>, p: &PathParams) -> Vec<[f32; 3]> {
+    /// corridor bent. Looks at most 32 corners ahead. A line over dear ground
+    /// ([`NavGraph::dearness`]: water, places to avoid) is taken only when it costs no more
+    /// than the corners it drops, so the way round a pond stays round it [design, #9838].
+    fn shortcut(&self, space: Space, start_tri: u32, pts: Vec<[f32; 3]>, corridor: &[u32], p: &PathParams) -> Vec<[f32; 3]> {
         if pts.len() <= 2 {
             return pts;
         }
+        let mut bent = BentCost::new(self, &pts, corridor, p);
         let clear = p.radius * 0.75;
         let mut out = vec![pts[0]];
         let (mut i, mut ti) = (0usize, start_tri);
@@ -1369,7 +1384,19 @@ impl NavGraph {
                 if cuts_into_avoided(&pts[i..=j], p) {
                     continue;
                 }
-                if let Some(t) = self.walkable_line(space, ti, pts[i], pts[j], clear, p) {
+                let (a, b) = (pts[i], pts[j]);
+                let (len, mut extra, mut allowed) = (dist(a, b), 0.0f32, None);
+                // Asked only of lines that touch dear ground; given up as soon as it costs
+                // too much.
+                let line = self.trace_ground(space, ti, a, b, clear, p, |t, share| {
+                    let dear = self.dearness(t, p);
+                    if dear <= 0.0 {
+                        return true;
+                    }
+                    extra += dear * share * len;
+                    extra <= *allowed.get_or_insert_with(|| bent.between(i, j) - len + COST_SLACK)
+                });
+                if let Some(t) = line.filter(|&t| self.on_level(t, b)) {
                     next = (j, t);
                     break;
                 }
@@ -1381,6 +1408,21 @@ impl NavGraph {
         out
     }
 
+    /// What a unit across triangle `t` costs an actor with `p` above plain land: water, and
+    /// places to avoid. 0 for land, and for preferred ground, which is cheap: a line may
+    /// leave a road where the corridor bent along it.
+    fn dearness(&self, t: u32, p: &PathParams) -> f32 {
+        if (p.water_cost <= 1.0 || !self.tris[t as usize].has(tri_flags::WATER)) && p.avoid.is_empty() {
+            return 0.0;
+        }
+        (self.cost_factor(t, p) - 1.0).max(0.0)
+    }
+
+    /// Whether the surface of `t` at `b`'s spot is the one `b` is on.
+    fn on_level(&self, t: u32, b: [f32; 3]) -> bool {
+        (self.height_on(t, b[0], b[1]) - b[2]).abs() <= LEVEL_GAP
+    }
+
     /// Whether an actor can walk the straight line from `a` (on triangle `t`) to `b`: it
     /// crosses only edges a path may cross, and keeps `clear` units (seen from above)
     /// from the edges it may not cross, of the triangles it passes and their neighbours.
@@ -1390,14 +1432,22 @@ impl NavGraph {
         // The line walks one surface: where it reaches b's spot seen from above, b must
         // be on that surface. A b far above or below is on another level stacked over
         // this one (a catwalk over a floor): not walkable straight.
-        ((self.height_on(cur, b[0], b[1]) - b[2]).abs() <= LEVEL_GAP).then_some(cur)
+        self.on_level(cur, b).then_some(cur)
     }
 
     /// The surface walk of [`NavGraph::walkable_line`]: the triangle under `b`'s spot
     /// seen from above reached along the line from `a` on triangle `t`, whatever height
     /// `b` gives.
     pub(crate) fn trace_line(&self, space: Space, t: u32, a: [f32; 3], b: [f32; 3], clear: f32, p: &PathParams) -> Option<u32> {
+        self.trace_ground(space, t, a, b, clear, p, |_, _| true)
+    }
+
+    /// [`NavGraph::trace_line`], telling `over` each triangle crossed and the share of the
+    /// line on it; `over` ends the walk by answering false (then `None`).
+    #[allow(clippy::too_many_arguments)]
+    fn trace_ground(&self, space: Space, t: u32, a: [f32; 3], b: [f32; 3], clear: f32, p: &PathParams, mut over: impl FnMut(u32, f32) -> bool) -> Option<u32> {
         let (mut cur, mut prev) = (t, NONE);
+        let mut entered = 0.0f32;
         let mut checked = std::collections::HashSet::new();
         for _ in 0..4096 {
             // Clearance from the outline near this triangle.
@@ -1414,7 +1464,7 @@ impl NavGraph {
                 }
             }
             if self.contains_xy(cur, b[0], b[1]) {
-                return Some(cur);
+                return over(cur, 1.0 - entered).then_some(cur);
             }
             // Leave by the edge the line crosses furthest along (not back the way in).
             let c = self.corners(cur);
@@ -1431,6 +1481,10 @@ impl NavGraph {
             }
             let (s, e) = exit?;
             let n = self.passable(cur, e, p)?;
+            if !over(cur, (s - entered).max(0.0)) {
+                return None;
+            }
+            entered = entered.max(s);
             // Across a seam the linked triangle need not be the one facing the crossing:
             // continue on the triangle under the point just past it.
             // Its height is the surface's there, not the line's (which runs straight from
@@ -1443,6 +1497,72 @@ impl NavGraph {
         }
         None
     }
+}
+
+/// How much more than the corners it drops a straight line may cost, for rounding
+/// (`NavGraph::shortcut`), in units of land.
+const COST_SLACK: f32 = 1.0;
+
+/// What the polyline a leg's funnel gave costs between two of its corners, for
+/// `NavGraph::shortcut`: worked out only when a line touches dear ground, and each stretch
+/// once.
+struct BentCost<'a> {
+    nav: &'a NavGraph,
+    pts: &'a [[f32; 3]],
+    /// The triangles the polyline lies on.
+    corridor: &'a [u32],
+    p: &'a PathParams,
+    /// The corridor's dear triangles: corners and [`NavGraph::dearness`].
+    dear: Option<Vec<([[f32; 3]; 3], f32)>>,
+    /// The cost from the first corner to each, as far as asked for.
+    upto: Vec<f32>,
+}
+
+impl<'a> BentCost<'a> {
+    fn new(nav: &'a NavGraph, pts: &'a [[f32; 3]], corridor: &'a [u32], p: &'a PathParams) -> Self {
+        BentCost { nav, pts, corridor, p, dear: None, upto: vec![0.0] }
+    }
+
+    fn between(&mut self, i: usize, j: usize) -> f32 {
+        let dear = self.dear.get_or_insert_with(|| {
+            self.corridor.iter().map(|&t| (self.nav.corners(t), self.nav.dearness(t, self.p))).filter(|d| d.1 > 0.0).collect()
+        });
+        while self.upto.len() <= j {
+            let k = self.upto.len();
+            let (a, b) = (self.pts[k - 1], self.pts[k]);
+            let extra: f32 = dear.iter().map(|(t, more)| more * share_inside(a, b, t)).sum();
+            self.upto.push(self.upto[k - 1] + dist(a, b) * (1.0 + extra));
+        }
+        self.upto[j] - self.upto[i]
+    }
+}
+
+/// The share of segment a-b (0..1) that lies on triangle `t`, seen from above.
+fn share_inside(a: [f32; 3], b: [f32; 3], t: &[[f32; 3]; 3]) -> f32 {
+    // Off to one side: most triangles of a long corridor.
+    for k in 0..2 {
+        let (lo, hi) = (a[k].min(b[k]), a[k].max(b[k]));
+        if t.iter().all(|v| v[k] < lo) || t.iter().all(|v| v[k] > hi) {
+            return 0.0;
+        }
+    }
+    let side = |p: [f32; 3], q: [f32; 3], x: [f32; 3]| (q[0] - p[0]) * (x[1] - p[1]) - (q[1] - p[1]) * (x[0] - p[0]);
+    let turn = side(t[0], t[1], t[2]).signum();
+    let (mut from, mut to) = (0.0f32, 1.0f32);
+    for e in 0..3 {
+        let (p, q) = (t[e], t[(e + 1) % 3]);
+        // At or above 0 inside this edge.
+        let (sa, sb) = (side(p, q, a) * turn, side(p, q, b) * turn);
+        if sa < 0.0 && sb < 0.0 {
+            return 0.0;
+        }
+        if sa < 0.0 {
+            from = from.max(sa / (sa - sb));
+        } else if sb < 0.0 {
+            to = to.min(sa / (sa - sb));
+        }
+    }
+    (to - from).max(0.0)
 }
 
 /// Where along segment a-b (0..1) it crosses segment c-d, seen from above.
@@ -1718,6 +1838,17 @@ mod tests {
         let soft = PathParams { fallback: Some(Box::new(PathParams::default())), ..strict };
         let walked = graph.find_path(from, to, &soft).unwrap().legs.iter().filter_map(|l| l.door.map(|d| d.door)).collect::<Vec<_>>();
         assert_eq!(walked, [1], "through the Minimal Use door, by the fallback's limits");
+    }
+
+    #[test]
+    fn a_segments_share_on_a_triangle() {
+        let t = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0]];
+        let back = [t[0], t[2], t[1]];
+        for (a, b, want) in [([-50.0, 25.0, 0.0], [150.0, 25.0, 0.0], 0.375), ([10.0, 10.0, 0.0], [20.0, 10.0, 0.0], 1.0), ([-10.0, -5.0, 0.0], [90.0, -5.0, 0.0], 0.0), ([60.0, 60.0, 0.0], [90.0, 90.0, 0.0], 0.0)] {
+            for t in [t, back] {
+                assert!((share_inside(a, b, &t) - want).abs() < 1e-5, "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]
