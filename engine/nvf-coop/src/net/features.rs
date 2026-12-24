@@ -16,6 +16,9 @@ pub(super) const CHAT: u32 = 8124;
 const VATS_STYLE_LOCK: u32 = 5257;
 /// What an attack or a reload was (#6398, [`crate::acts`]). A peer without it plays plain ones.
 pub(super) const ACTS: u32 = 6398;
+/// The host's actors' stealth fields and script shaders (#9147, [`crate::stealth`]): host to
+/// guest only. A guest without it draws them from its own game, as before.
+pub(super) const STEALTH: u32 = 9147;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -52,6 +55,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         8167 => Some("Party Host Busy"),
         VATS_STYLE_LOCK => Some("V.A.T.S. Style Lock"),
         SNEAK => Some("Guest Sneak"),
+        STEALTH => Some("Stealth Fields"),
         _ => None,
     }
 }

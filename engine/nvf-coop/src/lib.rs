@@ -41,6 +41,7 @@ pub mod signal_io;
 pub mod sneak;
 pub mod sockets;
 pub mod stack;
+pub mod stealth;
 pub mod story;
 pub mod voice;
 pub mod world;

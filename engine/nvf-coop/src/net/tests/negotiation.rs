@@ -1023,3 +1023,45 @@ fn a_restart_is_told_only_to_a_guest_with_the_feature() {
         assert_eq!(guest.take_events().contains(&Event::HostRestarting), guest_has);
     }
 }
+
+/// #9147: the host's stealth-field snapshot reaches a guest that negotiated the lane, once
+/// across its copies and replacing the last; a guest or host without it neither sends nor
+/// hears one, and the rest of the link goes on.
+#[test]
+fn stealth_fields_go_only_on_the_negotiated_lane() {
+    use crate::stealth::Cloaked;
+    let stealth = |events: Vec<Event>| events.into_iter().filter_map(|e| match e {
+        Event::Stealth(f) => Some(f.actors),
+        _ => None,
+    }).collect::<Vec<_>>();
+    for (host_has, guest_has) in [(true, true), (false, true), (true, false)] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut guest = guest(&hub, 2);
+        if !host_has {
+            host.offer.without_feature(features::STEALTH);
+        }
+        if !guest_has {
+            guest.offer.without_feature(features::STEALTH);
+        }
+        host.set_state(state(1.0));
+        guest.set_state(state(2.0));
+        let mut clock = Instant::now();
+        let has_state = |events: &[Event]| events.iter().any(|e| matches!(e, Event::State { .. }));
+        run(&mut [&mut host, &mut guest], &mut clock, Duration::from_millis(10), |seen| has_state(&seen[0]) && has_state(&seen[1]));
+        let both = host_has && guest_has;
+        let cloaked = vec![Cloaked { reference: 0x000B_9A2D, chameleon: 75, shaders: vec![0x0015_8A64] }];
+        assert_eq!(host.send_stealth(1, cloaked.clone(), true), both);
+        assert!(!guest.send_stealth(0, cloaked.clone(), true), "a guest sends none");
+        guest.tick(clock);
+        assert_eq!(stealth(guest.take_events()), if both { vec![cloaked.clone()] } else { Vec::new() }, "taken once across its copies");
+        // Two snapshots before the guest reads: only the newest waits.
+        assert_eq!(host.send_stealth(1, Vec::new(), true), both);
+        assert_eq!(host.send_stealth(1, cloaked.clone(), false), both);
+        guest.tick(clock);
+        assert_eq!(stealth(guest.take_events()), if both { vec![cloaked] } else { Vec::new() });
+        host.tick(clock);
+        assert!(!host.take_events().iter().any(|e| matches!(e, Event::Stealth(_))));
+        assert!(host.bad_messages(1) == 0, "the host refused nothing");
+    }
+}
