@@ -75,8 +75,8 @@ For one projectile (or one swing) that hits [documented unless marked]:
 3. **Modifiers.** Ammo Damage Mod effects (add, multiply, subtract, in list order), then
    the "Calculate Weapon Damage" perk hook, then × (1 + Companion Nerve) when the
    attacker is one of the player's teammates: 0.05 per point of the player's Charisma
-   [documented: Fallout Wiki, Charisma (Fallout: New Vegas), "+5% to their damage and
-   armor"; hypothesis: the place in the order] (`Attacker::nerve`,
+   [hypothesis: the amount and the place in the order; observer check
+   9672-companion-nerve] (`Attacker::nerve`,
    `Game::companion_nerve`).
 4. **Sneak attacks.** × `fCombatDamageBonusSneakingMult` for guns,
    × `fCombatDamageBonusMeleeSneakingMult` for melee and unarmed.
@@ -122,8 +122,7 @@ For one projectile (or one swing) that hits [documented unless marked]:
    - These four in this order are the original's [observed 2026-11-21:
      damage-armour.md §1, §2 and §4].
    - A teammate's DT and DR are × (1 + Companion Nerve) before the ammo effects and
-     perks [documented: as step 3, "armor"; hypothesis: that armour means both, and
-     the order] (`Target::nerve`). Its energy and fire resistances are not changed.
+     perks [hypothesis: as step 3; that it raises both, and the order] (`Target::nerve`). Its energy and fire resistances are not changed.
 8. **Child flag.** A target whose race has the Child flag takes nothing.
 
 Also in `damage.rs`:
@@ -211,14 +210,14 @@ each the identity by default. Reading PERK records is a later step.
     reload clips play at 0.5 + 0.1 × Agility (1 at Agility 5, 0.6 at 1, 1.5 at 10)
     times the "Reload Speed" entry point of the player's perks with the weapon's tab
     (Rapid Reload multiplies by 1.25), and the reload, or each part of a round-by-round
-    one, takes 1 ÷ that as long [documented: Fallout Wiki, Agility (Fallout: New Vegas):
-    the weapon's reload time ÷ ((0.5 + Agility × 0.1) × Rapid Reload); observed: Rapid
+    one, takes 1 ÷ that as long [hypothesis: Agility's part, observer check
+    9672-agility-weapon-handling-times; observed: Rapid
     Reload's entry, Multiply Value 1.25, as its description's "25% faster"]. Agility is
     the current value within 1 to 10 [hypothesis: current, as the other derived
     statistics]. The body sets the reload layer's rate (`WeaponAnim::reload_rate`), so
     the clip and the cycle end together. Logged `combat: reloads at x<rate> (Agility
-    <n>)` when the rate changes. The page also has Agility change draw and holster
-    times; not built (Equip Speed, perk-entry-points.md). NPCs reload at their clips'
+    <n>)` when the rate changes. Draws and
+    holsters take the same rate (docs/design/player-body.md). NPCs reload at their clips'
     own speed.
 - **Round by round** (`Timing::rounds`, `RoundReload`). Some reloads load one round at
   a time and can be stopped:
@@ -1248,6 +1247,8 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   NVForever's fired `WeapNVFireGeckoFlame` instead in all three fights, bursts of 11.5 a
   hit, and never struck. Why the original does not use the flame here is not known; a player
   farther away was not tried.
+  Since #9836 NVForever's closes in as it breathes fire and strikes once in reach
+  [hypothesis for the way in: observer check 9836-fire-gecko-attack-by-distance].
 - **Seen once in NVForever:** one of its three night stalkers ran up and never struck in
   45 s; the log's last distance for it is 144 units. Not looked into.
 - Not measured: a player who moves or fights back, several creatures at once, other levels.
