@@ -8604,6 +8604,7 @@ impl<'a> Game<'a> {
     /// hypothesis: a second menu replaces the first].
     pub fn open_menu(&mut self, code: u16) {
         if self.menu != Some(code) {
+            crate::ui_loading::raise_menu_screen(self, code);
             // ShowBarterMenu can reach this before the engine consumes its request.
             // Prepare at dispatch so both callers see evaluated tiles in their handlers.
             if matches!(code, menus::CONTAINER | menus::BARTER) {
@@ -8616,6 +8617,9 @@ impl<'a> Game<'a> {
                 }
             }
             self.menu = Some(code);
+            // In the stead of one of those menus opened in this same frame, one the engine
+            // draws by hand: the HUD's units again.
+            crate::ui_loading::lower_menu_screen(self);
             self.hud_cursor_menu_opened();
             self.emit(EventKind::MenuOpened { menu: code });
             self.jip_menu_event("menuopen", code);
@@ -8700,6 +8704,7 @@ impl<'a> Game<'a> {
         }
         if removed_front && self.menu == Some(menus::MESSAGE) {
             self.close_menu_impl(false);
+            crate::ui_loading::lower_menu_screen(self);
         }
     }
 
@@ -8956,6 +8961,7 @@ impl<'a> Game<'a> {
                 self.emit(EventKind::MenuClosed { menu: m });
             }
             self.jip_menu_event("menuclose", m);
+            crate::ui_loading::lower_menu_screen(self);
             true
         } else {
             false
@@ -9014,7 +9020,9 @@ impl<'a> Game<'a> {
     }
 
     pub fn close_menu(&mut self) -> Option<u16> {
-        self.close_menu_impl(true)
+        let closed = self.close_menu_impl(true);
+        crate::ui_loading::lower_menu_screen(self);
+        closed
     }
 
     fn close_menu_impl(&mut self, answer_box: bool) -> Option<u16> {
