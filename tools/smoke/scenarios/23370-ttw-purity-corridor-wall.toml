@@ -1,6 +1,6 @@
 [[scenario]]
 name = "ttw-purity-corridor-wall"
-source = "issue #9496 (player report R-A9XCS8GR, Tale of Two Wastelands): in Project Purity's corridor by the rotunda doors a piece of the inner wall was not drawn at headings 0 and 315, hidden by occlusion plane 0x0A07E6B4, which reaches past the wall into the corridor; planes hide whole rooms there, not single meshes (docs/spec-notes/level-design.md section 3.2)"
+source = "issue #9496 (player report R-A9XCS8GR, Tale of Two Wastelands): in Project Purity's corridor by the rotunda doors a piece of the inner wall was not drawn at headings 0 and 315, hidden by occlusion plane 0x0A07E6B4, which reaches past the wall into the corridor; a plane hides no mesh of the room the camera stands in (docs/spec-notes/level-design.md section 3.2)"
 note = "NVF_TTW_DATA: a Data folder holding Tale of Two Wastelands' masters beside the New Vegas ones (the owner's merged folder). Unseen; two frames in target/smoke, heading 315 and 0. Before the fix 355 of 1,319 meshes were hidden by planes from here"
 areas = ["renderer", "mods"]
 paths = ["engine/nvforever/src/rooms.rs", "engine/nvforever/src/occlusion.rs"]
