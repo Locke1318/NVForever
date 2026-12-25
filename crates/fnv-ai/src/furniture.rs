@@ -53,6 +53,11 @@ impl Held {
         self.0.get(&object).map_or(0, BTreeSet::len)
     }
 
+    /// Who holds `object`.
+    pub(crate) fn of(&self, object: FormId) -> impl Iterator<Item = FormId> + '_ {
+        self.0.get(&object).into_iter().flatten().copied()
+    }
+
     /// Whether one more actor may have `object`.
     pub fn open(&self, game: &Game, eligibility: &Eligibility, object: FormId) -> bool {
         self.users(object) < eligibility.users_at_once(game, object)
@@ -174,6 +179,16 @@ impl Eligibility {
         let Some(facts) = self.facts.as_ref() else { return 1 };
         let Some(base) = game.world.placed.get(reference).map(|p| p.base).filter(|b| game.data.furniture.contains_key(b)) else { return 1 };
         facts.users_at_once(base).max(1)
+    }
+
+    /// The entry points of the placed furniture `reference` that nobody has, `others`
+    /// being where the others who use it are ([`FurnitureFacts::free_entries`]): none
+    /// without facts.
+    pub(crate) fn free_entries(&self, game: &Game, reference: FormId, others: &[[f32; 3]]) -> Vec<[f32; 3]> {
+        let (Some(facts), Some(p)) = (self.facts.as_ref(), game.world.placed.get(reference)) else { return Vec::new() };
+        // Where it is now, as the walk to it goes ([`crate::goal::place_of_ref`]).
+        let (pos, rot, scale) = game.world.peek(reference).map_or((p.pos, p.rot, p.scale), |s| (s.pos, s.rot, s.scale));
+        facts.free_entries(p.base, pos, rot[2], scale.unwrap_or(1.0), others)
     }
 
     /// What the actor is and the skeleton it has.
