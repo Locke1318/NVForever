@@ -554,18 +554,10 @@ impl App {
             return false;
         }
         self.ini_text = ini_set(&self.ini_text, LAUNCHER, "Theme", &id);
-        // The picture the theme had, if the launcher copied it and it is no longer named, goes
-        // to the bin (a file the player placed is never touched).
-        let now = t.picture.as_ref().and_then(|p| p.file()).map(str::to_string);
-        if let Some(old) = before.as_ref().and_then(custom::deletable_picture).filter(|o| Some(o) != now.as_ref()) {
-            let file = dir.join(&folder).join(&old);
-            if let Err(e) = trash::delete(&file) {
-                eprintln!("launcher: the old picture {} stays: {e}", file.display());
-            }
-        }
-        for i in 0..PARTS {
-            let now = t.part_file(i).map(str::to_string);
-            if let Some(old) = before.as_ref().and_then(|b| custom::deletable_part(b, i)).filter(|o| Some(o) != now.as_ref()) {
+        // The pictures the theme had, if the launcher copied them and no slot still names them,
+        // go to the bin (a file the player placed is never touched).
+        if let Some(before) = before.as_ref() {
+            for old in custom::files_to_bin(before, &t) {
                 let file = dir.join(&folder).join(&old);
                 if let Err(e) = trash::delete(&file) {
                     eprintln!("launcher: the old picture {} stays: {e}", file.display());

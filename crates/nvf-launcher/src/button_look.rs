@@ -75,7 +75,7 @@ pub fn choose(look: &Look, state: State) -> (Pic, Option<(Color32, u8)>) {
         },
         State::Pressed => match look.pressed {
             Some(p) => (p, None),
-            None => (look.hover.unwrap_or(look.normal), Some(PRESSED_TINT)),
+            None => (look.normal, Some(PRESSED_TINT)),
         },
     }
 }
@@ -268,6 +268,31 @@ mod tests {
         assert_eq!(frame(true, themed(Kind::Regular)), frame(true, plain));
         let t = theme::builtin("classic");
         theme::scoped(&egui::Context::default(), t.palette, || assert_eq!(frame(false, themed(Kind::Regular)), frame(false, plain)));
+        set([None; 3]);
+    }
+
+    #[test]
+    fn pressed_without_its_own_picture_tints_the_normal_one() {
+        let normal = Pic { id: TextureId::Managed(1), range: range(10, 20) };
+        let hover = Pic { id: TextureId::Managed(2), range: range(30, 40) };
+        let look = Look { normal, hover: Some(hover), pressed: None };
+        let (pic, tint) = choose(&look, State::Pressed);
+        assert_eq!(pic.id, normal.id);
+        assert_eq!(tint, Some(PRESSED_TINT));
+    }
+
+    #[allow(clippy::disallowed_methods)]
+    #[test]
+    fn selectable_value_matches_egui_without_pictures_and_dresses_with_them() {
+        set([None; 3]);
+        for now in [0, 1] {
+            let ours = frame(false, |ui| drop(theme::selectable_value(ui, &mut { now }, 1, "One")));
+            assert_eq!(ours, frame(false, |ui| drop(ui.selectable_value(&mut { now }, 1, "One"))), "{now}");
+        }
+        let pic = Pic { id: TextureId::Managed(7), range: range(30, 60) };
+        set([Some(Look { normal: pic, hover: None, pressed: None }); 3]);
+        let dressed = frame(false, |ui| drop(theme::selectable_value(ui, &mut 1, 1, "One")));
+        assert_ne!(dressed, frame(false, |ui| drop(ui.selectable_value(&mut 1, 1, "One"))));
         set([None; 3]);
     }
 }

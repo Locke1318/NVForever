@@ -1385,8 +1385,8 @@ pub fn selectable<'a>(kind: Kind, selected: bool, atoms: impl egui::IntoAtoms<'a
     ThemedButton { selected: Some(selected), ..button(kind, atoms) }
 }
 
-/// `ui.selectable_value` as a regular button of the launcher. Draws the same.
-#[allow(clippy::disallowed_methods)]
+/// `ui.selectable_value` as a regular button of the launcher. Without a picture it draws the same.
+#[cfg(feature = "desktop")]
 pub fn selectable_value<'a, V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V, atoms: impl egui::IntoAtoms<'a>) -> egui::Response {
     let mut r = ui.add(selectable(Kind::Regular, *current == value, atoms));
     if r.clicked() && *current != value {
