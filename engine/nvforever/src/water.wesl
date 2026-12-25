@@ -633,7 +633,7 @@ fn sample_world_reflection(uv: vec2<f32>, uv_anchor: vec2<f32>, variance: f32, u
     return (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4) / (w0 + w1 + w2 + w3 + w4);
 }
 
-// The surface seen from under water (#2916) [hypothesis, fitted: world.md §6 "Under-water
+// The surface seen from under water (#2916) [hypothesis, nothing fitted: world.md §6 "Under-water
 // colour"]: with f the share of the camera's under-water fog over the `dist` units up to the
 // surface, the surface is the water's deep colour over what lies behind it by f, and that
 // picture takes the same fog again, so (1 - f)^2 of the sky's clouds comes through. Mixed as
