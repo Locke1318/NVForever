@@ -1909,7 +1909,7 @@ impl App {
                     ui.radio_value(&mut self.bench_mine, false, "Fixed look");
                     ui.add_enabled_ui(!self.bench_mine, |ui| {
                         for p in [crate::bench::Preset::Vanilla, crate::bench::Preset::Enhanced] {
-                            ui.selectable_value(&mut self.bench_preset, p, p.label());
+                            theme::selectable_value(ui, &mut self.bench_preset, p, p.label());
                         }
                     });
                 });
@@ -3784,7 +3784,7 @@ impl App {
                         let mut t = v.clone();
                         egui::ComboBox::from_id_salt(key).width(control_w - 8.0).selected_text(t.clone()).show_ui(ui, |ui| {
                             for c in list.iter() {
-                                ui.selectable_value(&mut t, c.to_string(), *c);
+                                theme::selectable_value(ui, &mut t, c.to_string(), *c);
                             }
                         });
                         (t != v).then_some(t)
@@ -5780,7 +5780,7 @@ impl App {
                 .selected_text(MOD_FILTERS.get(self.mod_filter as usize).copied().unwrap_or(MOD_FILTERS[0]))
                 .show_ui(ui, |ui| {
                     for (id, label) in MOD_FILTERS.iter().enumerate() {
-                        ui.selectable_value(&mut self.mod_filter, id as u8, *label);
+                        theme::selectable_value(ui, &mut self.mod_filter, id as u8, *label);
                     }
                 })
                 .response

@@ -1385,6 +1385,17 @@ pub fn selectable<'a>(kind: Kind, selected: bool, atoms: impl egui::IntoAtoms<'a
     ThemedButton { selected: Some(selected), ..button(kind, atoms) }
 }
 
+/// `ui.selectable_value` as a regular button of the launcher. Draws the same.
+#[allow(clippy::disallowed_methods)]
+pub fn selectable_value<'a, V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V, atoms: impl egui::IntoAtoms<'a>) -> egui::Response {
+    let mut r = ui.add(selectable(Kind::Regular, *current == value, atoms));
+    if r.clicked() && *current != value {
+        *current = value;
+        r.mark_changed();
+    }
+    r
+}
+
 /// A button that opens a menu ("More", "…"). Every one is made here, never with `ui.menu_button`
 /// (`clippy.toml` refuses that). Draws the same.
 #[allow(clippy::disallowed_methods)]

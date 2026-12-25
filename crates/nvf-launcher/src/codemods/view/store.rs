@@ -736,9 +736,10 @@ impl Browser {
                             .unwrap_or("Choose an earlier version…"),
                     )
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.rollback, None, "Current release");
+                        theme::selectable_value(ui, &mut self.rollback, None, "Current release");
                         for old in releases().filter(history) {
-                            ui.selectable_value(
+                            theme::selectable_value(
+                                ui,
                                 &mut self.rollback,
                                 Some(old.info.version.clone()),
                                 &old.info.version,

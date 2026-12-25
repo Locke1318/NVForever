@@ -702,9 +702,9 @@ impl Browser {
             let source = self.source_filter.as_ref().map(|r| r.0.clone());
             let shown = source.clone().unwrap_or_else(|| "All sources".to_owned());
             let response = filter_combo(ui, "codemod-source", SOURCE_WIDTH, shown, |ui| {
-                ui.selectable_value(&mut self.source_filter, None, "All sources");
+                theme::selectable_value(ui, &mut self.source_filter, None, "All sources");
                 for repo in &self.sources {
-                    ui.selectable_value(&mut self.source_filter, Some(repo.clone()), &repo.0);
+                    theme::selectable_value(ui, &mut self.source_filter, Some(repo.clone()), &repo.0);
                 }
             });
             if let Some(source) = source {
@@ -723,7 +723,7 @@ impl Browser {
                 .map_or("", |(_, name)| *name);
             filter_combo(ui, "codemod-status", STATUS_WIDTH, name.to_owned(), |ui| {
                 for (status, name) in choices {
-                    ui.selectable_value(&mut self.state_filter, status, name);
+                    theme::selectable_value(ui, &mut self.state_filter, status, name);
                 }
             })
             .on_hover_text(name);
@@ -734,7 +734,7 @@ impl Browser {
             let shown = sorts[usize::from(self.sort == SortBy::Source)].1;
             filter_combo(ui, "codemod-sort", SORT_WIDTH, shown.to_owned(), |ui| {
                 for (sort, name) in sorts {
-                    ui.selectable_value(&mut self.sort, sort, name);
+                    theme::selectable_value(ui, &mut self.sort, sort, name);
                 }
             })
             .on_hover_text(shown);
@@ -772,9 +772,9 @@ impl Browser {
             .show(|ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.tier_filter, None, "All tiers");
+                    theme::selectable_value(ui, &mut self.tier_filter, None, "All tiers");
                     for tier in [Tier::Visual, Tier::Gameplay] {
-                        ui.selectable_value(&mut self.tier_filter, Some(tier), tier_name(tier));
+                        theme::selectable_value(ui, &mut self.tier_filter, Some(tier), tier_name(tier));
                     }
                 });
                 ui.separator();
@@ -783,13 +783,14 @@ impl Browser {
                     .max_height(height)
                     .min_scrolled_height(height)
                     .show(ui, |ui| {
-                        ui.selectable_value(&mut self.permission_filter, None, "All permissions");
+                        theme::selectable_value(ui, &mut self.permission_filter, None, "All permissions");
                         for (&(permission, words), count) in PERMISSIONS.iter().zip(counts) {
                             // Only what a mod on this tab has, and the one selected.
                             if count == 0 && self.permission_filter != Some(permission) {
                                 continue;
                             }
-                            ui.selectable_value(
+                            theme::selectable_value(
+                                ui,
                                 &mut self.permission_filter,
                                 Some(permission),
                                 format!("{words} ({count})"),
