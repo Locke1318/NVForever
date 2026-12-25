@@ -166,6 +166,7 @@ pub mod stewie_inis;
 mod stewie_stat_profile;
 pub mod xls;
 pub mod one111_combat_effects;
+mod weapon_stats;
 pub mod karma_titles;
 pub mod item_text;
 pub mod ray;
