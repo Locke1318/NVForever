@@ -1497,7 +1497,9 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
   without it lists all its quests as first seen together [design]. Done quests are drawn at
   half strength [hypothesis: greyed on the
   screenshot]. The active quest's square is filled; a click or Enter on a running quest
-  makes it active [hypothesis: the PC's form of "Make Active Quest"]; until the player
+  makes it active [hypothesis: the PC's form of "Make Active Quest"], and the active one
+  used again stays active [design; whether the original lets go of it is observer check
+  9935-active-quest-again]; until the player
   picks one, the newest running quest is active [design]. When the page comes up the
   active quest is selected [hypothesis: the screenshot shows its objectives with the
   pointer elsewhere].
