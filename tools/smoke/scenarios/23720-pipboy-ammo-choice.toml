@@ -1,0 +1,14 @@
+[[scenario]]
+name = "pipboy-ammo-choice"
+source = "#10053: choosing a kind of ammo on the Pip-Boy's Ammo tab loads it into the weapon in hand, as Ammo Swap does; until then Enter was refused [hypothesis: observer check 10053-ammo-tab-choice]"
+note = "10mm Pistol (0000434F) with 10mm (00004241) and 10mm JHP (0013E43B), as ammo-type-save-write. Enter is given on the first row, the loaded plain round, then on the last, and twice there: one load only"
+areas = ["pipboy", "menus", "combat"]
+paths = ["engine/nvf-play/src/combat.rs", "engine/nvf-play/src/menu.rs", "engine/nvf-play/src/menu/model.rs"]
+env = { NVFOREVER_HOME = "", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_EQUIP = "0000434F", NVF_PLAY_TEST_GIVE = "00004241:40,0013E43B:40", NVF_PLAY_TEST_CONTROL = "14:weapon", NVF_PLAY_TEST_PIPBOY = "17:open,18:page=items,19:tab=4,20:key=use,21:key=down,22:key=use,23:key=use,24:close", NVF_PLAY_TEST_SHOTS = "21.7:ammo_choice_before.png,23.6:ammo_choice_after.png" }
+args = ["--cell", "Goodsprings", "--play", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 27
+expect = [
+  { re = 'combat: ammo \S+ chosen in the Pip-Boy', count = 1, label = "one load, of the row that was not loaded" },
+  { re = 'menu: One: Loaded ', count = 1, label = "the list says so" },
+  { re = 'menu: One: .* is loaded already', label = "the loaded row is left alone" },
+]

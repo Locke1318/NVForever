@@ -479,7 +479,13 @@ root's ECS `Visibility` synchronized with `Rig::shown`.
     text colour about half; results on PR #3466]. Ours: `Row::dim` from
     `FormStore::ammo_choices` of `Combat::player_weapon`, alpha 0.5 in the hand-built list
     and 128 in the list drawn from the menu file; only in the player's inventory, not in a
-    container's or a trade's columns [design]. Not observed: a holstered weapon (ours
+    container's or a trade's columns [design]. Choosing an ammo row that the weapon in
+    hand fires, and that is not loaded yet, loads it (#10053): the loaded mark moves at
+    once and the magazine is emptied for a reload as by Ammo Swap, once the weapon is out;
+    it is remembered over a weapon switch only under Keep Chosen Ammo. The loaded row and a
+    dim one do nothing (`Combat::load_chosen`) [documented: GECK wiki Playable Items: the
+    player can equip ammo in the Pip-Boy; the rest hypothesis, observer check
+    10053-ammo-tab-choice]. Not observed: a holstered weapon (ours
     treats it as equipped), dropping a dim row or putting it on a hotkey (ours allows both).
   - Added 2026-10-23 (owner's playtest list 7, items 5, 6, 15, 20, 33):
     - **HP** is the STATS page's health out of its whole; **DT** the threshold a hit on
@@ -593,7 +599,8 @@ root's ECS `Visibility` synchronized with `Rig::shown`.
 
     Dim also: the equip action when Enter would do nothing,
     by the game's own checks (`menu::model::enter_acts`: `World::equip_check`, which
-    `World::equip_at` runs, and `World::unequip_check`): misc and ammo, a book that
+    `World::equip_at` runs, and `World::unequip_check`): misc, ammo that is loaded or that
+    the weapon in hand cannot fire (#10053), a book that
     teaches nothing, a broken weapon not worn, what a script locked; the hotkey on what a
     hotkey cannot hold (misc, ammo; weapon-wheel.md); drop on a quest item or a folder
     row; every hint on an empty tab [design]. [documented: `IM_DropButton`'s X; observed:

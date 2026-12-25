@@ -1632,7 +1632,7 @@ fn apply_input(
     (mut taken, mut stolen): (MessageWriter<crate::crime::ItemsTaken>, MessageWriter<crate::pickpocket::Pickpocketed>),
     mut held: ResMut<PromptKeys>,
     after: Option<Res<crate::after_combat::AfterCombat>>,
-    (combat, coop): (Option<Res<crate::combat::Combat>>, Option<Res<crate::lobby::LobbyState>>),
+    (mut combat, coop, tweaks): (Option<ResMut<crate::combat::Combat>>, Option<Res<crate::lobby::LobbyState>>, Option<Res<crate::tweaks::TweakSettings>>),
     (mut mobile_barter, mut normal_barter): (barter_touch::Commits, normal_touch::Commits),
     mut physical_meter:Query<&mut PhysicalMeterPaint>,
     tutorial: Option<Res<crate::tutorial_menu::TutorialView>>,
@@ -1782,6 +1782,10 @@ fn apply_input(
             let a = apply_in_play(m, &mut sim, script.as_deref_mut(), cmd);
             if let Some((w, prev)) = stashed {
                 crate::combat::unstash_magazine(&mut sim.world, w, prev);
+            }
+            if let (Some(ammo), Some(c)) = (a.load_ammo, combat.as_deref_mut()) {
+                let keep = tweaks.as_deref().is_some_and(|t| t.keep_chosen_ammo);
+                c.load_chosen(ammo, keep, crate::combat::god_mode(), |a| crate::combat::player_count(&sim, Some(a)) > 0);
             }
             let refreshed_rows = a.changed
                 || m.folder != folder_before

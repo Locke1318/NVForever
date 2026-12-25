@@ -2548,6 +2548,28 @@ impl Combat {
         Some(next)
     }
 
+    /// The player chose `ammo` for the weapon in hand (the Pip-Boy's Ammo tab, #10053): it is
+    /// loaded as Ammo Swap loads the next type, the magazine emptied for a reload once the
+    /// weapon is out (in god mode it stays full, `god`), and remembered with `keep_chosen`.
+    /// `false`, and nothing done, for the type already loaded, one the weapon does not fire
+    /// or one not `carried`.
+    pub fn load_chosen(&mut self, ammo: FormId, keep_chosen: bool, god: bool, carried: impl Fn(FormId) -> bool) -> bool {
+        let Some(id) = self.weapon else { return false };
+        let fires = self.forms.weapons.get(&id).is_some_and(|w| self.forms.ammo_choices(w).contains(&ammo));
+        if !fires || self.ammo == Some(ammo) || !carried(ammo) {
+            return false;
+        }
+        self.ammo = Some(ammo);
+        if keep_chosen {
+            self.remember_chosen_ammo(id, ammo);
+        }
+        if let Some(cycle) = self.cycle.as_mut().filter(|_| !god) {
+            cycle.swap_ammo();
+        }
+        info!("combat: ammo {} chosen in the Pip-Boy", self.forms.ammo.get(&ammo).and_then(|a| a.edid.clone()).unwrap_or_default());
+        true
+    }
+
     /// The weapon in use and its Sight FOV (degrees), when it is a gun with sights (Sight
     /// FOV above 0; melee weapons block instead) (`crate::aim_zoom`).
     /// Weapon `id`'s VATS special attack, when its record has one (WEAP `VATS`).
@@ -11693,6 +11715,37 @@ mod tests {
             // Legacy save with empty chosen_ammo clears remembered picks.
             combat2.restore_chosen_ammo(&std::collections::BTreeMap::new());
             assert_eq!(combat2.chosen_ammo_of(PISTOL), None);
+        }
+
+        /// The Pip-Boy's Ammo tab loads the chosen type as Ammo Swap does (#10053): the
+        /// magazine is empty (in god mode it is not), the choice is remembered only under
+        /// Keep Chosen Ammo, and the weapon may be holstered (nothing here reads it).
+        #[test]
+        fn the_ammo_tab_loads_the_chosen_type() {
+            let (mut sim, mut combat) = make_sim_and_combat();
+            let mut anim = WeaponAnim::default();
+            let load = |c: &mut Combat, sim: &SimState, a, keep, god| c.load_chosen(a, keep, god, |x| player_count(sim, Some(x)) > 0);
+            assert!(!load(&mut combat, &sim, AMMO_JHP, false, false), "no weapon in hand");
+            sim.world.equip(FormId::PLAYER_REF, PISTOL).unwrap();
+            equip_sync_step(&mut combat, &mut sim, &mut anim, false);
+            let magazine = |c: &Combat| c.cycle.as_ref().unwrap().magazine;
+            assert_eq!((combat.player_ammo(), magazine(&combat)), (Some(AMMO_PLAIN), 12));
+            assert!(!load(&mut combat, &sim, AMMO_PLAIN, true, false), "loaded already");
+            assert!(!load(&mut combat, &sim, PROJ, true, false), "the pistol does not fire it");
+            assert_eq!((magazine(&combat), combat.chosen_ammo_of(PISTOL)), (12, None), "nothing done");
+            // The last of the list, not the next one Ammo Swap would take.
+            assert!(load(&mut combat, &sim, AMMO_AP, false, false));
+            assert_eq!((combat.player_ammo(), magazine(&combat), combat.chosen_ammo_of(PISTOL)), (Some(AMMO_AP), 0, None));
+            equip_sync_step(&mut combat, &mut sim, &mut anim, false);
+            assert_eq!(combat.player_ammo(), Some(AMMO_AP), "kept while the weapon is in hand");
+            combat.cycle.as_mut().unwrap().magazine = 12;
+            assert!(load(&mut combat, &sim, AMMO_JHP, true, true));
+            assert_eq!((combat.player_ammo(), magazine(&combat), combat.chosen_ammo_of(PISTOL)), (Some(AMMO_JHP), 12, Some(AMMO_JHP)));
+            sim.world.remove_item(FormId::PLAYER_REF, AMMO_AP, 10).unwrap();
+            assert!(!load(&mut combat, &sim, AMMO_AP, true, false), "none carried");
+            sim.world.equip(FormId::PLAYER_REF, KNIFE).unwrap();
+            equip_sync_step(&mut combat, &mut sim, &mut anim, false);
+            assert!(!load(&mut combat, &sim, AMMO_JHP, false, false), "the knife fires nothing");
         }
 
         #[test]
