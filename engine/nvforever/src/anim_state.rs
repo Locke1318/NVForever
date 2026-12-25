@@ -29,7 +29,9 @@
 //!
 //! A jump or fall also tells its group, the loop in the air and then the landing
 //! (`AnimState::jump`), which JIP's SetOnPlayGroupEventHandler hears; a body with no jump
-//! clips tells none. The weapon's attack and reload groups are not told [gap left, #10037].
+//! clips tells none. So does each attack, reload, jam and block clip as it starts
+//! (`AnimState::weapon_play`), by its level form: the up and down forms are blended in and
+//! not told [design]. A jump's start (`JumpStart`) is not told: no body plays one [gap left].
 //!
 //! At exit `anim state summary` counts how often each action began on an actor (the
 //! smoke test `anim-state` reads it).
@@ -255,7 +257,7 @@ fn tell(
             }
             rel
         });
-        let st = AnimState { action, moving, group, jump, iron_sights: false, throwing: false, mine: false, forced_hit, at: 0.0, clip };
+        let st = AnimState { action, moving, group, jump, weapon_play: pose.and_then(|p| p.attack.as_ref()?.play.clone()), iron_sights: false, throwing: false, mine: false, forced_hit, at: 0.0, clip };
         if !told.contains(&rig.reference) && stats.actors.contains(&rig.reference) {
             stats.again += 1;
             if stats.again <= LOGGED_CHANGES {
@@ -320,7 +322,7 @@ fn tell(
         }
         rel
     });
-    let st = AnimState { action: weapon_action.or(idle_action).or(landing), moving, group: Some(group(moving, !walk)), jump, iron_sights, throwing, mine, forced_hit: false, at: 0.0, clip: player_clip };
+    let st = AnimState { action: weapon_action.or(idle_action).or(landing), moving, group: Some(group(moving, !walk)), jump, weapon_play: body.as_deref().and_then(|b| b.weapon_play()), iron_sights, throwing, mine, forced_hit: false, at: 0.0, clip: player_clip };
     stats.note(FormId::PLAYER_REF.0, &st);
     updates.push((FormId::PLAYER_REF, st));
     let gone_list: Vec<u32> = told.difference(now).copied().collect();

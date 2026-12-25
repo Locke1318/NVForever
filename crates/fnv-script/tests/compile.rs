@@ -3201,15 +3201,25 @@ end
 
 #[test]
 fn idle_and_pipboy_anim_group_names_compile_with_expected_codes() {
-    // DynamicIdle: see scripts.md section 2.4. PipBoy groups [documented: xEdit wbDefinitionsCommon.pas wbAttackAnimationEnum].
-    // The jumps [documented: GECK wiki AnimGroups].
+    // DynamicIdle: see scripts.md section 2.4. The others
+    // [documented: GECK wiki AnimGroups].
     let t = table();
     for (group, code) in [
         ("DynamicIdle", 1u16),
         ("Idle", 0),
         ("SpecialIdle", 2),
-        ("PipBoy", 167u16),
-        ("PipBoyChild", 178u16),
+        ("PipBoy", 226u16),
+        ("PipBoyChild", 240u16),
+        ("AttackLeft", 26),
+        ("AttackRightIS", 35),
+        ("AttackSpin2ISDown", 91),
+        ("AttackCustom5Power", 101),
+        ("AttackThrow8ISDown", 167),
+        ("BlockHit", 171),
+        ("ReloadA", 177),
+        ("ReloadB", 178),
+        ("ReloadZ", 199),
+        ("JamZ", 222),
         ("JumpLand", 229),
         ("JumpLoopForward", 236),
         ("JumpLoopRight", 239),
