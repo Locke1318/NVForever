@@ -294,8 +294,8 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
   14.4 to 24.4 s, or while the player stayed near with that flag; observer check
   9161-script-talk-package-end]. A talk with the player is left as it was.
 - A script Dialogue package that talks to the **player**, its end script asking for a new
-  choice (EvaluatePackage): Orris after the ambush (PACK 0x00118AAD, whose end script sets
-  his DetourStage to 3 and calls `evp`; #8343) [observed: captures `p56h_orris_near_8343`
+  choice (EvaluatePackage): Orris after the ambush (PACK 0x00118AAD, whose end script asks
+  for it; #8343) [observed: captures `p56h_orris_near_8343`
   and `p56h_orris_far_8343`, tools/capture/jobs/make_observer_o56_jobs.py, 2026-12-25]:
   - he walks to the package's place and waits there on procedure 43 DIALOGUE_ACTIVATE until
     the player is near: with the player about 400 units off he had not spoken when the runs
@@ -308,9 +308,9 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
     chosen answer;
   - with the player 1,500 units off as the menu closed he took the same package as soon, and
     stood still for the 15 s sampled; with the player left where they were he ran on and
-    waited about 650 units from them (the package's escort distance is 600).
+    waited about 650 units from them, as an Escort does.
   Ours still holds him 14.4 s and more (`ai::FINISHED_SCRIPT_PACKAGE_HOLD`). Whether a
-  package without `evp` in its end script goes as soon is not known.
+  package whose end script does not ask for a new choice goes as soon is not known.
 - The same package added again while it is still the actor's current one and its goal
   was met (no choice has dropped it yet) begins afresh: the goal is forgotten and the AI
   takes it up anew, as after ResetAI, and as a newly given package its schedule duration
