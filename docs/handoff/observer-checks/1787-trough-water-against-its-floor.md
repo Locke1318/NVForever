@@ -23,13 +23,5 @@ between the frames of a pair:
 - The same straight-down pair at the Ultra-Luxe fountain (REFR 0x00165AD0) at 12:00, as the
   control that any new rule still has to fit.
 
-Noon is recorded (world.md §6 "Placed water"). It raised one more question: the floor is
-lighter beside the walls than in the middle, at the same depth. So also, at 12:00, water on
-and off:
-
-- **Band by distance**: the straight-down view of the trough from twice and from three times
-  the height. If the light band along the walls keeps its width in pixels, it comes from a
-  softened depth picture; if it keeps its width on the floor, from the scene or its light.
-
 Report the mean display colour of one patch in the middle and one within 5 units of a wall,
 on and off, for each pair, and keep the frames.

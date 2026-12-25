@@ -987,6 +987,23 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
     night but not noon. It needs one place by the hour (observer check
     2915-sky-level-by-hour). The original's noon sky near the
     sun is brighter than the model (glare, not measured).
+    The original at Goodsprings by the hour (2026-12-25, `NVWastelandClear`, display colours of
+    the least cloudy patch, by degrees up and heading; thin cloud may be in some, mostly at 10)
+    [observed]:
+
+    | Hour | 10 N | 10 S | 45 N | 80 N |
+    |---|---|---|---|---|
+    | 05 | 30, 32, 46 | 33, 35, 49 | 13, 16, 23 | 19, 22, 30 |
+    | 07 | 166, 153, 182 | 147, 135, 159 | 75, 70, 99 | 34, 31, 51 |
+    | 09 | 177, 170, 166 | 198, 189, 179 | 95, 97, 112 | 65, 65, 75 |
+    | 12 | 180, 173, 172 | 187, 178, 172 | 107, 107, 122 | 89, 89, 105 |
+    | 16 | 150, 144, 142 | 198, 189, 179 | 111, 109, 118 | 61, 61, 74 |
+    | 19 | 124, 101, 111 | 176, 145, 156 | 88, 73, 91 | 57, 46, 57 |
+    | 23 | 30, 32, 46 | 33, 35, 49 | 16, 19, 27 | 20, 24, 32 |
+
+    After 10 s of looking at the ground or near the sun the sky is at its level within about
+    half a second and moves by 3 levels at most over the next 9 s [observed]: no exposure that
+    slowly follows the picture sets it.
 - **Sky colours** (its fitted horizon curve, twilight factor and daytime dimming are superseded by the 2026-11-16 item above) [observed 2026-10-09: the four reference frames (tools/capture README
   section 7) and 30 diagnostic screenshots of the original game at Goodsprings
   (07:00-20:30, NVWastelandClear, private), compared region by region with nvforever
@@ -1646,23 +1663,6 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   ANAM read as an opacity is out: the opaque fountain stores the lower value of the two.
   Trials: the opacity equal to the fog's amount made the trough bluer; a filter over the
   floor with no lit body fits the trough and breaks the fountain [observed: own renders].
-  With the water on and off, straight down, `NVWastelandClear`, 12:00 [observed: captures
-  `p56a_trough_1787`, `p56b_fountain_1787`; display colours]: trough middle (70, 69, 53) over
-  a floor of (127, 108, 65), beside the wall (94, 88, 68) over (136, 116, 70); fountain (112,
-  108, 60) over (199, 162, 96). The picture's grade was taken off first (the records' values
-  above; it gives the Lake Mead water colours within a level):
-  - The trough's walls change only from about 7 units down on, the type's above fog near, if
-    the slab's origin is taken as the floor [hypothesis].
-  - In its first few units the water adds the type's shallow colour at about three quarters
-    of its strength; in the middle of the floor what it adds has the deep colour's hue at about
-    two thirds. A quarter to 0.28 of the floor comes through there, in the fountain 0.36 to
-    0.4, near (1 − f)² for both (0.28 and 0.37), while the walls fit 1 − f better.
-  - The trough's floor is lighter beside the walls than in the middle at the same depth, so
-    the types' fields and the depth alone cannot give the frame; what else enters is open (a
-    softened depth, or the light on the floor) [hypothesis].
-  - Both pools show the sun's glints, though neither PWAT sets "Reflects": the rule above
-    ("no sun highlight") is wrong in that part.
-  No rule is built from these yet: noon alone does not tell the light from the depth.
   Next: observer check 1787-trough-water-against-its-floor.
 - **Ripples** [hypothesis, the renderer's model]: DNAM's "rain" and "displacement"
   groups (starting size, force, velocity, falloff, dampner; NVCleanWater: rain 0.05 /
@@ -1881,11 +1881,11 @@ Code: `engine/nvforever/src/underwater.rs` (`fog_bytes`, `DEEP_AT`).
   ((67, 70, 47) at the top of the Pitt frame) [observed]; ours showed the sky brightly
   ((128, 133, 116)), because the sky's parts took no fog at all. They now take the camera's
   under-water fog at their own distance, as any surface does; that is past the fog's far
-  plane, so the sky is the fog's colour, and the additive parts (the stars) fade out
+  plane, so the sky is the fog's colour, and the additive parts (the stars) faded out (since #10061 only the dome takes it, next)
   [hypothesis: it fits the level and 45° up frames at Lake Mead being one colour, above].
   Nothing changes above water. Not compared in a frame yet.
 - **The clouds through the surface** (2026-12-25, `water.wesl` `seen_from_below`,
-  `sky.rs` `clouds_behind_the_surface`). The original at Lake Mead, `NVWastelandClear`,
+  `sky.rs` `sky_behind_the_surface`). The original at Lake Mead, `NVWastelandClear`,
   12:00 [observed: captures `p56d_under_lake_mead_2916`]:
   - With the eye at the surface, the strip where the surface is not drawn over the sky shows
     the clouds at their full brightness ((255, 255, 193) at the brightest) over a clear sky
@@ -1902,11 +1902,14 @@ Code: `engine/nvforever/src/underwater.rs` (`fog_bytes`, `DEEP_AT`).
     (66, 74, 33) and (94, 101, 58) at 20 down, (64, 73, 33) and (90, 97, 55) at 60, (61, 70,
     31) and (79, 86, 46) at 180, (57, 64, 28) and (63, 70, 33) at 400: nothing is fitted.
     The way is the length of the view ray, not the depth: near level the clouds fade sooner.
-  - As built so, in place of a lit surface with a window; the cloud layers are drawn before
-    the water only while the camera is under it. Not seen in a game run yet.
-  - Open: the night (stars and moon still take the whole fog) and a cloudy weather.
-- **Left**: (a) settled above, the night and cloudy weathers aside (observer check
-  2916-sky-from-under-water). (b) Settled below ("Night key beyond sunrise and sunset"). (c) Whether 1,000 is
+  - As built so, in place of a lit surface with a window; the clouds, stars and moon are
+    drawn before the water only while the camera is under it.
+  - 60 units down, 85° up, middle / darkest / brightest [observed]: at 23:00 (35, 46, 41) /
+    (23, 26, 29) / (39, 49, 44), the clouds hardly there and a thin crescent to be made out,
+    probably the moon's, so the moon and the stars take the clouds' share [hypothesis]; at
+    noon in `NVBlackMountainWeather` (88, 94, 50) / (68, 77, 36) / (90, 96, 51), the clouds
+    clear.
+- **Left**: (a) settled above. (b) Settled below ("Night key beyond sunrise and sunset"). (c) Whether 1,000 is
   the water's under fog near or a constant: both waters measured store −1,000.
 
 ### Night key beyond sunrise and sunset (#2916, 2026-11-27)

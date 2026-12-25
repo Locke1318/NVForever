@@ -783,24 +783,27 @@ pub struct SkyDisplay {
     #[storage(107, read_only, visibility(fragment))]
     pub smooth_sun: Handle<ShaderBuffer>,
     /// Draw this part before the water copies the scene, so that the surface seen from below
-    /// shows it (#2916): the cloud layers while the camera is under water
-    /// ([`clouds_behind_the_surface`]). Off, a blended part is drawn after the water and loses
+    /// shows it (#2916): the clouds, stars and moon while the camera is under water
+    /// ([`sky_behind_the_surface`]). Off, a blended part is drawn after the water and loses
     /// the depth test to it. Not in the bind group.
     pub before_water: bool,
 }
 
-/// Set [`SkyDisplay::before_water`] on the cloud layers while the camera is under water, and
-/// clear it again above. A material is touched only when its value changes.
-pub(crate) fn clouds_behind_the_surface(
+/// The sky's blended and additive parts.
+type OverTheDome = Or<(With<CloudLayer>, With<Stars>, With<MoonDisc>)>;
+
+/// Set [`SkyDisplay::before_water`] on the sky's blended and additive parts (the clouds, stars
+/// and moon) while the camera is under water, and clear it again above. A material is touched only when its value changes.
+pub(crate) fn sky_behind_the_surface(
     submerged: Option<Res<crate::underwater::CameraSubmerged>>,
-    layers: Query<&MeshMaterial3d<SkyMaterial>, With<CloudLayer>>,
+    parts: Query<&MeshMaterial3d<SkyMaterial>, OverTheDome>,
     materials: Option<ResMut<Assets<SkyMaterial>>>,
 ) {
     let Some(mut materials) = materials else { return };
     let under = submerged.is_some_and(|s| s.0);
-    for layer in &layers {
-        if materials.get(&layer.0).is_some_and(|m| m.extension.before_water != under) {
-            if let Some(mut m) = materials.get_mut(&layer.0) {
+    for part in &parts {
+        if materials.get(&part.0).is_some_and(|m| m.extension.before_water != under) {
+            if let Some(mut m) = materials.get_mut(&part.0) {
                 m.extension.before_water = under;
             }
         }

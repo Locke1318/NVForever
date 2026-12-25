@@ -30,7 +30,7 @@ pub struct UnderwaterFogPlugin;
 
 impl Plugin for UnderwaterFogPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, (underwater_fog, crate::sky::clouds_behind_the_surface).chain().after(bevy::transform::TransformSystems::Propagate));
+        app.add_systems(PostUpdate, (underwater_fog, crate::sky::sky_behind_the_surface).chain().after(bevy::transform::TransformSystems::Propagate));
     }
 }
 
@@ -290,25 +290,28 @@ mod tests {
         assert!(include_str!("sky.wesl").contains("fog.mode == FOG_MODE_LINEAR"));
     }
 
-    /// #2916: the cloud layers are drawn before the water while the camera is under it, so that
+    /// #2916: the clouds and stars are drawn before the water while the camera is under it, so that
     /// the surface shows them, and after it again above; the dome's material is never touched.
     #[test]
-    fn the_clouds_go_behind_the_surface_only_under_water() {
+    fn the_sky_goes_behind_the_surface_only_under_water() {
         use super::CameraSubmerged;
-        use crate::sky::{CloudLayer, SkyMaterial, clouds_behind_the_surface};
+        use crate::sky::{CloudLayer, SkyMaterial, Stars, sky_behind_the_surface};
         use bevy::pbr::MaterialExtension;
         use bevy::prelude::*;
         let mut app = App::new();
-        app.init_resource::<Assets<SkyMaterial>>().init_resource::<CameraSubmerged>().add_systems(Update, clouds_behind_the_surface);
+        app.init_resource::<Assets<SkyMaterial>>().init_resource::<CameraSubmerged>().add_systems(Update, sky_behind_the_surface);
         let mut add = || app.world_mut().resource_mut::<Assets<SkyMaterial>>().add(SkyMaterial::default());
-        let (cloud, dome) = (add(), add());
+        let (cloud, stars, dome) = (add(), add(), add());
         app.world_mut().spawn((CloudLayer::for_test(3), MeshMaterial3d(cloud.clone())));
+        app.world_mut().spawn((Stars, MeshMaterial3d(stars.clone())));
         app.world_mut().spawn(MeshMaterial3d(dome.clone()));
         for under in [false, true, true, false] {
             app.world_mut().resource_mut::<CameraSubmerged>().0 = under;
             app.update();
             let materials = app.world().resource::<Assets<SkyMaterial>>();
-            assert_eq!(materials.get(&cloud).unwrap().extension.render_before_transmission(), under);
+            for part in [&cloud, &stars] {
+                assert_eq!(materials.get(part).unwrap().extension.render_before_transmission(), under);
+            }
             assert!(!materials.get(&dome).unwrap().extension.render_before_transmission());
         }
     }
