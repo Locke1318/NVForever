@@ -1681,7 +1681,7 @@ impl Session {
             return;
         }
         let Some(addr) = self.peers.iter().find(|p| p.id == to).and_then(|p| p.addr) else { return };
-        for chunk in acts.chunks(acts::PER_PACKET) {
+        for chunk in acts.chunks(acts::SENT) {
             let msg = Msg::Acts(chunk.to_vec());
             for _ in 0..COPIES {
                 self.sock_send(&msg, addr);
