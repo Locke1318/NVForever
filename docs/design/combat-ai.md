@@ -939,9 +939,13 @@ Not checked: comrades with no sight of the player, and a group indoors.
   on …`) instead of firing from it.
 - **Flanks** [design: the owner's "work together in order to win"]: the gunmen of one
   combat group fighting one target, not in cover, spread round it: each gets a place at
-  the distance it fights from, turned from the side the group comes from by 0, +35°,
-  −35°, +70° … in FormID order, looked at again every 2 s and only walked to when 192
-  units or more away. Log: `takes a flank place, 35° round …`.
+  the distance it fights from, turned from the side the group's first gunman is on by 0,
+  +35°, −35°, +70° … in FormID order, looked at again every 2 s and only walked to when
+  192 units or more away. Not from the side of the group's middle: that turns with each
+  of them that walks, so they circled the target for good (#9968). One that stands at its
+  place without a line of sight to the target leaves it, takes no flank place for a while
+  and closes in: it stood there without a shot (#9968). Log: `takes a flank place, 35°
+  round …`, `leaves its flank place: … is behind something from there`.
 - **Line of fire** [design]: a fighter does not fire while a comrade (or the player, when
   not its target) stands within 40 units of the line from its eyes to its target's chest;
   it steps 128 units aside, away from them. Bystanders do not hold it back (the Fiends'
