@@ -3319,14 +3319,9 @@ fn spawn_placed_water(
     water: &mut WaterCtx,
     stats: &mut StreamStats,
 ) -> bool {
-    let Some(wid) = fnv_world::sky::placeable_water_type(world.lo, world.schema, base.form_id) else { return false };
     let Some(path) = base.world_model_path() else { return false };
     let Some(model) = models.model(&path) else { return false };
-    let reflects = fnv_world::sky::placeable_water_reflects(world.lo, world.schema, base.form_id);
-    let Some(mat) = water_material(world, wid, reflects, true, exterior_position, models, water) else { return false };
-    if !reflects {
-        info!("placed water {r:08X}: its PWAT {:08X} does not set Reflects, drawn without reflection", base.form_id);
-    }
+    let Some(mat) = crate::water::placed_water_material(world, r, base.form_id, exterior_position, models, water) else { return false };
     for s in &model.shapes {
         commands.entity(cell_e).with_child((
             Mesh3d(s.mesh.clone()),
