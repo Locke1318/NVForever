@@ -845,6 +845,8 @@ pub struct Overlay {
 ///   own, shipped with it and MSI Afterburner; observed in a player's crash, #4958].
 /// - `reshade64.dll`: ReShade, which hooks the graphics API [observed in a player's crash,
 ///   #9767]. NVForever does not support it.
+/// - `gtiii-osd64-vk.dll`: ASUS GPU Tweak III's on-screen display, its Vulkan hook [observed in
+///   a player's crash, #4958: the module name, called from the graphics driver].
 const KNOWN_OVERLAYS: &[Overlay] = &[
     Overlay {
         module: "rtsshooks64.dll",
@@ -855,6 +857,11 @@ const KNOWN_OVERLAYS: &[Overlay] = &[
         module: "reshade64.dll",
         name: "ReShade",
         advice: "NVForever does not support ReShade: remove it from nvforever.exe with ReShade's own setup program",
+    },
+    Overlay {
+        module: "gtiii-osd64-vk.dll",
+        name: "ASUS GPU Tweak III's on-screen display",
+        advice: "If it happens again, turn the on-screen display off in GPU Tweak III",
     },
 ];
 
@@ -1515,6 +1522,14 @@ mod tests {
         assert!(KNOWN_OVERLAYS.iter().all(|o| o.module == o.module.to_ascii_lowercase()));
         // The launcher looks for the same words on the game's console.
         assert!(include_str!("../../../crates/nvf-launcher/src/watch.rs").contains(&format!("\"{OVERLAY_CRASH}\"")));
+    }
+
+    #[test]
+    fn a_crash_inside_gpu_tweaks_display_is_named() {
+        // #4958: an access violation at GTIII-OSD64-VK.dll+0x3D4E2.
+        let at = FaultAt { address: 0x7FFA_0003_D4E2, module: "GTIII-OSD64-VK.dll", offset: 0x3_D4E2 };
+        let lines = native_lines(0xC000_0005, None, Some(&at), None, false);
+        assert_eq!(lines[1], format!("{OVERLAY_CRASH}ASUS GPU Tweak III's on-screen display, in GTIII-OSD64-VK.dll. If it happens again, turn the on-screen display off in GPU Tweak III"));
     }
 
     #[test]

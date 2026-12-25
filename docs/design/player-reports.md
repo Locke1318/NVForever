@@ -192,8 +192,8 @@ collection is still attempted when writing the text fails.
   `nvforever.exe` from it; for ReShade, that it is not supported and how to remove it); the
   next start repeats that line as a warning, and the launcher shows it when the game ends
   (`crates/nvf-launcher/src/watch.rs` `OVERLAY_MARKER`) [documented:
-  `engine/nvforever/src/crash.rs` `KNOWN_OVERLAYS`: RTSS's `RTSSHooks64.dll` (#4958) and
-  ReShade's `reshade64.dll` (#9767) so far; more as the store shows them]. While the game
+  `engine/nvforever/src/crash.rs` `KNOWN_OVERLAYS`: RTSS's `RTSSHooks64.dll` and ASUS GPU
+  Tweak III's `GTIII-OSD64-VK.dll` (#4958), and ReShade's `reshade64.dll` (#9767) so far; more as the store shows them]. While the game
   runs, the log also names each of them once it is loaded, wherever from (`overlay loaded in
   the game: ReShade, in reshade64.dll. …`, `foreign_modules.rs`).
 
