@@ -1844,10 +1844,16 @@ Code: `engine/nvforever/src/underwater.rs` (`fog_bytes`, `DEEP_AT`).
 - **Before**: the deep colour times the light on a sunlit surface, which in the Pitt's
   dim weather came out nearly black ((15, 20, 10) against the original's (46, 53, 33)):
   #2916's "The Pitt's bridge is black". The sweep's camera there was under the river.
-- **Left**: (a) looking up from just below the surface the original shows the sky and
-  clouds faintly, near the water's colour ((67, 70, 47) at the top of the Pitt frame);
-  ours shows the sky brightly ((128, 133, 116)): the sky is not fogged by the camera's
-  fog. (b) Settled below ("Night key beyond sunrise and sunset"). (c) Whether 1,000 is
+- **The sky from under water** (2026-12-25, `sky.wesl` `under_water`): looking up from just
+  below the surface the original shows the sky and clouds faintly, near the water's colour
+  ((67, 70, 47) at the top of the Pitt frame) [observed]; ours showed the sky brightly
+  ((128, 133, 116)), because the sky's parts took no fog at all. They now take the camera's
+  under-water fog at their own distance, as any surface does; that is past the fog's far
+  plane, so the sky is the fog's colour, and the additive parts (the stars) fade out
+  [hypothesis: it fits the level and 45° up frames at Lake Mead being one colour, above].
+  Nothing changes above water. Not compared in a frame yet.
+- **Left**: (a) the faint clouds in the original's Pitt frame: a sky wholly in the fog shows
+  none (observer check 2916-sky-from-under-water). (b) Settled below ("Night key beyond sunrise and sunset"). (c) Whether 1,000 is
   the water's under fog near or a constant: both waters measured store −1,000.
 
 ### Night key beyond sunrise and sunset (#2916, 2026-11-27)
