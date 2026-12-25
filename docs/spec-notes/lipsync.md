@@ -397,7 +397,10 @@ the speaker is a drawn NPC with head parts:
 - normals are not recomputed [engine choice];
 - the face rig is made when the actor is drawn and follows its outfit (`outfits.rs`,
   `lips::redressed`): a head that comes out of a closed helmet gets one, and head parts
-  taken off leave it (#9539) [engineering].
+  taken off leave it (#9539) [engineering]. An actor brought along by a trip is drawn anew at
+  the arrival, with a rig of its own; one that arrives in a closed helmet gets it when the
+  helmet comes off. Before that (0.10.1) its face stood still until it was drawn again
+  indoors [observed: a player's log, #9800].
 
 One log line per response: `lip: animating <path> (<tracks> tracks, <applied> applied;
 <frames> frames, <seconds> s from <start> s) speaker <who>: <shapes> shapes, <morphs>

@@ -827,8 +827,11 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   card, Windows' hardware-accelerated GPU scheduling and NVIDIA's frame generation files in
   the dlss folder beside nvforever.exe; frames are generated only while the game's window is in front.
   Latency reduction turns on with either. The HUD and menus are not generated; menus and
-  loading screens show real frames only. Best from 60 real frames a second. Not in the
+  loading screens show real frames only. Best from 60 real frames a second. DLSS chosen while
+  the game runs starts at the next start; Off and FSR 3.1 take effect at once. Not in the
   original.
+- In its place on the page while a DLSS choice waits (#9543): DLSS frame generation starts the
+  next time the game starts; no frames are generated until then.
 - Command-line switches: `--frame-generation`
 - More: docs/design/frame-generation.md, docs/design/dlss-frame-generation.md
 - Registered in `engine/nvforever/src/settings.rs`

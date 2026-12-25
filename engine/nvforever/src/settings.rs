@@ -1745,6 +1745,8 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         );
         nvf_play::settings::set_choice_labels(app, FRAME_GENERATION_KEY, |_, name| fnv_util::words::tr_str(name).to_string());
         nvf_play::settings::set_choice_unavailable(app, FRAME_GENERATION_KEY, frame_generation_unavailable);
+        // A DLSS choice made in play waits for the next start (#9543).
+        nvf_play::settings::set_note_now(app, FRAME_GENERATION_KEY, crate::frame_gen::note_now);
         add_choice_list(
             app,
             Setting { key: FRAMES_KEY, group: GROUP_GRAPHICS, label: "Generated frames", note: FRAMES_NOTE, switches: "", get: |_| false, set: |_, _| {}, slider: None },

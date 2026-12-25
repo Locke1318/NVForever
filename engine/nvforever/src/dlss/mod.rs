@@ -263,7 +263,8 @@ fn frame_generation_reason(windows: bool, availability: u8, phase: Option<&downl
 
 /// Whether the start's Frame generation choice is DLSS (`main`, from the command line and the
 /// INI as the row's own rule reads them): DLSS-G stays loaded from the start; otherwise it is
-/// unloaded before the window's swapchain is made and loaded when chosen (`frame_gen.rs`).
+/// unloaded before the window's swapchain is made, and DLSS chosen later waits for the next
+/// start (#9543, `crate::frame_gen::dlssg_wanted`).
 static FG_AT_START: AtomicBool = AtomicBool::new(false);
 
 /// `main` tells the loader the start's choice ([`FG_AT_START`]).
