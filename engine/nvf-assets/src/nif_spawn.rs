@@ -2743,7 +2743,7 @@ mod tests {
         }
         assert!(added(display_to_linear(0.0044)) > 0.025, "the transfer before");
         // The shader does the same, and not where the colour is added in linear light.
-        let shader = include_str!("nif_material.wesl");
+        let shader = include_str!("nif_material.wesl").replace("\r\n", "\n");
         assert!(shader.contains("@if(!ADD_LINEAR) if surface.emissive_rule.z > 1.5 {\n            vertex_light = pow(max(in.color.rgb, vec3(0.0)), vec3(2.2));"));
     }
 
