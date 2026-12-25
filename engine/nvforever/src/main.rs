@@ -3048,6 +3048,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             codemod_hud::publish_camera_projection,
         )
             .after(bevy::transform::TransformSystems::Propagate)
+            // Its new particles get their place's layer in the same frame.
+            .before(place_layers::tag)
             .run_if(nvf_play::codemods::host_active),
     )
     .add_systems(Update, sky::tell_grade_sources.after(sky::update_sky))
