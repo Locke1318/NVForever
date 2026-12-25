@@ -277,8 +277,10 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
 - Whether AddScriptPackage asks the package's conditions: two packages given while a
   condition of theirs probably failed never became the actor's package [observed:
   GSSettlerAmbushPackage, §4; PACK 0x00124270 given before StartCombat, 6 runs of captures
-  p55v_rule_*_9901, #9952; given after it, it did, 6 runs]. That the conditions are what
-  kept them out is [hypothesis]. Ours makes any script package the current one at once and
+  p55v_rule_*_9901, #9952; given after it, it did, 6 runs]. One with no
+  conditions, 0x0010747C, given 1 s before StartCombat did become it, 3 runs [observed:
+  `p56g_startcombat_q2_9952`, `p56i_startcombat_ranger_q2_9952`]. That the conditions are what
+  kept the others out is [hypothesis]. Ours makes any script package the current one at once and
   asks its conditions only for whether it ends or holds a fight (combat-ai.md §10.3,
   `Game::weigh_script_package`) [design: 2,015 packages are in no list, and what a failing
   one does out of combat is not known well enough to change them all].
