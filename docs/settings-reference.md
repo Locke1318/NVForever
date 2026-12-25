@@ -1725,13 +1725,15 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 
 ### `sun-shadows`: Sun shadows
 
-- On the page: The sun's shadows: Off, Performance (cheaper outdoors; moving shadows update
-  at half the frame rate) or Quality. The original casts none from the world.
-- In full: The sun's shadows, out to --shadow-distance: Off; Performance (the shadow maps
-  drawn every other frame in three cascades, the farthest every fourth, trees casting
-  shadows only near you, the first-person arms taking the world's shadows: saves frame time
-  outdoors, shadows of moving things update at half the frame rate); or Quality (four
-  cascades, the farther ones drawn less often). The original casts none from the world.
+- On the page: The sun's shadows: Off, Performance (cheaper outdoors; far moving shadows
+  update less often) or Quality. The original casts none from the world.
+- In full: The sun's shadows, out to --shadow-distance: Off; Performance (three cascades,
+  the nearest drawn every frame, the second every other frame, the farthest every fourth,
+  trees casting shadows only near you, the first-person arms taking the world's shadows:
+  saves frame time outdoors, shadows of moving things away from you update at a half or a
+  quarter of the frame rate; the nearest cascade, where you and the people near you shade
+  yourselves, is drawn every frame since #9191, `[design]`); or Quality (four cascades, the
+  farther ones drawn less often). The original casts none from the world.
   Quality by default in the game.
 - Shown as a list since the menu overhaul; an older slider number in the INI still loads as
   the nearest choice.
@@ -2966,9 +2968,10 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `weapon-inertia`: Weapon Inertia
 
-- On the page: On: in first person the arms and weapon lag behind turns and steps, bob, dip, breathe and recoil, heavier weapons more. Off: they stay still.
+- On the page: On: in first person the arms and weapon lag behind turns and steps, bob, dip, breathe and recoil, heavier weapons more. Off: they only bob with your steps.
 - Command-line switches: `--weapon-sway`, `--no-weapon-sway` (a saved `weapon-sway` is read as this row)
 - On by default (the owner, 2026-11-30, #4682 and #4940: the first-person clips stay as they are and this row bobs the arms where they leave them still; off by default from 2026-11-16).
+- Off, a two-handed weapon or raised fists still dip once a footstep and swing with the stride, as far as a pistol does from its own clips, without the row's lag, dips and weight (the owner, 2026-12-22, #9603; player-body.md §1.4a, the plain bob).
 - Registered in `engine/nvforever/src/settings.rs`
 
 ### `animation-smoothing`: Animation Smoothing

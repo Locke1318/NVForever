@@ -159,10 +159,12 @@ use crate::{space, PlaySet, PlayState, PlayWorld};
 pub(crate) mod hit_effects;
 pub mod held_grenade_probe;
 mod projectile_launch;
+mod script_weapon_stats;
 mod session_effects;
 mod turret_death;
 mod projectile_launch_probe;
 mod one111_vectors;
+mod script_armor_stats;
 #[cfg(test)]
 mod one111_vectors_tests;
 #[cfg(test)]
@@ -2881,6 +2883,23 @@ pub struct CombatSteps;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShotsLeaveSpace;
 
+/// What combat takes from the scripts' changes, in the order it takes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Taken {
+    Settings,
+    Weapons,
+    Armor,
+}
+
+/// Combat takes the scripts' changes twice a frame, so that no system reads it half
+/// changed: before the attacks and the tile menus' writers, for what the console, a load
+/// or the last frame's scripts set; and after the scripts, for this frame's menus.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TakeScriptChanges {
+    BeforeAttacks(Taken),
+    BeforeMenus(Taken),
+}
+
 pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
@@ -2940,7 +2959,15 @@ impl Plugin for CombatPlugin {
             .init_resource::<crate::dismember::Dismemberment>()
             .add_message::<crate::dismember::Dismembered>()
             .add_systems(Startup, init_combat)
+            // Before Activation, so the attacks see what the console, a load or the last
+            // frame's scripts set; after Scripts, so the Pip-Boy shows this frame's.
+            .add_systems(Update, script_weapon_stats::sync.in_set(TakeScriptChanges::BeforeAttacks(Taken::Weapons)).run_if(resource_exists::<Combat>))
+            .add_systems(Update, script_weapon_stats::sync.in_set(TakeScriptChanges::BeforeMenus(Taken::Weapons)).run_if(resource_exists::<Combat>))
             .add_systems(Update, sync_localized_dt_dr.before(PlaySet::Input).run_if(resource_exists::<Combat>))
+            // Before Activation, so the hits see what the console, a load or the last frame's
+            // scripts set; after Scripts, so the menus show this frame's.
+            .add_systems(Update, script_armor_stats::sync.in_set(TakeScriptChanges::BeforeAttacks(Taken::Armor)).run_if(resource_exists::<Combat>))
+            .add_systems(Update, script_armor_stats::sync.in_set(TakeScriptChanges::BeforeMenus(Taken::Armor)).run_if(resource_exists::<Combat>))
             .add_systems(
                 Update,
                 (track_limbs, (perk_speed, stat_speed), player_flinch, player_idle_holds_attacks, arm_sway, weapon_state, equip_sync_with_scripts, run_pace, reload_pace, weapon_sounds, fire, melee).chain().in_set(CombatSteps).run_if(in_state(PlayState::Playing)).run_if(resource_exists::<Combat>),
@@ -2962,6 +2989,11 @@ impl Plugin for CombatPlugin {
             .add_systems(Update, remote_hits.in_set(CombatSteps).after(fly).after(fly_remote).before(crate::dismember::resolve).run_if(remote_hits_land).run_if(resource_exists::<Combat>))
             .add_systems(Update, apply_codemod_projectile_impacts.in_set(CombatSteps).after(fly).before(crate::dismember::resolve).run_if(crate::coop_hold::world_steps).run_if(crate::seamless::world_runs).run_if(crate::codemods::host_active_or_standalone).run_if(resource_exists::<Combat>))
             .configure_sets(Update, CombatSteps.in_set(PlaySet::Activation))
+            .configure_sets(
+                Update,
+                (TakeScriptChanges::BeforeAttacks(Taken::Settings), TakeScriptChanges::BeforeAttacks(Taken::Weapons), TakeScriptChanges::BeforeAttacks(Taken::Armor)).chain().after(PlaySet::Physics).before(ShotsLeaveSpace).before(PlaySet::Activation),
+            )
+            .configure_sets(Update, (TakeScriptChanges::BeforeMenus(Taken::Settings), TakeScriptChanges::BeforeMenus(Taken::Weapons), TakeScriptChanges::BeforeMenus(Taken::Armor)).chain().after(PlaySet::Scripts).before(PlaySet::Ui))
             // Last in the frame's play: the marks of this frame's shots, the hit effects the
             // scripts ended (#7899).
             .add_systems(Update, (draw_marks, watch_hit_effects).after(PlaySet::Sync).run_if(resource_exists::<Combat>))
@@ -3652,7 +3684,7 @@ fn death_drops(
         }
         return;
     }
-    let chance = sim.forms.setting_f32("iDeathDropWeaponChance").unwrap_or(DEATH_DROP_CHANCE);
+    let chance = sim.world.setting_f32("iDeathDropWeaponChance").unwrap_or(DEATH_DROP_CHANCE);
     let live = rt.game.tweaks.npcs_drop_live_grenades;
     for (actor, item) in died {
         if live && is_grenade(&c.forms, item) && sim.world.remove_item(actor, item, 1).is_ok() {
