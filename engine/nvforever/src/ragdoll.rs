@@ -163,6 +163,11 @@ pub struct Ragdolls {
     pub falling: HashSet<u32>,
     /// The dead a script moved, and where to, until [`move_bodies`] has taken them there.
     pub(crate) moved: Vec<(u32, [f32; 3])>,
+    /// Those [`move_bodies`] took along this frame: [`start`] leaves them until the next,
+    /// when one put in a place that is not drawn is known to be hidden. Built here for that
+    /// one frame, it would lie at the other place's coordinates in this one, and lose its
+    /// pose when found hidden ([`pose`]).
+    just_moved: HashSet<u32>,
     pub started: usize,
     pub restored: usize,
     pub rested: usize,
@@ -648,11 +653,12 @@ fn start(
 ) {
     let global = |entity| visual_base.as_deref().and_then(|poses| poses.get(entity))
         .or_else(|| globals.get(entity).ok());
+    let just_moved = std::mem::take(&mut ragdolls.just_moved);
     for (any, mut c, mut dying, limbs, vis, lo, mut t) in &mut corpses {
         // Placed actors only: the player's body (`death_cam.rs`) has no death pose here.
         let actor = any.0.is_some();
         let rig = rig_of(any);
-        if c.live || !vis.get() {
+        if c.live || !vis.get() || just_moved.contains(&rig.reference) {
             continue;
         }
         // Set aside in another place (`pose`): built again only once the player is back
@@ -937,6 +943,7 @@ pub(crate) fn move_bodies(residents: Option<ResMut<crate::residents::Residents>>
         ragdolls.rest.insert(id, pose);
         // Awake, not held in the pose it lay in somewhere else.
         ragdolls.falling.insert(id);
+        ragdolls.just_moved.insert(id);
         for (rig, mut c) in &mut corpses {
             if rig_of(rig).reference == id {
                 (c.live, c.settled, c.lifts, c.place) = (false, false, 0, None);
@@ -1642,14 +1649,20 @@ mod tests {
     fn a_body_a_script_moves_goes_there_and_falls_again() {
         use bevy::ecs::system::RunSystemOnce;
         // #6119: the roach the gecko had killed stayed where it died when moved.
-        let to = [300.0, -200.0, 50.0];
+        let to = [300.0, 200.0, 50.0];
         let at = |w: &World| w.resource::<PhysState>().world.ragdoll_center(KILLED).unwrap();
         let (mut world, e) = killed(false, false, false);
         run_start(&mut world);
         world.resource_mut::<PhysState>().world.set_ragdoll_at_rest(KILLED);
         world.resource_mut::<Ragdolls>().moved.push((KILLED, to));
         world.run_system_once(move_bodies).unwrap();
-        assert!(!world.get::<Corpse>(e).unwrap().live);
+        run_start(&mut world);
+        assert!(!world.get::<Corpse>(e).unwrap().live, "not before it is known whether it is drawn there");
+        // Hidden at the new place (one not drawn): not built, its pose kept.
+        world.entity_mut(e).insert(InheritedVisibility::HIDDEN);
+        run_start(&mut world);
+        assert!(!world.get::<Corpse>(e).unwrap().live && world.resource::<Ragdolls>().rest.contains_key(&KILLED));
+        world.entity_mut(e).insert(InheritedVisibility::VISIBLE);
         run_start(&mut world);
         assert!(world.get::<Corpse>(e).unwrap().live);
         let p = at(&world);
