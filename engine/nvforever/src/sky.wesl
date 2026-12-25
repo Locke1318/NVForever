@@ -391,7 +391,13 @@ fn night_star_factor(instance_index: u32, world_position: vec3<f32>, added: vec3
 // water's own surface is drawn over it. Only that fog is linear (underwater.rs; a weather's
 // and a cell's are packed as atmospheric, fog.rs `falloff`), so above water this returns
 // `colour` itself. `added`: the part adds its colour to what is behind it, so it only fades.
+// The cloud layers (params.w 1) take none of it: with the eye at Lake Mead's surface the
+// original draws them at their full brightness over a sky that is the water's colour alone
+// [observed]; the surface over them veils them (water.wesl `seen_from_below`).
 fn under_water(colour: vec4<f32>, world_position: vec3<f32>, added: bool) -> vec4<f32> {
+    if sky.params.w > 0.5 && sky.params.w < 1.5 {
+        return colour;
+    }
     @if(DISTANCE_FOG) if fog.mode == FOG_MODE_LINEAR {
         let away = distance(world_position, view.world_position.xyz);
         let share = clamp((away - fog.be.x) / max(fog.be.y - fog.be.x, 1.0), 0.0, 1.0) * fog.base_color.a;
