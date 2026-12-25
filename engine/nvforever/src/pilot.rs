@@ -505,7 +505,7 @@ impl Chain {
     fn load(chain: &std::path::Path, expect: Option<&std::path::Path>) -> Result<Chain, String> {
         let text = std::fs::read_to_string(chain).map_err(|e| e.to_string())?;
         let raw: Json = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let input: runner::Input = serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
+        let input: runner::Input = runner::parse_input_value(&raw).map_err(|e| e.to_string())?;
         if input.format != runner::ACTIONS_FORMAT {
             return Err(format!("format {:?}, want {:?}", input.format, runner::ACTIONS_FORMAT));
         }
@@ -534,7 +534,7 @@ fn remap_chain(p: &mut Pilot, order: &[String]) {
         return;
     }
     let raw = remap_json(&p.chain_raw, &map);
-    match serde_json::from_value::<runner::Input>(raw.clone()) {
+    match runner::parse_input_value(&raw) {
         Ok(input) => {
             p.actions = input.actions;
             p.given = raw["given"].as_array().cloned().unwrap_or_default();
@@ -2897,7 +2897,7 @@ mod talk_lookahead_tests {
         let mut p = Pilot::new(Vec::new(), None, true);
         let trigger = json!({"op": "trigger_enter", "trigger": "0x800"});
         p.actions = std::iter::once(&trigger).chain(steps)
-            .map(|action| serde_json::from_value(action.clone()).unwrap()).collect();
+            .map(|action| runner::parse_action_value(action).unwrap()).collect();
         let script = nvf_play::script::fixtures::over_plugins(&[]);
         next_answers_talk(&p, &script.rt.as_ref().unwrap().game)
     }
