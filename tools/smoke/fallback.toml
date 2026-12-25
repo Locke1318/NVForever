@@ -105,6 +105,10 @@ dir = "crates/fnv-codemod"
 baseline = ["codemod-hello"]
 
 [[crate]]
+dir = "crates/fnv-codemod-wit"
+baseline = ["codemod-hello"]
+
+[[crate]]
 dir = "crates/fnv-collide"
 baseline = ["nav-walks", "shoot-bottles"]
 

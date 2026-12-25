@@ -1444,6 +1444,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bytes",
+ "fnv-codemod-wit",
  "fnv-esm",
  "fnv-extender",
  "fnv-game",
@@ -1474,6 +1475,13 @@ dependencies = [
  "wasmtime",
  "wasmtime-wasi",
  "wat",
+]
+
+[[package]]
+name = "fnv-codemod-wit"
+version = "0.10.1"
+dependencies = [
+ "wasmtime",
 ]
 
 [[package]]
