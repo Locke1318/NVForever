@@ -354,16 +354,22 @@ Silver Rush scene (p55w_silver_rush_viewb_9901, viewc_9901) the customer had not
 player before his fight, had no target in it, and nobody joined [observed]. Whether the
 allies themselves detect the player does not count [observed: the cloaked runs].
 
-**Known difference: the target comes at once in ours** (#9952). StartCombat puts the player
+**Known difference: the target comes at once in ours** (#10064). StartCombat puts the player
 on the actor's target list in the same call, so only detection is left to wait for. In the
-original the player became the target 0.1 to 0.3 s after the order in some runs and 4.3 to
-4.5 s after it in others, so ours can have allies join about 4 s too soon there. In the runs
-where it was recorded, bar one in which the player hit the actor, GetCurrentAIProcedure
-read 17 just before a slow start, and 0 or 10 before a fast one [observed]. 17 is DONE, the
-actor's package finished ([packages.md](../spec-notes/packages.md) §4, the table of
-procedure codes); why that would delay a fight is not known, and which of those actors were
-seated was not noted. Not built until it is: observer check
-9952-startcombat-target-delay.
+original IsInCombat is true at once (0.03 to 0.05 s), but the target waits until the actor
+is on its feet [observed: captures `p56i_startcombat_ranger_*_9952` and
+`p56i_startcombat_settler_*_9952`, 25 runs, tools/capture/jobs/make_observer_o56_jobs.py]:
+
+| The actor at the order | Runs | Its target, seconds after the order |
+|---|---|---|
+| standing or walking, whatever its package (Travel finished or on its way, Sandbox, Guard) | 15 | 0.12 to 0.14 |
+| seated, on a Travel, finished or not | 7 | 4.41 to 4.43, 0.02 after GetSitting reads 0 |
+| seated in a Sandbox | 3 | 3.40 to 3.44, 0.02 after GetSitting reads 0 |
+
+The weapon is out about 1.4 s after the target. The actor had not detected the player when the
+target came, in any run. GetCurrentAIProcedure makes no difference: 17 (DONE) before the order
+was fast standing and slow seated. Why a Sandbox seat is left a second sooner is not known. So
+ours can have the allies of a seated actor join about 4 s too soon.
 
 In ours:
 
@@ -389,8 +395,10 @@ In ours:
   fight was over within about 0.1 s (6 of 6 runs without a hit) [observed: p55v_rule_*_9901].
   That its conditions make the difference is [hypothesis]; one of them is function 289,
   IsInCombat [observed: PACK 0x00124270, #9901; the number: schemas/script/functions.json]. One without
-  conditions ends the fight in either order; seen only for the package given after it
-  (0x0010747C, 2 runs) [hypothesis for before]. Hit by the player, he stays in it and his allies help him; his script's
+  conditions (0x0010747C) ends the fight in ours in either order. In the original it did given
+  after StartCombat (2 runs) and did not given 1 s before it: it was the actor's package, the
+  target came at 0.03 s, and he was still in combat 8.4 s on, his target gone from 6.3 s
+  (3 runs) [observed: `p56g_startcombat_q2_9952`, `p56i_startcombat_ranger_q2_9952`; #10064]. Hit by the player, he stays in it and his allies help him; his script's
   OnHit (SCPT 0x0012424C) sets the Van Graffs against the player besides.
 - **The player's companions** stand for the player here: the actor is after them by its
   order alone, so its allies do not take a companion for its attacker, unless the companion
