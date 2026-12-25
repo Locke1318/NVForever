@@ -1927,6 +1927,16 @@ impl MenuModel {
         add_icons: bool,
         mut resolve: impl FnMut(FormId) -> Option<fnv_game::ui_ysi::YsiItemDisplay>,
     ) {
+        self.apply_ysi_options_dyn(sort_by_tag, add_icons, &mut resolve);
+    }
+
+    #[inline(never)]
+    fn apply_ysi_options_dyn(
+        &mut self,
+        sort_by_tag: bool,
+        add_icons: bool,
+        resolve: &mut dyn FnMut(FormId) -> Option<fnv_game::ui_ysi::YsiItemDisplay>,
+    ) {
         self.ysi_icons = add_icons;
         let has_ysi_cats = self.mode == Mode::Inventory && !self.ysi_categories.categories.is_empty();
         let columns = self.columns();
