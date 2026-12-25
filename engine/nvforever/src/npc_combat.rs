@@ -3006,6 +3006,13 @@ pub(crate) fn fight(
                         want_post = Some(Post { at, kind: PostKind::Shift, run: true });
                     }
                 }
+                // At its flank place with something between it and its target, it leaves the
+                // place and closes in (#9968).
+                let flank = g.awareness.tactics.posts.get(&me).copied().filter(|p| p.kind == PostKind::Flank);
+                if want_post.is_none() && flank.is_some_and(|p| tactics::blind_flank(p.at, feet, sees, || crate::detection::clear_sight(phys.as_deref_mut(), eyes, tchest))) {
+                    t.post_dropped(clock);
+                    info!("npc combat: {name} leaves its flank place: {target_name} is behind something from there ({away:.0} units away)");
+                }
                 // Flank places for a group's gunmen not in cover.
                 // Out of reach it closes in straight, not round to a flank (§16).
                 if want_post.is_none() && !stands && mates.len() >= 2 && range_hold != Some(RangeHold::Far) && !barred(t, PostKind::Flank) {

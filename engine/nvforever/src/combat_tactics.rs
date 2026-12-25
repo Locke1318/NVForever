@@ -388,6 +388,13 @@ pub fn flank_place(target: [f32; 3], group: &[[f32; 3]], index: usize, radius: f
     group.first().map(|lead| flank_point(target, *lead, radius, flank_turn(index)))
 }
 
+/// Whether a fighter at `feet` leaves its flank place `at`: it is there, does not see its
+/// target, and no line of sight leads to it (`clear`, asked only then). Not merely unseen:
+/// a creature faces the way it goes, and sees its target once it has turned to it.
+pub fn blind_flank(at: [f32; 3], feet: [f32; 3], sees: bool, clear: impl FnOnce() -> bool) -> bool {
+    !sees && flat(at, feet) < AT_POST && !clear()
+}
+
 /// Whether `other` stands in the line of fire from `from` to `to` (within `width` of the
 /// segment, between the two ends with a body's room at each, horizontally; and within
 /// 96 units of the line's height there).
@@ -1200,6 +1207,16 @@ mod tests {
         let bearing = group.map(|p| p[1].atan2(p[0]).to_degrees().round());
         assert_eq!(bearing, [0.0, 35.0, -35.0]);
         assert_eq!(flank_place(t, &[], 0, 900.0), None);
+    }
+
+    #[test]
+    fn a_flank_place_with_no_view_of_the_target_is_left() {
+        let (at, there, on_its_way) = ([500.0, 0.0, 0.0], [490.0, 10.0, -150.0], [300.0, 0.0, 0.0]);
+        assert!(blind_flank(at, there, false, || false));
+        // Turned away from its target but with a clear line, seeing it, or still walking.
+        assert!(!blind_flank(at, there, false, || true));
+        assert!(!blind_flank(at, there, true, || false));
+        assert!(!blind_flank(at, on_its_way, false, || false));
     }
 
     #[test]
