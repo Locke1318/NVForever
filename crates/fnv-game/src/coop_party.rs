@@ -221,6 +221,23 @@ pub struct HostTalk {
     pub speaker: FormId,
 }
 
+/// The host's list a chain of the guest's own lines started from ([`GuestTalk::home`]), and
+/// what the guest's own game said of its own lines then: the exchange may change that
+/// ([`Game::party_home_now`]).
+#[derive(Debug, Clone)]
+struct Home {
+    choices: Vec<Choice>,
+    /// Whether it is the topic list.
+    topic_list: bool,
+    /// The list is one the guest's own lines belong in: the topic list, or the choices of
+    /// the greeting that offers them (not the Yes and No of a quest's line).
+    services: bool,
+    /// The guest's own lines its own game offered.
+    offered: BTreeSet<FormId>,
+    /// Those of `choices` its own game could have said.
+    sayable: BTreeSet<FormId>,
+}
+
 /// A guest's side of a conversation the host runs.
 #[derive(Debug, Clone, Default)]
 pub struct GuestTalk {
@@ -235,7 +252,7 @@ pub struct GuestTalk {
     /// The host's list (and whether it is the topic list) a chain of this game's own lines
     /// started from: a cashier's line that asks for an amount offers the amounts, and once a line with
     /// no choices of its own is over the host's list is back (#9070).
-    home: Option<(Vec<Choice>, bool)>,
+    home: Option<Home>,
     /// The choices a pick took off the screen while the host answers: put back when the host
     /// refuses the pick.
     held: Option<Vec<Choice>>,
@@ -604,6 +621,43 @@ impl Game<'_> {
         let at = c.choices.iter().rposition(|ch| ch.goodbye || Some(ch.topic) == goodbye).unwrap_or(c.choices.len());
         let extra: Vec<Choice> = extra.into_iter().filter(|e| !have.contains(&e.info) && !have.contains(&e.topic)).collect();
         c.choices.splice(at..at, extra);
+    }
+
+    /// The guest's own lines `actor` offers it by its own game, and those of `choices` it
+    /// could say ([`Home`]).
+    fn party_own_lines(&mut self, actor: FormId, choices: &[Choice]) -> (Vec<Choice>, BTreeSet<FormId>) {
+        let lines = self.guest_lines().clone();
+        let offered = self.party_default_choices(actor).into_iter().filter(|c| lines.contains(&c.info)).collect();
+        let sayable = choices.iter().map(|c| c.info).filter(|i| lines.contains(i)).collect::<Vec<_>>();
+        let sayable = sayable.into_iter().filter(|&i| self.can_say(actor, Some(FormId::PLAYER_REF), i)).collect();
+        (offered, sayable)
+    }
+
+    /// The host's list as it is kept while the guest's own line `picked` from it runs.
+    fn party_home(&mut self, actor: FormId, choices: Vec<Choice>, topic_list: bool, picked: FormId) -> Home {
+        let (offered, sayable) = self.party_own_lines(actor, &choices);
+        let offered: BTreeSet<FormId> = offered.iter().map(|c| c.info).collect();
+        Home { choices, topic_list, services: topic_list || offered.contains(&picked), offered, sayable }
+    }
+
+    /// The host's list back after the guest's own lines, with those lines as the guest's
+    /// items are now: a cashier that sold the guest its first chips offers to change them
+    /// back, and no longer does once they are gone (#9070). Only what changed since the list
+    /// was kept is changed: the guest's own game may never have agreed with the host's on a
+    /// line (its quests stand elsewhere), and the host's word stands there, as on its own
+    /// lines. A new line goes before the way out, as in [`Game::party_add_services`].
+    fn party_home_now(&mut self, actor: FormId, home: Home) -> (Vec<Choice>, bool) {
+        let Home { mut choices, topic_list, services, offered, sayable } = home;
+        let (offered_now, sayable_now) = self.party_own_lines(actor, &choices);
+        choices.retain(|c| !sayable.contains(&c.info) || sayable_now.contains(&c.info));
+        if services {
+            let goodbye = self.data.goodbye;
+            let have: BTreeSet<FormId> = choices.iter().flat_map(|c| [c.info, c.topic]).collect();
+            let at = choices.iter().rposition(|c| c.goodbye || Some(c.topic) == goodbye).unwrap_or(choices.len());
+            let new: Vec<Choice> = offered_now.into_iter().filter(|c| !offered.contains(&c.info) && !have.contains(&c.info) && !have.contains(&c.topic)).collect();
+            choices.splice(at..at, new);
+        }
+        (choices, topic_list)
     }
 
     /// Whether `actor` could be talked to but has no line for the player: not away, dead or
@@ -1456,7 +1510,8 @@ impl Game<'_> {
     /// #9275) ends it, leaving any menu it opened up. After any other come the line's own
     /// choices (TCLT) that a guest may pick ([`Game::guest_choices`]), as a player alone is
     /// offered them ([`Game::build_choices`]); a line with none (a trade, a payout) brings the
-    /// host's list back. Before, the list the line was picked from always came back, so a
+    /// host's list back, this game's own lines in it as its items are now
+    /// ([`Game::party_home_now`]). Before, the list the line was picked from always came back, so a
     /// cashier's turn-in line (INFO 0x00145C75) never reached the payout lines that follow
     /// it (0x00145C6C), and a guest could neither buy nor cash in chips (#9070) [observed:
     /// report R-637RJRDR, the host's log: its own turn-in pick was followed by a payout
@@ -1515,7 +1570,10 @@ impl Game<'_> {
         };
         let (choices, topic_list) = if own.is_empty() {
             let home = self.party.guest.as_mut().and_then(|t| t.home.take());
-            home.unwrap_or_else(|| (back, self.dialogue.as_ref().is_some_and(|c| c.topic_list)))
+            match home {
+                Some(home) => self.party_home_now(actor, home),
+                None => (back, self.dialogue.as_ref().is_some_and(|c| c.topic_list)),
+            }
         } else {
             self.emit(EventKind::ChoicesOffered { actor, choices: own.clone() });
             (own, false)
@@ -1559,10 +1617,12 @@ impl Game<'_> {
         // run a doctor's service on its own player (#9275).
         if self.guest_lines().contains(&choice.info) {
             let topic_list = self.dialogue.as_ref().is_some_and(|c| c.topic_list);
+            // The host's list, kept until the chain of this game's own lines is over.
+            let first = self.party.guest.as_ref().is_some_and(|t| t.home.is_none());
+            let home = first.then(|| self.party_home(actor, all.clone(), topic_list, choice.info));
             if let Some(t) = self.party.guest.as_mut() {
-                // The host's list, kept until the chain of this game's own lines is over.
-                if t.home.is_none() {
-                    t.home = Some((all.clone(), topic_list));
+                if home.is_some() {
+                    t.home = home;
                 }
                 t.local = Some(all);
             }
