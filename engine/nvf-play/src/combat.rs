@@ -164,6 +164,7 @@ mod session_effects;
 mod turret_death;
 mod projectile_launch_probe;
 mod one111_vectors;
+mod script_armor_stats;
 #[cfg(test)]
 mod one111_vectors_tests;
 #[cfg(test)]
@@ -2963,6 +2964,10 @@ impl Plugin for CombatPlugin {
             .add_systems(Update, script_weapon_stats::sync.in_set(TakeScriptChanges::BeforeAttacks(Taken::Weapons)).run_if(resource_exists::<Combat>))
             .add_systems(Update, script_weapon_stats::sync.in_set(TakeScriptChanges::BeforeMenus(Taken::Weapons)).run_if(resource_exists::<Combat>))
             .add_systems(Update, sync_localized_dt_dr.before(PlaySet::Input).run_if(resource_exists::<Combat>))
+            // Before Activation, so the hits see what the console, a load or the last frame's
+            // scripts set; after Scripts, so the menus show this frame's.
+            .add_systems(Update, script_armor_stats::sync.in_set(TakeScriptChanges::BeforeAttacks(Taken::Armor)).run_if(resource_exists::<Combat>))
+            .add_systems(Update, script_armor_stats::sync.in_set(TakeScriptChanges::BeforeMenus(Taken::Armor)).run_if(resource_exists::<Combat>))
             .add_systems(
                 Update,
                 (track_limbs, (perk_speed, stat_speed), player_flinch, player_idle_holds_attacks, arm_sway, weapon_state, equip_sync_with_scripts, run_pace, reload_pace, weapon_sounds, fire, melee).chain().in_set(CombatSteps).run_if(in_state(PlayState::Playing)).run_if(resource_exists::<Combat>),
