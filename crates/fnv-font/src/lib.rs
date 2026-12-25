@@ -460,16 +460,16 @@ fn word_runs(word: &str, wrap: bool) -> impl Iterator<Item = &str> {
 }
 
 /// The engine provides the live CJK gate and the runtime metrics (of every outline glyph,
-/// [`Font::outline_char`]). Standalone layout
+/// [`Font::outline_char`], bold or not: [`Font::bold_outlines`]). Standalone layout
 /// keeps legacy wrapping and measures unsupported characters as a question mark.
 struct CjkProvider {
     enabled: fn() -> bool,
-    metrics: fn(char, f32) -> Option<Glyph>,
+    metrics: fn(char, f32, bool) -> Option<Glyph>,
 }
 
 static CJK_PROVIDER: std::sync::OnceLock<CjkProvider> = std::sync::OnceLock::new();
 
-pub fn set_cjk_provider(enabled: fn() -> bool, metrics: fn(char, f32) -> Option<Glyph>) {
+pub fn set_cjk_provider(enabled: fn() -> bool, metrics: fn(char, f32, bool) -> Option<Glyph>) {
     let _ = CJK_PROVIDER.set(CjkProvider { enabled, metrics });
 }
 
@@ -555,7 +555,29 @@ impl Font {
     /// ([`Font::outline_char`]); `None` when they have none either.
     pub fn outline_glyph(&self, c: char) -> Option<Glyph> {
         let c = self.outline_char(c)?;
-        (CJK_PROVIDER.get()?.metrics)(c, self.size)
+        (CJK_PROVIDER.get()?.metrics)(c, self.size, self.bold_outlines()).map(|g| self.outline_place(c, g))
+    }
+
+    /// Whether the outline letters beside this face's are drawn bold: its pictures lap over
+    /// the next letter's place by a fifth of the line or more, as only the two heavy faces' do
+    /// (font 7: 10 of 36, font 8: 14 of 52; the others 0 to 4) [observed: the nine fonts'
+    /// tables; design: fonts.md §2.3].
+    pub fn bold_outlines(&self) -> bool {
+        !self.texture.is_empty() && -self.glyph(b'H').after >= self.size / 5.0
+    }
+
+    /// The outline glyph `g` of `c` where this face's own letters stand in their places. The
+    /// game's pictures hold a margin for the glow and lap over the next place, so their ink
+    /// starts later than an outline's; the picture of 'H' has its middle at the letter's, so
+    /// the outline goes along by as much as that is off the middle of the place. As wide as
+    /// before. CJK stays where it is.
+    pub fn outline_place(&self, c: char, g: Glyph) -> Glyph {
+        let h = self.glyph(b'H');
+        if is_cjk_text(c) || self.texture.is_empty() || !h.drawn() {
+            return g;
+        }
+        let along = (h.before - h.after) / 2.0;
+        Glyph { before: g.before + along, after: g.after - along, ..g }
     }
 
     /// Whether ASCII capitals `A..=Z` have pictures while lowercase `a..=z` are all empty

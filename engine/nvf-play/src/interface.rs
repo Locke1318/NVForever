@@ -1534,7 +1534,7 @@ pub(crate) fn needs_outline_line(face: &Face, line: &Line) -> bool {
 }
 
 fn outline(face: &Face, placed: &fnv_font::Placed) -> Option<(crate::cjk_font::GlyphKey, std::sync::Arc<crate::cjk_font::Raster>)> {
-    crate::cjk_font::lookup(face.font.placed_outline(placed)?, face.font.size)
+    crate::cjk_font::lookup(face.font.placed_outline(placed)?, face.font.size, face.font.bold_outlines())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1594,7 +1594,8 @@ fn draw_marked(
         let mut native = placed;
         if let Some((key, glyph)) = outline(face, &placed) {
             flush(p, &mut run, start);
-            set_cjk_glyph(p, key, glyph, x + shift + placed.x, base, 1.0, color, mark.clone(), halo);
+            let place = face.font.outline_place(placed.ch, glyph.metrics);
+            set_cjk_glyph(p, key, glyph, place, x + shift + placed.x, base, 1.0, color, mark.clone(), halo);
             continue;
         }
         if face.font.needs_cjk_fallback(placed.ch) {
@@ -1698,7 +1699,8 @@ fn set_bitmap_glyph(
     halo: Option<Entity>,
 ) {
     if let Some((key, glyph)) = outline(face, placed) {
-        set_cjk_glyph(p, key, glyph, x, base, scale, color, mark, halo);
+        let place = face.font.outline_place(placed.ch, glyph.metrics);
+        set_cjk_glyph(p, key, glyph, place, x, base, scale, color, mark, halo);
         return;
     }
     let Some((image, size)) = &face.image else {
@@ -1739,6 +1741,7 @@ fn set_cjk_glyph(
     p: &mut ChildSpawnerCommands,
     key: crate::cjk_font::GlyphKey,
     raster: std::sync::Arc<crate::cjk_font::Raster>,
+    g: fnv_font::Glyph,
     x: f32,
     base: f32,
     scale: f32,
@@ -1746,7 +1749,6 @@ fn set_cjk_glyph(
     mark: impl Bundle,
     halo: Option<Entity>,
 ) {
-    let g = raster.metrics;
     if !g.drawn() {
         return;
     }
