@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the jobs of observer batch o56 (2026-12-25): the water and sky pictures of
 observer checks 1787, 2915 and 2916, the StartCombat trials of #9952 (its rule is in
-docs/design/combat-ai.md section 10.3) and the Orris runs of check 8343. The pictures and
+docs/design/combat-ai.md section 10.3) and the Orris runs of #8343. The pictures and
 readings stay private.
 
   python tools/capture/jobs/make_observer_o56_jobs.py OUT_FOLDER
@@ -248,7 +248,7 @@ def startcombat():
 
 
 def orris():
-    """Check 8343: Orris at the ambush."""
+    """#8343: Orris at the ambush."""
     O=[TT("rOrr",0x115C60)]
     def smp(tag,far):
         L=O+[TT("rPkA",0x118AAD),TT("rPkB",0x118AB2),"float fHr = GameHour","float fIa = rOrr.GetIsCurrentPackage rPkA","float fIb = rOrr.GetIsCurrentPackage rPkB","ref rPk = rOrr.GetCurrentPackage","float fPr = rOrr.GetCurrentAIProcedure","float fPt = rOrr.GetCurrentAIPackage","float fTa = rOrr.IsTalking",
