@@ -17,7 +17,9 @@
 //!   of its name ([`EXPRESSIONS`], lipsync.md §5.2) [engine choice].
 //! - **When.** `nvf_play::voice` says which response each speaker is saying and when its
 //!   sound started (also with `--no-voice`); the frame for the moment `t` after that is
-//!   `t × 30 − start frame`, the two frames around it mixed. The frames a file has
+//!   `t × 30 − start frame`, the two frames around it mixed. On Linux `t` counts from
+//!   70 ms later, as its larger output buffer has the voice heard (`AudioOut::added_delay`,
+//!   #8618) [design]. The frames a file has
 //!   before the sound starts are not shown [hypothesis]. When the line ends or is cut
 //!   the face eases back to rest over [`EASE_SECONDS`] [engine choice].
 //! - **Between lines and while talking** ([`IdleFace`], lipsync.md §5.3, a design):
@@ -963,10 +965,16 @@ fn drive(
     camera: Query<&GlobalTransform, crate::fly::WorldCamera>,
     p2c: Option<Res<nvf_play::codemod_p2c::Phase2cBridge>>,
     talk: Option<Res<crate::dialogue_look::Looks>>,
+    out: Option<Res<nvf_play::audio_out::AudioOut>>,
 ) {
     let st = &mut *state;
     let Some(world) = world else { return };
+    // Linux's larger output buffer: the voice is heard this much later, so the mouth
+    // follows by as much (0 elsewhere; #8618).
+    let behind = out.map_or(0.0, |o| o.added_delay().as_secs_f64());
     let now = real.elapsed_secs_f64();
+    // The moment of the voice being heard now: a line's start, its emotion and its end.
+    let heard = now - behind;
     let clock = game.elapsed_secs_f64();
     if let Some(w) = st.hold {
         // Test aid: every rig holds the weights, nothing else moves the faces.
@@ -1057,7 +1065,7 @@ fn drive(
             *st.emotions.entry(slot_name(s)).or_default() += 1;
         }
         let emotion_from = match (&before, shown) {
-            (Some(b), Some((s, _))) if b.emotion.is_some_and(|(bs, _)| bs == s) => b.emotion_share(now),
+            (Some(b), Some((s, _))) if b.emotion.is_some_and(|(bs, _)| bs == s) => b.emotion_share(heard),
             _ => 0.0,
         };
         info!(
@@ -1104,7 +1112,7 @@ fn drive(
                 info!("lip: cut {} {:.2} s into its {:.2} s (the response was skipped or its speaker interrupted)", sp.path, sp.position(now), sp.ends_at - sp.started_at - sp.held_secs);
             }
         }
-        if sp.released_at.is_some() && sp.ease(now) <= 0.0 {
+        if sp.released_at.is_some() && sp.ease(heard) <= 0.0 {
             over.push(*speaker);
         }
     }
@@ -1169,16 +1177,16 @@ fn drive(
             w = h;
             face.turn = head_turn(&h);
         } else if let Some(sp) = st.speaking.get(&FormId(reference)) {
-            speech = sp.ease(now);
+            speech = sp.ease(heard);
             if sp.blinks {
                 lid_share = 1.0 - speech;
             }
-            let lip = weights_at(&sp.lip, sp.position(now), speech);
+            let lip = weights_at(&sp.lip, sp.position(heard), speech);
             w[..CHANNELS].copy_from_slice(&lip);
             face.turn = head_turn(&lip);
             w[HEAD_PITCH..=HEAD_YAW].fill(0.0);
             if let Some((s, full)) = sp.emotion.filter(|_| !st.emotions_off) {
-                taken = sp.emotion_share(now);
+                taken = sp.emotion_share(heard);
                 w[s] += full * taken;
             }
         } else if let Some(jaw) = p2c.as_deref().and_then(|b| b.jaw_open(reference)) {

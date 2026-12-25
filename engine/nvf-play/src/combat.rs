@@ -735,6 +735,10 @@ pub struct ImpactFx {
     /// shot's impact no louder than its shot, and a blow's at its IPCT's level alone
     /// (#7418, #7364).
     pub shot: Option<SoundLevel>,
+    /// The bone of a stump it bleeds from (a node entity of the actor, nvforever
+    /// `dismember`): its emitters ride on it (nvforever `shot_fx`, #9455); `None`: it
+    /// stays at `point`.
+    pub stump: Option<Entity>,
 }
 
 /// An explosion went off: its EXPL and where.
@@ -761,9 +765,12 @@ pub struct ExplosionFx {
     /// (`nvforever::coop::replication::blasts_in`): not sent on again.
     pub remote: bool,
     /// A body part's own blast as it is blown apart or severed (its BPTD's explodable or
-    /// severable explosion, nvforever `dismember`), not a weapon's or a mine's: it shakes
-    /// the view only with the Gore Shake setting on (`crate::shake`).
+    /// severable explosion, nvforever `dismember`), not a weapon's or a mine's, whatever
+    /// set it off (`CombatForms::body_part_blast`): it shakes the view only with the Gore
+    /// Shake setting on, and only close by (`crate::shake`).
     pub gore: bool,
+    /// The bone of the stump it went off on, as [`ImpactFx::stump`].
+    pub stump: Option<Entity>,
 }
 
 /// How an explosion is drawn (`nvforever::shot_fx`).
@@ -4238,7 +4245,7 @@ pub fn world_blood(hit: &ImpactFx, blood: FormId, roll: f32, chance: f32, mut su
     let along = vec::normalize(hit.dir);
     let lines = [along, [0.0, 0.0, -1.0]];
     let (point, normal, dir) = lines.into_iter().filter(|d| vec::len(*d) > 0.5).find_map(|d| surface(hit.point, d, WORLD_BLOOD_REACH).map(|(p, n)| (p, n, d)))?;
-    Some(ImpactFx { impact: blood, shooter: FormId(0), point, normal, dir, actor: None, no_spray: true, no_decal: false, splatter: true, shot: None })
+    Some(ImpactFx { impact: blood, shooter: FormId(0), point, normal, dir, actor: None, no_spray: true, no_decal: false, splatter: true, shot: None, stump: None })
 }
 
 /// Whether a projectile of `damage` (the weapon's per projectile, before armour) does not
@@ -6252,7 +6259,7 @@ fn remote_impacts(
         return;
     };
     for r in remote.read().copied() {
-        let fx = ImpactFx { impact: r.impact, shooter: FormId(0), point: r.point, normal: r.normal, dir: vec::scale(r.normal, -1.0), actor: r.actor, no_spray: r.no_spray, no_decal: r.no_decal, splatter: false, shot: None };
+        let fx = ImpactFx { impact: r.impact, shooter: FormId(0), point: r.point, normal: r.normal, dir: vec::scale(r.normal, -1.0), actor: r.actor, no_spray: r.no_spray, no_decal: r.no_decal, splatter: false, shot: None, stump: None };
         show_impact(s, script.as_deref(), &sim, fx, &mut sounds, &mut impacts);
         let material = remote_impact_material(s, script.as_deref(), &sim, r.impact, r.actor);
         picked.write(crate::world_sounds::log_impact(s, r.actor, r.actor.is_some(), None, material, Some(r.impact)));
@@ -7309,7 +7316,7 @@ fn melee(
                     Some(impact) => {
                         stats.melee_impacts += 1;
                         debug!("combat: melee impact {impact} ({material}) at ({:.0}, {:.0}, {:.0})", h.point[0], h.point[1], h.point[2]);
-                        let fx = ImpactFx { impact, shooter: FormId::PLAYER_REF, point: h.point, normal: h.normal, dir, actor: actor.map(|a| a as u32), no_spray: false, no_decal: false, splatter: false, shot: None };
+                        let fx = ImpactFx { impact, shooter: FormId::PLAYER_REF, point: h.point, normal: h.normal, dir, actor: actor.map(|a| a as u32), no_spray: false, no_decal: false, splatter: false, shot: None, stump: None };
                         stats.share_impact(fx, false);
                         show_impact(s, script.as_deref(), &sim, fx, &mut sounds, &mut impacts);
                     }
@@ -7990,7 +7997,7 @@ fn actor_attacks(
             };
             if let (Some(impact), _) = picked {
                 stats.melee_impacts += 1;
-                let fx = ImpactFx { impact, shooter: b.attacker, point: b.point, normal: vec::scale(b.dir, -1.0), dir: b.dir, actor: Some(b.target.0), no_spray: false, no_decal: false, splatter: false, shot: None };
+                let fx = ImpactFx { impact, shooter: b.attacker, point: b.point, normal: vec::scale(b.dir, -1.0), dir: b.dir, actor: Some(b.target.0), no_spray: false, no_decal: false, splatter: false, shot: None, stump: None };
                 stats.share_impact(fx, false);
                 show_impact(s, script.as_deref(), &sim, fx, &mut sounds, &mut impacts);
             }
@@ -8190,7 +8197,7 @@ fn fly_remote(
             picked.write(crate::world_sounds::log_impact(s, h.actor.map(|a| a as u32), h.actor.is_some(), h.material, material, impact));
             let Some(impact) = impact else { continue };
             let actor = h.actor.map(actor_ref);
-            show_impact(s, script.as_deref(), &sim, ImpactFx { impact, shooter: FormId(0), point: h.point, normal: h.normal, dir: h.dir, actor, no_spray: false, no_decal: false, splatter: false, shot: None }, &mut sounds, &mut impacts);
+            show_impact(s, script.as_deref(), &sim, ImpactFx { impact, shooter: FormId(0), point: h.point, normal: h.normal, dir: h.dir, actor, no_spray: false, no_decal: false, splatter: false, shot: None, stump: None }, &mut sounds, &mut impacts);
         }
     }
 }
@@ -8862,7 +8869,9 @@ fn fly(
         // mine's: it goes off in the host's world alone [design].
         let shared = blast_is_shared(emitter.is_some());
         let own = cause.is_some_and(|c| c.actor == FormId::PLAYER_REF);
-        effects.2.write(ExplosionFx { explosion: id, point: at, cause: cause.map(|c| c.actor), normal: ground.as_ref().map(|g| g.normal), look, gore: false, shared, own, remote: false });
+        // A script may set off a body part's own blast.
+        let gore = c.forms.body_part_blast(id);
+        effects.2.write(ExplosionFx { explosion: id, point: at, cause: cause.map(|c| c.actor), normal: ground.as_ref().map(|g| g.normal), look, gore, shared, own, remote: false, stump: None });
         if let Some((surface, receiver)) = water {
             let point = [at[0], at[1], surface];
             let blast = SurfaceBlast { radius: x.radius, depth: surface - at[2], reach };
@@ -8870,7 +8879,7 @@ fn fly(
             stats.water_blasts += 1;
             info!("combat: explosion {} throws up water at ({:.0}, {:.0}, {:.0}), {:.0} units from the surface", x.edid.as_deref().unwrap_or("?"), point[0], point[1], point[2], (at[2] - surface).abs());
             // No one's: it is not heard as a second blast (detection hears the blast's).
-            effects.2.write(ExplosionFx { explosion: WATER_EXPLOSION, point, cause: None, normal: None, look: ExplosionLook::WaterSurface, gore: false, shared, own, remote: false });
+            effects.2.write(ExplosionFx { explosion: WATER_EXPLOSION, point, cause: None, normal: None, look: ExplosionLook::WaterSurface, gore: false, shared, own, remote: false, stump: None });
             if let Some(splash) = sfx.as_deref().and_then(|s| s.forms.explosions.get(&WATER_EXPLOSION)) {
                 for sound in splash.sound_1.into_iter().chain(splash.sound_2) {
                     effects.0.write(PlaySound { sound, at: Some(point) });
@@ -8894,7 +8903,7 @@ fn fly(
             let impact = e.impact_dataset.zip(ground.as_ref().filter(|_| water.is_none())).and_then(|(set, g)| sfx.as_deref()?.forms.impact_id(set, fnv_combat::fx::impact_material(g.material)));
             if let (Some(impact), Some(g)) = (impact, ground.filter(|_| water.is_none())) {
                 // The dirt is the cause's (no one's without one): detection hears it as theirs.
-                effects.1.write(ImpactFx { impact, shooter: cause.map_or(FormId(0), |c| c.actor), point: g.point, normal: g.normal, dir: [0.0, 0.0, -1.0], actor: None, no_spray: false, no_decal: false, splatter: false, shot: None });
+                effects.1.write(ImpactFx { impact, shooter: cause.map_or(FormId(0), |c| c.actor), point: g.point, normal: g.normal, dir: [0.0, 0.0, -1.0], actor: None, no_spray: false, no_decal: false, splatter: false, shot: None, stump: None });
                 if let Some(i) = sfx.as_deref().and_then(|s| s.forms.impacts.get(&impact)) {
                     for sound in i.sound_1.into_iter().chain(i.sound_2) {
                         effects.0.write(PlaySound { sound, at: Some(g.point) });
@@ -9136,7 +9145,7 @@ fn fly(
             if let Some(impact) = impact {
                 stats.water_splashes += 1;
                 debug!("combat: splash {impact} at ({:.0}, {:.0}, {:.0})", w.point[0], w.point[1], w.point[2]);
-                let fx = ImpactFx { impact, shooter: w.shooter, point: w.point, normal: [0.0, 0.0, 1.0], dir: w.dir, actor: None, no_spray: false, no_decal: true, splatter: false, shot: w.sound };
+                let fx = ImpactFx { impact, shooter: w.shooter, point: w.point, normal: [0.0, 0.0, 1.0], dir: w.dir, actor: None, no_spray: false, no_decal: true, splatter: false, shot: w.sound, stump: None };
                 stats.share_impact(fx, false);
                 show_impact(s, script.as_deref(), &sim, fx, &mut effects.0, &mut effects.1);
             }
@@ -9244,7 +9253,7 @@ fn fly(
             };
             impact_material = Some(material);
             if let Some(impact) = impact {
-                let fx = ImpactFx { impact, shooter, point: p.point, normal: p.normal, dir: p.dir, actor: struck, no_spray: on_weapon, no_decal: stopped || on_weapon, splatter: false, shot: p.by.sound };
+                let fx = ImpactFx { impact, shooter, point: p.point, normal: p.normal, dir: p.dir, actor: struck, no_spray: on_weapon, no_decal: stopped || on_weapon, splatter: false, shot: p.by.sound, stump: None };
                 stats.share_impact(fx, p.flown);
                 show_impact(s, script.as_deref(), &sim, fx, &mut effects.0, &mut effects.1);
             }
@@ -9446,7 +9455,7 @@ fn fly(
                     stats.blood_rolls += 1;
                     stats.blood_won += u32::from(roll < chance);
 
-                    let hit = ImpactFx { impact: blood, shooter, point: p.point, normal: p.normal, dir: p.dir, actor: struck, no_spray: false, no_decal, splatter: false, shot: p.by.sound };
+                    let hit = ImpactFx { impact: blood, shooter, point: p.point, normal: p.normal, dir: p.dir, actor: struck, no_spray: false, no_decal, splatter: false, shot: p.by.sound, stump: None };
                     let fx = world_blood(&hit, blood, roll, chance, |from, d, reach| world_surface(&mut phys, from, d, reach));
                     let by = stats.blood_by.entry(struck.unwrap_or(0)).or_default();
                     *by = (by.0 + 1, by.1 + u32::from(fx.is_some()));
@@ -9916,7 +9925,7 @@ mod tests {
     fn a_shot_actor_bleeds_onto_the_wall_behind_or_the_floor_below() {
         use super::{blood_chance, world_blood, ImpactFx, WORLD_BLOOD_CHANCE};
         use fnv_sim::FormId;
-        let hit = ImpactFx { impact: FormId(0x77), shooter: FormId(0x14), point: [0.0, 0.0, 50.0], normal: [-1.0, 0.0, 0.0], dir: [2.0, 0.0, 0.0], actor: Some(0x1234), no_spray: false, no_decal: false, splatter: false, shot: None };
+        let hit = ImpactFx { impact: FormId(0x77), shooter: FormId(0x14), point: [0.0, 0.0, 50.0], normal: [-1.0, 0.0, 0.0], dir: [2.0, 0.0, 0.0], actor: Some(0x1234), no_spray: false, no_decal: false, splatter: false, shot: None, stump: None };
         let floor = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
         let wall = |x: f32| ([x, 0.0, 0.0], [-1.0, 0.0, 0.0]);
         // A wall within reach along the shot: the splatter goes there, facing back.
