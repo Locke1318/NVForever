@@ -3249,8 +3249,13 @@ pub struct Game<'a> {
     conversation_result_line: Option<[FormId; 3]>,
     /// SayTo calls that found no line the speaker could say, (speaker, topic): their
     /// SayToDone blocks run in the next frame ([`Game::say`]); saved, as a save lands
-    /// between frames (`GameSnapshot::say_to_unsaid`).
+    /// between frames (`GameSnapshot::say_to_unsaid`). One that repeats waits here for its
+    /// turn (`Game::run_unsaid_ends`).
     pub say_to_unsaid: Vec<(FormId, FormId)>,
+    /// The (speaker, topic) pairs whose unsaid end ran in the last [`SAY_TO_REPEAT_SECONDS`]
+    /// or waits to run again, with the seconds left until it may (`Game::run_unsaid_ends`,
+    /// #9352). Not saved: after a load the first end of each runs in the next frame.
+    say_to_paced: BTreeMap<(FormId, FormId), f64>,
     /// Actors a script's StartConversation with allowMovement 1 lets go on moving while
     /// they talk to each other ([`Game::conversation_moves`]); not saved.
     pub moving_talkers: BTreeSet<FormId>,
@@ -4903,6 +4908,7 @@ impl<'a> Game<'a> {
             speech: Vec::new(),
             conversation_result_line: None,
             say_to_unsaid: Vec::new(),
+            say_to_paced: BTreeMap::new(),
             moving_talkers: BTreeSet::new(),
             ai_talkers: BTreeSet::new(),
             package_talks: BTreeMap::new(),
@@ -9220,9 +9226,10 @@ impl<'a> Game<'a> {
     /// (the narrator's SayToDone chain, VEnding) call topics that have no line for some
     /// endings, e.g. VEndingBrotherhood for the NCR ending with the Brotherhood never
     /// met, and the chain must go on to VEndingConclusion; observer-checks.md;
-    /// docs/handoff/mq-walkthrough-2026-10-27.md].
+    /// docs/handoff/mq-walkthrough-2026-10-27.md]. Repeats for the same speaker and topic
+    /// are paced (`Game::run_unsaid_ends`).
     pub fn say(&mut self, speaker: FormId, target: Option<FormId>, topic: FormId, say_to: bool) -> Option<FormId> {
-        self.say_with(speaker, target, topic, say_to, false)
+        self.say_with(speaker, self.talker(speaker), target, topic, say_to, false)
     }
 
     /// [`Game::say`] for the script functions Say and SayTo: when no line of the topic
@@ -9266,8 +9273,8 @@ impl<'a> Game<'a> {
         // (`Game::record_death`): its Say there of any topic but Death was cut before it
         // was heard (by its death bark or the next frame), and is refused now; of the
         // Death topic it is said as before.
-        let (actor, _) = self.talker(speaker);
-        if !self.may_speak(actor, speaker, topic, self.data.by_edid("Death")) {
+        let talker = self.talker(speaker);
+        if !self.may_speak(talker.0, speaker, topic, self.data.by_edid("Death")) {
             if say_to {
                 self.say_to_unsaid.push((speaker, topic));
             }
@@ -9277,10 +9284,12 @@ impl<'a> Game<'a> {
         if let Some(s) = self.speech.iter().find(|s| s.place() == speaker && s.topic == topic && s.said_by_script()) {
             return Some(s.info);
         }
-        self.say_with(speaker, target, topic, say_to, true)
+        self.say_with(speaker, talker, target, topic, say_to, true)
     }
 
-    /// The line of [`Game::say`] and [`Game::say_by_script`].
+    /// The line of [`Game::say`] and [`Game::say_by_script`]; `talker` is [`Game::talker`]
+    /// of `speaker`, looked up once a call (for a talking activator no script has given an
+    /// actor it looks through all scripts).
     ///
     /// **A talking activator** with a talking actor ([`Game::talker`]: the one
     /// SetTalkingActivatorActor gave it, else the one its scripts name) says that actor's
@@ -9295,9 +9304,9 @@ impl<'a> Game<'a> {
     /// dialogue of a given actor"]. When the actor has no line of the topic the activator's
     /// own lines are tried as before [design, #2768: every line said before is said
     /// still]. Without a talking actor nothing changes.
-    fn say_with(&mut self, speaker: FormId, target: Option<FormId>, topic: FormId, say_to: bool, in_stead: bool) -> Option<FormId> {
+    fn say_with(&mut self, speaker: FormId, talker: (FormId, Option<FormId>), target: Option<FormId>, topic: FormId, say_to: bool, in_stead: bool) -> Option<FormId> {
         let listener = target.or(Some(FormId::PLAYER_REF));
-        let through = match self.talker(speaker) {
+        let through = match talker {
             (actor, Some(t)) if actor != speaker => {
                 let outer = self.talking_through.replace((actor, t));
                 let info = self.choose_said_line(actor, listener, topic, in_stead);
@@ -9406,6 +9415,12 @@ impl<'a> Game<'a> {
         // said through it by its talking actor cut each other, whichever starts second
         // [design, #2768: else both would end, each with its SayToDone].
         let place = through.unwrap_or(speaker);
+        // An unsaid end of the topic still waiting there would run in the middle of this
+        // line: the line's own end runs the SayToDone blocks instead [design, #9352].
+        if matches!(kind, LineKind::Say | LineKind::SayTo) {
+            self.say_to_unsaid.retain(|e| *e != (place, topic));
+            self.say_to_paced.remove(&(place, topic));
+        }
         let others: Vec<FormId> = self.speech.iter().filter(|s| s.speaker != speaker && s.place() == place).map(|s| s.speaker).collect();
         for o in others {
             self.cut_line_where(|s| s.speaker == o && s.place() == place);
@@ -9640,11 +9655,66 @@ impl<'a> Game<'a> {
     /// runs on its speaker, then the speaker's SayToDone blocks (after Say too, D1). A speaker
     /// that was disabled, deleted or died stops its line [hypothesis].
     fn update_speech(&mut self, dt: f64) {
-        for (speaker, topic) in std::mem::take(&mut self.say_to_unsaid) {
-            self.ref_event(speaker, event::SAY_TO_DONE, Some(Value::Ref(topic.0)), None);
-        }
+        self.run_unsaid_ends(dt);
         self.update_speech_of(dt, None);
         self.combat_lines_tick();
+    }
+
+    /// The SayToDone blocks of the SayTo calls that said nothing ([`Game::say_to_unsaid`]).
+    /// The first end for a speaker and topic runs in the frame after the call. Asked for
+    /// again within [`SAY_TO_REPEAT_SECONDS`] of its last run, it is a repeat: it waits in
+    /// the list until those seconds are over, and one repeat runs a frame, the one waiting
+    /// longest [design, #9352]. So a loudspeaker whose lines' conditions come true later
+    /// still speaks. What this changes for scripts [design]:
+    /// - Several asks for one pair, in one frame or while it waits, have one end, as several
+    ///   SayTos of a topic being said are one line ([`Game::say_by_script`]): a script that
+    ///   asks every frame would pile them up otherwise.
+    /// - A chain through topics not asked for in the last second goes on frame by frame. One
+    ///   that comes back to a speaker and topic (A, B, A) waits there like any repeat.
+    /// - A line of the pair said by Say or SayTo meanwhile takes its place: the block runs
+    ///   when that line ends ([`Game::say_line_through`]), and not at all if it is cut.
+    ///
+    /// A block may ask for its own topic again: three of the Sierra Madre casino's
+    /// loudspeaker do so without a condition (DeadMoney.esm SCPT 0x01013D98), for topics
+    /// whose lines are all Say Once [observed: `fnvtool script decompile`, `dialogue
+    /// lines`]. Once the last line had been said, the block ran and asked again every
+    /// frame, wherever the player was and from every later save: script time
+    /// went from 0.8 to 34 ms a frame [observed: player report, #9352], most of it in
+    /// looking through all scripts for the activator's talking actor at each call
+    /// ([`Game::scripted_talking_actor`]) [hypothesis, from the code].
+    ///
+    /// The seconds are those the lines count ([`Speech::remaining`]): none pass while a
+    /// menu holds time ([`Game::time_held`]), and the hours of a wait or fast travel are not
+    /// among them.
+    fn run_unsaid_ends(&mut self, dt: f64) {
+        let mut waiting = Vec::new();
+        for end in std::mem::take(&mut self.say_to_unsaid) {
+            if !waiting.contains(&end) {
+                waiting.push(end);
+            }
+        }
+        // A pair that still waits stays known as a repeat when its seconds are over.
+        self.say_to_paced.retain(|end, left| {
+            *left -= dt;
+            *left > 1e-9 || waiting.contains(end)
+        });
+        self.say_to_unsaid = waiting.clone();
+        let mut repeated = false;
+        for end in waiting {
+            let repeat = self.say_to_paced.get(&end).copied();
+            if repeat.is_some_and(|left| repeated || left > 1e-9) {
+                continue;
+            }
+            // A line an earlier block of this frame started took it out.
+            if !self.say_to_unsaid.contains(&end) {
+                continue;
+            }
+            repeated |= repeat.is_some();
+            self.say_to_unsaid.retain(|e| *e != end);
+            self.say_to_paced.insert(end, SAY_TO_REPEAT_SECONDS);
+            let (speaker, topic) = end;
+            self.ref_event(speaker, event::SAY_TO_DONE, Some(Value::Ref(topic.0)), None);
+        }
     }
 
     /// [`Game::update_speech`] for the lines of one speaker only (`Some`), or of all.
@@ -12431,6 +12501,12 @@ pub const REMOTE_SAID_AGAIN: f64 = 0.3;
 /// is sent at once, with its whole time].
 pub const REMOTE_OVER: f64 = 0.03;
 pub const LINE_SECONDS_PER_CHAR: f64 = 1.0 / 16.0;
+
+/// Seconds between two SayToDone runs for a speaker and topic whose SayTo keeps finding no
+/// line (`Game::run_unsaid_ends`) [design, #9352: each run on a talking activator still looks
+/// through all scripts, now once a second for a topic and not every frame; short enough
+/// that a line whose conditions come true is still said about when they do].
+pub const SAY_TO_REPEAT_SECONDS: f64 = 1.0;
 
 /// The fitted length of one response of `chars` characters ([`LINE_BASE_SECONDS`],
 /// [`LINE_SECONDS_PER_CHAR`]). The runtime times responses through
