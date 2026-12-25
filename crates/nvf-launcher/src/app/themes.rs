@@ -221,7 +221,7 @@ impl App {
                 ui.add_enabled_ui(!editing, |ui| {
                     egui::ScrollArea::vertical().id_salt("theme-list").max_height(THEME_LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
                         for t in THEMES {
-                            if ui.selectable_label(t.id == in_use, t.name).on_hover_text(theme::tooltip(t)).on_disabled_hover_text("Close the theme editor first.").clicked() {
+                            if ui.add(theme::selectable(theme::Kind::Regular,t.id == in_use, t.name)).on_hover_text(theme::tooltip(t)).on_disabled_hover_text("Close the theme editor first.").clicked() {
                                 pick = Some(t.id.to_string());
                             }
                         }
@@ -229,7 +229,7 @@ impl App {
                             ui.separator();
                         }
                         for (id, name, tip) in &customs {
-                            if ui.selectable_label(*id == in_use, name).on_hover_text(tip).on_disabled_hover_text("Close the theme editor first.").clicked() {
+                            if ui.add(theme::selectable(theme::Kind::Regular,*id == in_use, name)).on_hover_text(tip).on_disabled_hover_text("Close the theme editor first.").clicked() {
                                 pick = Some(id.clone());
                             }
                         }
@@ -248,11 +248,11 @@ impl App {
                 });
                 ui.separator();
                 ui.add_enabled_ui(!editing, |ui| {
-                    if ui.selectable_label(false, "Customise…").on_hover_text("Make your own theme from this one: your colours, kept across updates.").on_disabled_hover_text("The theme editor is open.").clicked() {
+                    if ui.add(theme::selectable(theme::Kind::Regular,false, "Customise…")).on_hover_text("Make your own theme from this one: your colours, kept across updates.").on_disabled_hover_text("The theme editor is open.").clicked() {
                         customise = true;
                     }
                     if let Some((name, _)) = &current {
-                        if ui.selectable_label(false, format!("Edit {name}…")).on_disabled_hover_text("The theme editor is open.").clicked() {
+                        if ui.add(theme::selectable(theme::Kind::Regular,false, format!("Edit {name}…"))).on_disabled_hover_text("The theme editor is open.").clicked() {
                             edit = true;
                         }
                     }
@@ -263,7 +263,7 @@ impl App {
         if let Some((_, based_on)) = &current {
             let back = builtin(based_on);
             if ui
-                .add_enabled(!editing, egui::Button::new(RichText::new("Reset").small()).small())
+                .add_enabled(!editing, theme::button(theme::Kind::Regular, RichText::new("Reset").small()).small())
                 .on_hover_text(format!("Back to {}", back.name))
                 .on_disabled_hover_text("Close the theme editor first.")
                 .clicked()
@@ -618,13 +618,13 @@ impl App {
                 .show(ctx, |ui| {
                     ui.label(format!("This launcher update changed how custom themes are drawn. {} may not look right.", c.name));
                     ui.horizontal(|ui| {
-                        if ui.button(format!("Switch to {}", back.name)).on_hover_text("Your theme is kept; pick it again from the dropdown.").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, format!("Switch to {}", back.name))).on_hover_text("Your theme is kept; pick it again from the dropdown.").clicked() {
                             choice = Some(0);
                         }
-                        if ui.button("Open the editor").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Open the editor")).clicked() {
                             choice = Some(1);
                         }
-                        if ui.button("Keep it").clicked() {
+                        if ui.add(theme::button(theme::Kind::Regular, "Keep it")).clicked() {
                             choice = Some(2);
                         }
                     });
@@ -720,7 +720,7 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
         };
         ui.label(RichText::new(line).strong());
         ui.horizontal(|ui| {
-            if ui.button(yes).clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, yes)).clicked() {
                 act = Some(match ask {
                     Ask::SaveAnyway => Act::Save { anyway: true },
                     Ask::Delete => Act::Delete { forever: false },
@@ -729,7 +729,7 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
                 });
                 ed.ask = None;
             }
-            if ui.button("Cancel").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                 ed.ask = None;
             }
         });
@@ -796,7 +796,7 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
                     }
                     ui.horizontal(|ui| {
                         let picked = ed.draft.hand_picked.contains(&f);
-                        if ui.add_enabled(picked, egui::Button::new("Reset").small()).on_hover_text("Work this colour out again from the background and accent").clicked() {
+                        if ui.add_enabled(picked, theme::button(theme::Kind::Regular, "Reset").small()).on_hover_text("Work this colour out again from the background and accent").clicked() {
                             ed.draft.hand_picked.remove(&f);
                             let derived = ed.draft.simple_palette().0.get(f);
                             ed.draft.palette.set(f, derived);
@@ -847,24 +847,24 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
     }
     ui.horizontal_wrapped(|ui| {
         ui.toggle_value(&mut ed.show, "Show").on_hover_text("Draw these colours across the launcher while you edit");
-        if ui.button(RichText::new("Save & Apply").strong()).clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, RichText::new("Save & Apply").strong())).clicked() {
             act = Some(Act::Save { anyway: false });
         }
-        if ui.button(format!("Revert to {}", base.name)).on_hover_text("Put back the built-in's colours and look; nothing is saved until Save & Apply").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, format!("Revert to {}", base.name))).on_hover_text("Put back the built-in's colours and look; nothing is saved until Save & Apply").clicked() {
             ed.draft.palette = base.palette;
             ed.draft.background = base.palette.bg;
             ed.draft.accent = base.palette.gold;
             ed.draft.hand_picked.clear();
             ed.hex.clear();
         }
-        if ui.button("Open this theme's folder").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Open this theme's folder")).clicked() {
             if ed.saved.is_some() {
                 act = Some(Act::OpenFolder);
             } else {
                 ed.ask = Some(Ask::SaveForFolder);
             }
         }
-        if ed.saved.is_some() && ui.button("Delete").clicked() {
+        if ed.saved.is_some() && ui.add(theme::button(theme::Kind::Regular, "Delete")).clicked() {
             ed.ask = Some(Ask::Delete);
         }
     });
@@ -897,14 +897,14 @@ fn picture_section(ui: &mut egui::Ui, ed: &mut Editor, pv: &PicView) -> Option<P
     }
     ui.horizontal_wrapped(|ui| {
         #[cfg(windows)]
-        if ui.button("Choose…").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Choose…")).clicked() {
             out = Some(PicAct::Choose);
         }
         ui.add(egui::TextEdit::singleline(&mut ed.path_text).hint_text("The picture's full path").desired_width(240.0));
-        if ui.button("Use").on_hover_text("PNG, JPEG or WebP; iPhone HEIC photos need converting").clicked() {
+        if ui.add(theme::button(theme::Kind::Regular, "Use")).on_hover_text("PNG, JPEG or WebP; iPhone HEIC photos need converting").clicked() {
             out = Some(PicAct::Typed);
         }
-        if ui.add_enabled(has, egui::Button::new("Remove")).clicked() {
+        if ui.add_enabled(has, theme::button(theme::Kind::Regular, "Remove")).clicked() {
             out = Some(PicAct::Remove);
         }
     });
@@ -913,11 +913,11 @@ fn picture_section(ui: &mut egui::Ui, ed: &mut Editor, pv: &PicView) -> Option<P
             ui.label(RichText::new("In this theme's folder:").small().color(weak));
             let current = ed.draft.picture.as_ref().and_then(|p| p.file()).map(str::to_string);
             for f in &ed.files {
-                if ui.selectable_label(current.as_deref() == Some(f.as_str()) && matches!(ed.pick, None | Some(Want::InFolder(_))), RichText::new(f).small()).clicked() {
+                if ui.add(theme::selectable(theme::Kind::Regular,current.as_deref() == Some(f.as_str()) && matches!(ed.pick, None | Some(Want::InFolder(_))), RichText::new(f).small())).clicked() {
                     out = Some(PicAct::List(f.clone()));
                 }
             }
-            if ui.button(RichText::new("Refresh").small()).on_hover_text("Read the folder again and load the picture again").clicked() {
+            if ui.add(theme::button(theme::Kind::Regular, RichText::new("Refresh").small())).on_hover_text("Read the folder again and load the picture again").clicked() {
                 out = Some(PicAct::Refresh);
             }
         });
