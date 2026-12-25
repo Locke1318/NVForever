@@ -3005,10 +3005,8 @@ pub(crate) fn fight(
                     } else if t.flank_in <= 0.0 {
                         t.flank_in = tactics::FLANK_EVERY;
                         let index = mates.iter().position(|m| *m == id).unwrap_or(0);
-                        let n = mates.iter().filter_map(|m| places.get(m)).count().max(1) as f32;
-                        let centre = mates.iter().filter_map(|m| places.get(m)).fold([0.0f32; 3], |a, p| [a[0] + p.0[0] / n, a[1] + p.0[1] / n, a[2] + p.0[2] / n]);
-                        let radius = away.min(want.0);
-                        let at = tactics::flank_point(tfeet, centre, radius, tactics::flank_turn(index));
+                        let group: Vec<V3> = mates.iter().filter_map(|m| places.get(m)).map(|p| p.0).collect();
+                        let at = tactics::flank_place(tfeet, &group, index, away.min(want.0)).unwrap_or(feet);
                         if (at[0] - feet[0]).hypot(at[1] - feet[1]) >= tactics::FLANK_MIN_MOVE {
                             if current.is_none_or(|c| (c.at[0] - at[0]).hypot(c.at[1] - at[1]) >= tactics::FLANK_MIN_MOVE) {
                                 battle.flanks += 1;
