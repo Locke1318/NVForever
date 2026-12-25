@@ -209,3 +209,6 @@ the host's detection (docs/design/detection.md §12).
   Conscious Loop, no fight, as on the host) and lose it when no longer listed; listed
   off-compass actors get no compass mark (`nvf_play::compass::CoopOffCompass`). No snapshot
   for 3.5 s (an older host, the host lost): the guest's own game decides again.
+- Known limit, from before this lane: an actor out cold in the guest's own save but awake in
+  the host's world stays out cold on the guest. The guest takes off only flags it put on; a
+  snapshot cannot tell an awake actor from one out of the area or past the nearest 64.

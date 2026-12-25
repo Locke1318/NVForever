@@ -3412,7 +3412,9 @@ fn take_events(
                         refused(coop, id, why, now);
                         continue;
                     }
-                    if let Some(link) = coop.link.as_mut() {
+                    if rt.as_deref().is_some_and(|rt| hacked_here(&rt.game, FormId(reference))) {
+                        info!("co-op: {}'s lockout of terminal {reference:#010X} is not passed on: it is hacked in this world", label(id, &coop.peers.get(&id).map_or(String::new(), |p| p.name.clone())));
+                    } else if let Some(link) = coop.link.as_mut() {
                         link.relay_lockout(id, reference);
                     }
                 }
@@ -5896,6 +5898,13 @@ fn unlock(sim: &mut nvf_play::sim::SimState, g: &mut fnv_game::Game, r: FormId, 
     locked
 }
 
+/// Whether terminal `r` is hacked in this game. The host passes no guest's lockout of such a
+/// terminal on (#9277): it is open in the host's world, and a guest that joined after the
+/// hack, which is not told of it, would be locked out of it [design].
+fn hacked_here(g: &fnv_game::Game, r: FormId) -> bool {
+    g.terminals.access.get(&r) == Some(&fnv_game::terminal::Access::Hacked)
+}
+
 /// Lock this game's terminal `r` out, as another player's lost hacking game left theirs
 /// (#9277). A terminal hacked here stays hacked: access once granted is not taken back
 /// [design]. The No Terminal Lockout tweak is each player's own (`fnv_game::terminal`:
@@ -7275,6 +7284,20 @@ mod tests {
         tweaked.tweaks.no_terminal_lockout = true;
         fnv_game::terminal::hacked(&mut tweaked, T, false);
         assert_eq!(tweaked.terminals.access.get(&T), None);
+    }
+
+    /// The host passes a guest's lockout on unless the terminal is hacked in its own world.
+    #[test]
+    fn a_lockout_of_a_terminal_hacked_on_the_host_is_not_passed_on() {
+        use fnv_game::terminal::Access;
+        const T: FormId = FormId(0x0001_7A13);
+        let mut host = bare_game();
+        assert!(!hacked_here(&host, T), "untouched on the host: passed on");
+        host.terminals.access.insert(T, Access::LockedOut);
+        assert!(!hacked_here(&host, T), "locked out on the host too: passed on");
+        host.terminals.access.insert(T, Access::Hacked);
+        assert!(hacked_here(&host, T));
+        assert!(!hacked_here(&host, FormId(0x0001_7A14)), "another terminal");
     }
 
     /// #9277 (peer review): a player with the No Terminal Lockout tweak on is not locked

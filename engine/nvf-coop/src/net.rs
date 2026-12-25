@@ -2792,7 +2792,6 @@ impl Session {
                 self.host_agreement = None;
                 self.item_use_in.clear();
                 self.acts_in.clear();
-                self.out_cold_in.clear();
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();

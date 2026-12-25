@@ -8,8 +8,10 @@
 //!
 //! - [`Downed`]: one actor: its reference and its [`flag`]s.
 //! - [`Fields`]: one snapshot: a wrapping sequence number and the host's actors near the
-//!   guest with a flag (at most [`ACTORS_MAX`], strictly by reference). An actor not in it
-//!   has none: an empty snapshot says no actor there is out cold or off the compass.
+//!   guest with a flag (at most [`ACTORS_MAX`], strictly by reference). It does not say
+//!   that an actor left out has no flag in the guest's game: one may be out of the guest's
+//!   area or past the nearest [`ACTORS_MAX`]. The guest takes off only what an earlier
+//!   snapshot put on, so an empty snapshot takes all of that off and nothing else.
 //! - [`encode`] / [`decode`]: the bounded body inside the kind-32 extension envelope.
 //! - [`Receiver`]: keeps only snapshots newer than the last taken ([`crate::item_use::newer`]).
 //!
