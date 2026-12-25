@@ -395,7 +395,8 @@ Code: `crates/fnv-game/src/unconscious.rs` (`Game::push_actor_away`, `Game::knoc
    its copies and leaves those off its compass (`engine/nvforever/src/coop/out_cold.rs`,
    docs/design/coop-net-core.md). An actor going out cold also ends the fidget or calm
    idle it was playing (`idles.rs`), which on the guest started before the host's word
-   came.
+   came; not its standing look, which is the powered-down pose of one only set
+   unconscious (#9167).
 
 ### 5.3 On screen
 
