@@ -649,6 +649,11 @@ controller type, with the models, bases and references whose sequences have one:
   the player is held until the drink is over]. A held Activate asks for no sip meanwhile
   and drinks again when the animation lets go; a tap is turned down (#10051). The 1 s is
   left for a drink with no animation.
+- A script may take the drink's place (#9280): an OnActivate observer and a
+  `ShowOff:OnPreActivate` handler run for a sink with no script of its own as for any
+  hand activation (preactivation-events.md). When the handler refuses the default action
+  nothing is drunk, and Activate held does not ask again a second later: once a press
+  [design: the repeat is the drinking's, and there was no drink].
 - Not built: a drinking sound (no record names one), NPCs drinking.
 
 ### 9.1 Drinking from open water: placed water and cell water (#8372)
