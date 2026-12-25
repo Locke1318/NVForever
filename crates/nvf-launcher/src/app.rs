@@ -15,9 +15,11 @@ use crate::tools::{self, Tool};
 use crate::update::{self, Msg, Phase};
 
 mod mods_warning;
+mod parts;
 mod pictures;
 pub(crate) mod scan;
 mod themes;
+pub use parts::default_icon;
 use nvf_settings_layout::menu;
 use eframe::egui::{self, load::Bytes, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -2047,7 +2049,7 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let title = match &self.profile_pick {
             Some(name) if self.page == Page::Mods => format!("NVForever Launcher — {name}"),
             _ => "NVForever Launcher".into(),
@@ -2062,6 +2064,7 @@ impl eframe::App for App {
             theme::scanlines(ctx, self.scanlines);
         }
         self.background_picture(ctx);
+        self.window_icon(ctx, frame);
         if let Some(inbox) = &mut self.inbox {
             ctx.request_repaint_after(Duration::from_secs(1));
             if self.code_mods.can_receive_cli() {
@@ -3089,6 +3092,8 @@ pub(crate) fn conflict_counts(notes: &[Clash]) -> (usize, usize, usize, usize) {
 fn nav_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
     let text = RichText::new(theme::heading_text(name)).font(crate::fonts::title(15.0)).color(if on { theme::p().gold } else { theme::p().text });
     let b = theme::button(theme::Kind::Tab, text)
+        .on(on)
+        .ink(if on { theme::p().gold } else { theme::p().text })
         .min_size(Vec2::new(ui.available_width(), 42.0))
         .fill(if on { theme::p().selected } else { theme::p().button })
         .stroke(Stroke::new(1.0, if on { theme::p().gold_dim } else { theme::p().line }));
@@ -3102,7 +3107,7 @@ fn nav_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
 }
 
 /// A button in the site's primary style when `on` (gold, dark words, 9:1), else a plain one.
-fn gold_button(text: &str, on: bool) -> egui::Button<'static> {
+fn gold_button(text: &str, on: bool) -> theme::ThemedButton<'static> {
     let words = RichText::new(text.to_string()).strong();
     if on {
         theme::button(theme::Kind::Own, words.color(theme::p().on_gold)).fill(theme::p().gold)
@@ -3202,8 +3207,9 @@ fn mod_cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-// Paints itself rather than building an `egui::Button`, so clippy can't see it. Phase 3 (#7134)
-// draws it through `theme::Kind::Play` (primary) / `Kind::Regular`.
+// Paints itself rather than building an `egui::Button`, so clippy can't see it: it draws through
+// `theme::paint_look` with `theme::Kind::Play` (primary) / `Kind::Regular`, so a theme's button
+// pictures reach it too (#7134).
 fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: f32) -> egui::Response {
     let height = height.clamp(12.0, 180.0);
     let size = Vec2::new(if primary { height * 4.8 } else { height * 3.3 }, height);
@@ -3217,8 +3223,12 @@ fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: 
     };
     let fill = if enabled { fill } else { fill.gamma_multiply(0.5) };
     let ink = if primary { theme::p().on_gold } else { theme::p().text };
+    let kind = if primary { theme::Kind::Play } else { theme::Kind::Regular };
+    let pictured = theme::paint_look(ui, kind, rect, &resp, if primary { theme::p().gold } else { theme::p().button }, ink);
     let p = ui.painter();
-    p.rect(rect, CornerRadius::same(theme::p().radius(4)), fill, Stroke::new(1.0, if primary { theme::p().gold } else { theme::p().line }), egui::StrokeKind::Inside);
+    if !pictured {
+        p.rect(rect, CornerRadius::same(theme::p().radius(4)), fill, Stroke::new(1.0, if primary { theme::p().gold } else { theme::p().line }), egui::StrokeKind::Inside);
+    }
     let pad_x = (height * 0.14).clamp(6.0, 18.0);
     let icon = (height * 0.15).clamp(5.0, 13.0);
     let left = rect.left() + pad_x;
@@ -3240,7 +3250,8 @@ fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: 
         egui::Align2::LEFT_BOTTOM,
         sub_draw,
         sub_font,
-        crate::readable::sub_line(ink, fill),
+        // The plate over a picture is only as solid as `ink` itself needs: no fading there.
+        if pictured { ink } else { crate::readable::sub_line(ink, fill) },
     );
     resp
 }
@@ -3479,7 +3490,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             for (i, t) in self.tab_labels.clone().iter().enumerate() {
                 let on = self.tab == i;
-                let b = theme::button(theme::Kind::Tab, RichText::new(t).strong().color(if on { theme::p().on_gold } else { theme::p().text })).fill(if on { theme::p().gold } else { Color32::TRANSPARENT }).stroke(Stroke::NONE);
+                let b = theme::button(theme::Kind::Tab, RichText::new(t).strong().color(if on { theme::p().on_gold } else { theme::p().text })).on(on).ink(if on { theme::p().on_gold } else { theme::p().text }).fill(if on { theme::p().gold } else { Color32::TRANSPARENT }).stroke(Stroke::NONE);
                 let r = ui.add(b);
                 if on {
                     theme::glow(ui.painter(), r.rect);
@@ -11196,6 +11207,49 @@ mod tests {
         assert!(out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(_))));
         // The test never draws, so the font atlas is unused. egui panics if it is dropped dirty.
         out.textures_delta.clear();
+    }
+
+    /// The plate over a theme's button picture is only as solid as the button's label needs, so
+    /// both lines of a big button have to read on it, not only the first (#7134).
+    #[test]
+    fn both_lines_of_a_big_button_read_over_a_picture() {
+        use crate::button_look::{self as look, Look, Pic};
+        let range = crate::theme_picture::Range { lo: [0; 3], hi: [255; 3], alpha_lo: 255, alpha_hi: 255 };
+        let dressed = Look { normal: Pic { id: egui::TextureId::Managed(7), range }, hover: None, pressed: None };
+        for t in theme::THEMES {
+            theme::set_palette(t.palette);
+            for primary in [true, false] {
+                look::set([Some(dressed); 3]);
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(600.0, 200.0))),
+                    ..Default::default()
+                };
+                let mut out = egui::Context::default().run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| big_button(ui, "Play", "new game", primary, 58.0));
+                });
+                look::set([None; 3]);
+                out.textures_delta.clear();
+                let (plate, ink) = if primary { (t.palette.gold, t.palette.on_gold) } else { (t.palette.button, t.palette.text) };
+                let (dark, light) = look::shown_bounds(range, None);
+                let alpha = look::plate_alpha(dark, light, plate, ink);
+                let lines: Vec<Color32> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(line) => Some(line.galley.job.sections[0].format.color),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(lines.len(), 2, "{}: a big button has two lines", t.id);
+                for (n, line) in lines.into_iter().enumerate() {
+                    for back in [dark, light] {
+                        let under = crate::readable::over(back, plate, alpha);
+                        let ratio = theme::contrast(under.blend(line), under);
+                        assert!(ratio >= look::TEXT_RATIO, "{} primary {primary} line {}: {ratio} over {under:?}", t.id, n + 1);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
