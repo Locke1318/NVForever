@@ -1805,12 +1805,12 @@ mod tests {
         assert_eq!(material.extension.emissive_rule.z, 1.0);
         take_linear_colors(&mut material);
         assert_eq!(material.extension.emissive_rule, Vec4::new(1.0, 1.5, 0.0, 0.0));
-        // `mpsdirtdust01.nif`'s second colour, red: the display value shown for the mesh's
-        // linear colour is the stored one; converted again it was a quarter of it.
+        // A made-up dark colour, red: the display value shown for the mesh's linear colour
+        // is the stored one; converted again it was a fifth of it.
         let shown = |linear: f32| Color::linear_rgb(linear, 0.0, 0.0).to_srgba().red;
-        let mesh = display_to_linear(0.2706);
+        let mesh = display_to_linear(0.25);
         let shader = |c: f32, m: &NifMaterial| if m.extension.emissive_rule.z > 0.5 { display_to_linear(c) } else { c };
-        assert!((shown(shader(mesh, &material)) - 0.2706).abs() < 1e-3);
+        assert!((shown(shader(mesh, &material)) - 0.25).abs() < 1e-3);
         unlit_vertex_colors(&mut material);
         assert!(shown(shader(mesh, &material)) < 0.07);
     }
