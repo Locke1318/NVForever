@@ -345,7 +345,27 @@ obs_silver_rush_intro_01_alone, p55k, p55l, p55o, p55p, p55q, p55r, 2026-12-24]:
 | the volunteer, made brave (2 runs) | after 7.5 to 7.7 s | nobody before; the first 0.1 to 0.3 s after | 200 |
 | the volunteer as he is, cowardly (1 run) | never in a fight of 5.7 s | nobody | not noted |
 
-That the actor's own detection is what decides is [hypothesis]. In ours:
+**The original's rule: target and detection** [hypothesis, from #9901's second table: 18
+runs of captures p55v_rule_*_9901, 2026-12-24/25, in the Goodsprings saloon, at Camp Golf
+and in the Atomic Wrangler]. An ally joins once the actor has the player as its combat
+target **and** detects them. In all 18 runs nobody joined before both held, and the first
+came 0 to 0.72 s after [observed]. Detection alone is not enough: in two runs of the
+Silver Rush scene (p55w_silver_rush_viewb_9901, viewc_9901) the customer had noticed the
+player before his fight, had no target in it, and nobody joined [observed]. Whether the
+allies themselves detect the player does not count [observed: the cloaked runs].
+
+**Known difference: the target comes at once in ours** (#9952). StartCombat puts the player
+on the actor's target list in the same call, so only detection is left to wait for. In the
+original the player became the target 0.1 to 0.3 s after the order in some runs and 4.3 to
+4.5 s after it in others, so ours can have allies join about 4 s too soon there. In the runs
+where it was recorded, bar one in which the player hit the actor, GetCurrentAIProcedure
+read 17 just before a slow start, and 0 or 10 before a fast one [observed]. 17 is DONE, the
+actor's package finished ([packages.md](../spec-notes/packages.md) §4, the table of
+procedure codes); why that would delay a fight is not known, and which of those actors were
+seated was not noted. Not built until it is: observer check
+9952-startcombat-target-delay.
+
+In ours:
 
 - **Detected** is a measurement after the order, not the band StartCombat writes itself so
   that the fight starts (`Awarenesses::found_out`), and counts once the actor's
@@ -359,7 +379,18 @@ That the actor's own detection is what decides is [hypothesis]. In ours:
   (VFSVanGraffCustomerREF; the order is INFO 0x0012423E, the package 0x00124270, a Travel
   package) [observed: the first row; the type and flag: FalloutNV.esm PACK PKDT, `fnvtool esm
   decode`]. Any type counts but Ambush, Use Weapon and Guard, which fight themselves
-  [design]; an ordinary package with the flag does not: such actors fight on their way. Hit by the player, he stays in it and his allies help him; his script's
+  [design]; an ordinary package with the flag does not: such actors fight on their way.
+  The package's conditions must have passed when it was given, and again when the order
+  found the actor out of combat (`Game::weigh_script_package`, #9952). Otherwise the actor
+  fights on, its package does not hold it on its way, and its allies join by the rule
+  above (log `… fights on: the script package it had before its StartCombat was not valid
+  then`). In the original the customer's package given before StartCombat never became the
+  actor's package and its friends joined (6 of 6 runs); given after it, it did and the
+  fight was over within about 0.1 s (6 of 6 runs without a hit) [observed: p55v_rule_*_9901].
+  That its conditions make the difference is [hypothesis]; one of them is function 289,
+  IsInCombat [observed: PACK 0x00124270, #9901; the number: schemas/script/functions.json]. One without
+  conditions ends the fight in either order; seen only for the package given after it
+  (0x0010747C, 2 runs) [hypothesis for before]. Hit by the player, he stays in it and his allies help him; his script's
   OnHit (SCPT 0x0012424C) sets the Van Graffs against the player besides.
 - **The player's companions** stand for the player here: the actor is after them by its
   order alone, so its allies do not take a companion for its attacker, unless the companion
@@ -939,9 +970,13 @@ Not checked: comrades with no sight of the player, and a group indoors.
   on …`) instead of firing from it.
 - **Flanks** [design: the owner's "work together in order to win"]: the gunmen of one
   combat group fighting one target, not in cover, spread round it: each gets a place at
-  the distance it fights from, turned from the side the group comes from by 0, +35°,
-  −35°, +70° … in FormID order, looked at again every 2 s and only walked to when 192
-  units or more away. Log: `takes a flank place, 35° round …`.
+  the distance it fights from, turned from the side the group's first gunman is on by 0,
+  +35°, −35°, +70° … in FormID order, looked at again every 2 s and only walked to when
+  192 units or more away. Not from the side of the group's middle: that turns with each
+  of them that walks, so they circled the target for good (#9968). One that stands at its
+  place without a line of sight to the target leaves it, takes no flank place for a while
+  and closes in: it stood there without a shot (#9968). Log: `takes a flank place, 35°
+  round …`, `leaves its flank place: … is behind something from there`.
 - **Line of fire** [design]: a fighter does not fire while a comrade (or the player, when
   not its target) stands within 40 units of the line from its eyes to its target's chest;
   it steps 128 units aside, away from them. Bystanders do not hold it back (the Fiends'
