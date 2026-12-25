@@ -225,6 +225,17 @@ impl Shooter {
         self.idle < KEEP_IDLE
     }
 
+    /// Whether a pull now, in a frame of `dt` seconds that ends at `clock`, fires no sooner
+    /// than the gun's time between shots after its last shot. The cycle counts from the
+    /// moment within the frame at which the last shot was due, so on its own a shot in a
+    /// long frame and the next in a short one leave closer by the clock: about 0.6 s apart
+    /// for a gun of 0.67 s after a frame of 0.1 s (#8343). An automatic gun is left to its
+    /// cycle, which keeps its rate over many shots [design].
+    fn spaced(&self, automatic: bool, clock: f32, dt: f32) -> bool {
+        let Timing { interval, fire_delay, .. } = self.cycle.timing;
+        automatic || self.last_shot.is_none_or(|t| clock + (fire_delay - dt).max(0.0) - t >= interval - 1e-3)
+    }
+
     /// Seconds before it can fire again: the wait before its next pull, or what is left
     /// of the cycle's time between shots, whichever is longer.
     fn next_shot_in(&self) -> f32 {
@@ -763,7 +774,7 @@ pub(crate) fn shoot(
             // No pull while it reloads (a pull would close a round-by-round reload after a
             // round); an empty magazine is reloaded at once, as the combat AI's gunmen do.
             let reloading = shooter.cycle.reloading();
-            let trigger = ready && !reloading && shooter.wait <= 0.0 && (ws.automatic || !shooter.pulled);
+            let trigger = ready && !reloading && shooter.wait <= 0.0 && (ws.automatic || !shooter.pulled) && shooter.spaced(ws.automatic, clock, dt);
             shooter.pulled = trigger;
             let empty = shooter.cycle.magazine < shooter.cycle.ammo_use && shooter.cycle.regen.is_none();
             for e in shooter.cycle.step(&c.tuning, Input { trigger, reload: empty && !reloading, dt, carried: u32::MAX / 2 }) {
@@ -1111,6 +1122,56 @@ mod tests {
     }
     use fnv_game::use_weapon::{Source, WeaponUse};
     use fnv_sim::FormId;
+
+    /// #8343: no two shots of a semi-automatic gun leave closer by the clock than its time
+    /// between shots, also when every other shot falls in a long frame; without
+    /// [`Shooter::spaced`] they do.
+    #[test]
+    fn a_long_frame_brings_no_shot_forward() {
+        use super::Shooter;
+        use fnv_combat::attack::{ClipTiming, Event, Input, Phase, Timing};
+        use fnv_combat::data::WeaponStats;
+        use fnv_combat::tuning::CombatTuning;
+        let t = CombatTuning::default();
+        let ws = WeaponStats { attack_shots_per_sec: 1.5, clip_size: 1000, ammo_use: 1, attack_mult: 1.0, anim_mult: 1.0, ..WeaponStats::default() };
+        const INTERVAL: f32 = 1.0 / 1.5;
+        const SHORT: f32 = 0.016;
+        // The shortest and the longest time between two shots.
+        let gaps = |long: f32, fire_delay: f32, floor: bool| {
+            let mut sh = Shooter::new(1, FormId(0x10), &ws, Timing { fire_delay, ..Timing::of(&ws, &ClipTiming::default(), &t) });
+            let (mut clock, mut shots, mut least, mut most) = (0.0_f32, 0, f32::INFINITY, 0.0_f32);
+            for _ in 0..3000 {
+                let pulls = |sh: &Shooter, dt: f32| !sh.pulled && (!floor || sh.spaced(false, clock + dt, dt));
+                let due = match sh.cycle.phase {
+                    Phase::Ready => pulls(&sh, long),
+                    Phase::WindUp { left } => left <= SHORT,
+                    _ => false,
+                };
+                let dt = if shots % 2 == 0 && due { long } else { SHORT };
+                let trigger = pulls(&sh, dt);
+                sh.pulled = trigger;
+                clock += dt;
+                if sh.cycle.step(&t, Input { trigger, reload: false, dt, carried: 10_000 }).iter().any(|e| matches!(e, Event::Fired { .. })) {
+                    shots += 1;
+                    if let Some(gap) = sh.last_shot.map(|l| clock - l) {
+                        (least, most) = (least.min(gap), most.max(gap));
+                    }
+                    sh.last_shot = Some(clock);
+                }
+            }
+            assert!(shots > 20);
+            (least, most)
+        };
+        assert!(gaps(0.1, 0.0, false).0 < 0.62, "the cycle alone: {:?}", gaps(0.1, 0.0, false));
+        for long in [SHORT, 0.05, 0.1, 0.25] {
+            for fire_delay in [0.0, 0.03, 0.12, 0.3] {
+                let (least, most) = gaps(long, fire_delay, true);
+                assert!(least >= INTERVAL - 2e-3, "{least} s apart, a frame of {long} s, fire delay {fire_delay}");
+                // It costs no more than the frames it takes to pull again.
+                assert!(most <= INTERVAL + long + 3.0 * SHORT + 1e-3, "{most} s apart, a frame of {long} s, fire delay {fire_delay}");
+            }
+        }
+    }
 
     /// #2763: a second use with the same gun goes on with the first one's cycle: the
     /// time before the next shot and the magazine, not a fresh gun ready at once.
