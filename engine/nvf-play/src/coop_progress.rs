@@ -226,6 +226,8 @@ struct Away {
     name: String,
     /// It shared quest progress when it dropped.
     on: bool,
+    /// It sat out a questline then.
+    sat_out: bool,
     since: std::time::Instant,
     backlog: Vec<Shared>,
     warned: std::collections::BTreeSet<u32>,
@@ -255,7 +257,7 @@ impl Returns {
             if here(ch).is_none() && !self.away.contains_key(&ch) {
                 let name = names.get(id).cloned().unwrap_or_else(|| trf("Player {n}", &[("n", &(id + 1))]));
                 gone.push(name.clone());
-                self.away.insert(ch, Away { name, on, since: now, backlog: Vec::new(), warned: Default::default() });
+                self.away.insert(ch, Away { name, on, sat_out: false, since: now, backlog: Vec::new(), warned: Default::default() });
             }
         }
         let mut back = Vec::new();
@@ -303,6 +305,16 @@ impl Returns {
         warn
     }
 
+    /// Whether each player away sat out a questline (`sat_out`: masks by id), while its id's
+    /// entries are still there: they go once it has left.
+    pub fn note_sat_out(&mut self, joint: &std::collections::BTreeMap<u8, (u64, bool)>, sat_out: &std::collections::BTreeMap<u8, u64>) {
+        for (id, (ch, _)) in joint {
+            if let Some(a) = self.away.get_mut(ch) {
+                a.sat_out = sat_out.get(id).is_some_and(|m| *m != 0);
+            }
+        }
+    }
+
     /// Players away now.
     pub fn away(&self) -> usize {
         self.away.len()
@@ -312,6 +324,11 @@ impl Returns {
     /// `fnv_game::Game::coop_joint_away`).
     pub fn away_sharing(&self) -> bool {
         self.away.values().any(|a| a.on)
+    }
+
+    /// Whether a player away shared quest progress and sat out a questline.
+    pub fn away_sitting_out(&self) -> bool {
+        self.away.values().any(|a| a.on && a.sat_out)
     }
 }
 
@@ -630,6 +647,7 @@ fn take_inbox(
             let quest = FormId(r.quest);
             let name = rt.game.data.name(quest);
             let host = host_name.as_deref().unwrap_or("The host").to_string();
+            // Sync off still takes every reward (design §3), so the early part is paid then too.
             if !rt.game.coop_takes_quest_reward((quest != fnv_game::coop_rewards::SCRIPT_XP).then_some(quest)) {
                 info!("co-op: the host's early reward for {name} ({} XP, {} caps): not taken, this player does not sync it", r.xp, r.caps);
                 continue;
@@ -1102,6 +1120,15 @@ fn quest_sync_view(
     view.set_if_neq(next);
 }
 
+/// Whether the host's script XP waits for its quest's completion instead of going to the
+/// guests at once (#8656). A guest with Quest Sync off takes both quest rewards and questless
+/// `SCRIPT_XP` (#8636), so sending at once does not mis-route for it. One with sync on that
+/// sits out a questline refuses that line's quests but takes `SCRIPT_XP`: while one is here,
+/// or is away and gets a catch-up when it is back, the XP must keep its quest.
+fn holds_script_xp(p: &CoopProgress) -> bool {
+    p.returns.away_sitting_out() || p.joint_peers.iter().any(|(id, &(_, on))| on && p.joint_sat_out.get(id).copied().unwrap_or(0) != 0)
+}
+
 /// A new run's ledger. Its award numbers start at a random one: a guest remembers those of
 /// other hosts and of this one's earlier runs.
 fn host_ledger() -> fnv_game::coop_rewards::RewardLedger {
@@ -1156,6 +1183,7 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
     {
         let p = &mut *p;
         let (gone, back) = p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, now);
+        p.returns.note_sat_out(&p.joint_peers, &p.joint_sat_out);
         for n in gone {
             say(&mut corner, trf("{name} dropped: what they miss reaches them when they are back", &[("name", &n)]));
         }
@@ -1216,6 +1244,7 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
         info!("co-op: {} {}: to the guests", rt.game.data.name(q), if failed { "failed" } else { "completed" });
         p.outbox.push(Shared::QuestEnded { quest: q.0, failed });
     }
+    rt.game.coop_rewards.send_loose_now = !holds_script_xp(&p);
     for r in rt.game.coop_rewards.due(rt.game.frame) {
         if r.quest == fnv_game::coop_rewards::SCRIPT_XP {
             info!("co-op: {} XP from the host's scripts, no quest completed: to the guests", r.xp);
@@ -1737,6 +1766,48 @@ mod tests {
         let off: BTreeMap<u8, (u64, bool)> = [(3, (0xAAAA, false))].into();
         let (_, back) = r.track(&off, &[3].into(), &names2, t0);
         assert_eq!(back[0].items, vec![to3(Shared::QuestEnded { quest: 0x21A, failed: false })]);
+    }
+
+    /// A guest that left while it sat out a questline is caught up under the quest that paid,
+    /// which it can refuse, never with the same XP as questless script XP; one that sat
+    /// nothing out, or did not share, holds nothing back.
+    #[test]
+    fn script_xp_keeps_its_quest_for_an_away_guest_that_sat_out_a_questline() {
+        use fnv_game::coop_rewards::{RewardLedger, AFTER};
+        let t0 = std::time::Instant::now();
+        let quest = FormId(0x21A);
+        for (on, mask, held) in [(true, 0b10, true), (true, 0, false), (false, 0b10, false)] {
+            let mut p = CoopProgress::default();
+            p.joint_peers.insert(1, (0xAAAA, on));
+            p.joint_sat_out.insert(1, mask);
+            assert_eq!(holds_script_xp(&p), held, "here: {on} {mask:b}");
+            // It drops, and later its id's entries go.
+            p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, t0);
+            p.returns.note_sat_out(&p.joint_peers, &p.joint_sat_out);
+            p.joint_peers.clear();
+            p.joint_sat_out.clear();
+            p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, t0);
+            p.returns.note_sat_out(&p.joint_peers, &p.joint_sat_out);
+            assert_eq!(holds_script_xp(&p), held, "away: {on} {mask:b}");
+
+            // The line's script pays, and its quest completes a frame later.
+            let mut l = RewardLedger::default();
+            l.on = true;
+            l.send_loose_now = !holds_script_xp(&p);
+            l.paying(Some(quest));
+            l.gain(100, 50.0, 0);
+            l.paying(None);
+            let mut due = l.due(100);
+            l.completed(101, quest);
+            due.extend(l.due(101 + AFTER));
+            assert_eq!(due.iter().map(|r| (r.quest, r.xp)).collect::<Vec<_>>(), vec![(if held { quest } else { fnv_game::coop_rewards::SCRIPT_XP }, 50.0)]);
+
+            // Back: nothing is held for it as an away player any more.
+            p.connected.insert(2);
+            p.joint_peers.insert(2, (0xAAAA, on));
+            p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, t0);
+            assert!(!p.returns.away_sitting_out());
+        }
     }
 
     /// Two runs of a host (or two hosts) started at the same moment number the same quest's

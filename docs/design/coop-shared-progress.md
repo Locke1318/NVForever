@@ -156,6 +156,22 @@ The award number goes on the reliable stream (`Progress::Reward` tag 13) only to
 `8652` revision `2`. Any other guest joins as before and gets the plain reward (tag 0) once the
 window closes, deduplicated by quest, stage and amount (script XP is not).
 
+**Immediate script XP (#8656)** [design]: XP that the host's scripts give outside an open
+quest completion (loose gains outside any result script, and gains held for a paying quest's
+result script) is paid to guests at once via today's reliable quest-0 `Progress::Reward`
+(`SCRIPT_XP`, `caps: 0`), each with its own award number, so script XP heard live and again in
+a catch-up pays once and two awards of the same amount both pay. The host's `RewardLedger`
+records how much XP was already sent per `recent` / `held` gain so that when a later completion
+claims those gains its `early()` and `due()` amounts exclude the already-sent XP (totals stay
+equal: sent early + completion remainder = host gain) and expired unclaimed loose gains are
+never sent twice. Caps still wait for a completion (a script's caps may be a sale). With Quest
+Sync off a guest still takes quest completion rewards and quest-0 `SCRIPT_XP`
+(`coop-quest-sync.md` §3, with #8636), so sending at once does not mis-route for it. A sharing
+guest that sits out a questline refuses that line's quests but takes quest-0 `SCRIPT_XP`: while
+one is present, or away with a catch-up to come, the host turns `RewardLedger::send_loose_now`
+off in `coop_progress::rewards` to keep the `BEFORE` / `WAIT` hold windows, so a sat-out quest's
+XP is not mis-routed as `SCRIPT_XP`.
+
 ### 4.2 Kill credit
 
 The killer keeps the kill's whole XP, as for the player's own kill in the original. Each other
