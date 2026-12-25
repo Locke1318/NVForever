@@ -552,6 +552,22 @@ pub(super) fn choose(
     commands: &mut Commands,
     tab_back: bool,
 ) -> bool {
+    choose_dyn(menu, view, selected, clicked, pressed, act, inputs, commands, tab_back)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn choose_dyn(
+    menu: &mut SaveMenu,
+    view: &mut PauseView,
+    selected: &mut usize,
+    clicked: Option<PauseButton>,
+    pressed: &Pressed,
+    act: &dyn Fn(&str) -> bool,
+    inputs: &Inputs,
+    commands: &mut Commands,
+    tab_back: bool,
+) -> bool {
     if let Some(outcome) = menu.list.import.poll() {
         if finish(&mut menu.list, selected, outcome, menu.cfg.dir.as_deref(), || {
             inputs.context()
