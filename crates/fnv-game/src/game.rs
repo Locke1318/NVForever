@@ -376,6 +376,12 @@ pub struct RefExtra {
     /// Saves from before the slot held a list (`packages`); its last entry is read.
     #[serde(skip_serializing_if = "Option::is_none", default, alias = "packages", deserialize_with = "one_script_package")]
     pub script_package: Option<FormId>,
+    /// The script package the actor does not take its fight's end from
+    /// ([`Game::passes_over_script_package`], #9952): its conditions failed when it was
+    /// given, or when the fight's StartCombat came. It counts only while it is still
+    /// [`Self::script_package`].
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub script_package_passed_over: Option<FormId>,
     /// A seat the actor is sent to, over what its package says: it walks to that
     /// furniture and sits on it until this is cleared, then takes up its package again
     /// (`fnv_ai`). Set for the arm-wrestling opponent (`crate::armwrestle_table`) [design].
