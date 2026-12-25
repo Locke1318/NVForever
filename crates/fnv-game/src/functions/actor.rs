@@ -1883,6 +1883,7 @@ pub fn evaluate_package(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, Str
     if g.walk_up_greets.remove(&r).is_some() {
         tracing::info!("dialogue: {r} EvaluatePackage drops its pending StartConversation walk-up (#4919)");
     }
+    g.no_hold_for_asked_choice(r);
     g.evaluate_package(r);
     none()
 }
