@@ -146,6 +146,9 @@ struct Shooter {
     idle: f32,
     /// The clock at its last shot.
     last_shot: Option<f32>,
+    /// Seconds of its frames since its last shot, which its next pull waits on
+    /// ([`Shooter::spaced`]): like the cycle, it stands still while the game is held.
+    since_shot: Option<f32>,
     /// It aims down its weapon's sights.
     sights: bool,
     /// Seconds it has waited for the weapon it took up to be drawn on it ([`REARM_WAIT`]).
@@ -198,7 +201,7 @@ const KEEP_IDLE: f32 = 30.0;
 
 impl Shooter {
     fn new(seq: u64, weapon: FormId, ws: &WeaponStats, timing: Timing) -> Shooter {
-        Shooter { seq, weapon, cycle: Cycle::new(ws, timing, false, ws.clip_size.max(1)), pulled: false, wait: 0.0, held: None, told: false, reload_timed: false, idle: 0.0, last_shot: None, sights: false, rearming: 0.0 }
+        Shooter { seq, weapon, cycle: Cycle::new(ws, timing, false, ws.clip_size.max(1)), pulled: false, wait: 0.0, held: None, told: false, reload_timed: false, idle: 0.0, last_shot: None, since_shot: None, sights: false, rearming: 0.0 }
     }
 
     /// It goes on to another use with the same gun: the gun's cycle (the time left
@@ -219,21 +222,27 @@ impl Shooter {
     /// A frame without a use: the cycle and the wait run on. Whether it is kept.
     fn rest(&mut self, t: &CombatTuning, dt: f32) -> bool {
         self.idle += dt;
-        self.wait = (self.wait - dt).max(0.0);
+        self.tick(dt);
         self.pulled = false;
         let _ = self.cycle.step(t, Input { trigger: false, reload: false, dt, carried: u32::MAX / 2 });
         self.idle < KEEP_IDLE
     }
 
-    /// Whether a pull now, in a frame of `dt` seconds that ends at `clock`, fires no sooner
+    /// A frame of `dt` seconds passes for its next pull.
+    fn tick(&mut self, dt: f32) {
+        self.wait = (self.wait - dt).max(0.0);
+        self.since_shot = self.since_shot.map(|t| t + dt);
+    }
+
+    /// Whether a pull now, in a frame of `dt` seconds already ticked, fires no sooner
     /// than the gun's time between shots after its last shot. The cycle counts from the
     /// moment within the frame at which the last shot was due, so on its own a shot in a
     /// long frame and the next in a short one leave closer by the clock: about 0.6 s apart
     /// for a gun of 0.67 s after a frame of 0.1 s (#8343). An automatic gun is left to its
     /// cycle, which keeps its rate over many shots [design].
-    fn spaced(&self, automatic: bool, clock: f32, dt: f32) -> bool {
+    fn spaced(&self, automatic: bool, dt: f32) -> bool {
         let Timing { interval, fire_delay, .. } = self.cycle.timing;
-        automatic || self.last_shot.is_none_or(|t| clock + (fire_delay - dt).max(0.0) - t >= interval - 1e-3)
+        automatic || self.since_shot.is_none_or(|t| t + (fire_delay - dt).max(0.0) >= interval - 1e-3)
     }
 
     /// Seconds before it can fire again: the wait before its next pull, or what is left
@@ -694,7 +703,7 @@ pub(crate) fn shoot(
             let delay_mult = g.combat_style(me).as_deref().map_or((1.0, 1.0), |st| st.semi_auto_delay_mult);
             let shooter = s.by.get_mut(&id).expect("inserted");
             shooter.idle = 0.0;
-            shooter.wait = (shooter.wait - dt).max(0.0);
+            shooter.tick(dt);
             // A script may change the gun while it is used (#2272).
             if shooter.cycle.restat(ws) {
                 shooter.reload_timed = false;
@@ -774,7 +783,7 @@ pub(crate) fn shoot(
             // No pull while it reloads (a pull would close a round-by-round reload after a
             // round); an empty magazine is reloaded at once, as the combat AI's gunmen do.
             let reloading = shooter.cycle.reloading();
-            let trigger = ready && !reloading && shooter.wait <= 0.0 && (ws.automatic || !shooter.pulled) && shooter.spaced(ws.automatic, clock, dt);
+            let trigger = ready && !reloading && shooter.wait <= 0.0 && (ws.automatic || !shooter.pulled) && shooter.spaced(ws.automatic, dt);
             shooter.pulled = trigger;
             let empty = shooter.cycle.magazine < shooter.cycle.ammo_use && shooter.cycle.regen.is_none();
             for e in shooter.cycle.step(&c.tuning, Input { trigger, reload: empty && !reloading, dt, carried: u32::MAX / 2 }) {
@@ -794,6 +803,7 @@ pub(crate) fn shoot(
                             }
                         }
                         shooter.last_shot = Some(clock);
+                        shooter.since_shot = Some(0.0);
                         // Drawn from the weapon's muzzle; else from the skeleton's node for
                         // it ([`shot_node`]); else from the eyes.
                         let node = if muzzle_at.contains_key(&id) { None } else { shot_node(rig, ws).and_then(|(i, n)| Some((*rig.nodes.get(i)?, n))) };
@@ -1141,7 +1151,11 @@ mod tests {
             let mut sh = Shooter::new(1, FormId(0x10), &ws, Timing { fire_delay, ..Timing::of(&ws, &ClipTiming::default(), &t) });
             let (mut clock, mut shots, mut least, mut most) = (0.0_f32, 0, f32::INFINITY, 0.0_f32);
             for _ in 0..3000 {
-                let pulls = |sh: &Shooter, dt: f32| !sh.pulled && (!floor || sh.spaced(false, clock + dt, dt));
+                // Whether a frame of `dt` seconds would pull the trigger.
+                let pulls = |sh: &Shooter, dt: f32| {
+                    let ticked = sh.since_shot.map(|t| t + dt);
+                    !sh.pulled && (!floor || Shooter { since_shot: ticked, ..Shooter::new(1, FormId(0x10), &ws, sh.cycle.timing) }.spaced(false, dt))
+                };
                 let due = match sh.cycle.phase {
                     Phase::Ready => pulls(&sh, long),
                     Phase::WindUp { left } => left <= SHORT,
@@ -1149,6 +1163,7 @@ mod tests {
                 };
                 let dt = if shots % 2 == 0 && due { long } else { SHORT };
                 let trigger = pulls(&sh, dt);
+                sh.tick(dt);
                 sh.pulled = trigger;
                 clock += dt;
                 if sh.cycle.step(&t, Input { trigger, reload: false, dt, carried: 10_000 }).iter().any(|e| matches!(e, Event::Fired { .. })) {
@@ -1156,7 +1171,7 @@ mod tests {
                     if let Some(gap) = sh.last_shot.map(|l| clock - l) {
                         (least, most) = (least.min(gap), most.max(gap));
                     }
-                    sh.last_shot = Some(clock);
+                    (sh.last_shot, sh.since_shot) = (Some(clock), Some(0.0));
                 }
             }
             assert!(shots > 20);
