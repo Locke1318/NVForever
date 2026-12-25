@@ -41,7 +41,7 @@
 //! that has not let go after [`FAST_FORWARD_MAX`] real seconds runs on at its own pace.
 //! The speed-up gives way to the host's frame rate [design, #8972]: while the host's
 //! frames average over [`FRAME_BUDGET`] it halves (down to 1, the scene's own pace), and
-//! while they stay under half of it it grows back by a quarter, each at most every
+//! while they stay under [`FRAME_ROOM`] it grows back by a quarter, each at most every
 //! [`EASE_WAIT`] seconds ([`Ease`]); at 10x a slow machine drew a frame every 2-6 s.
 //! The voices of lines said meanwhile end with their lines.
 //!
@@ -80,6 +80,13 @@ pub const FAST_FORWARD: f32 = 10.0;
 pub const FAST_FORWARD_MAX: f32 = 60.0;
 /// The host's frame time a fast forward keeps under (seconds; 20 frames a second) [design].
 pub const FRAME_BUDGET: f32 = 0.05;
+/// The host's frame time under which the speed-up grows back (seconds) [design]: the budget
+/// less the quarter it grows by, so frames that grow no faster than the speed-up are still
+/// within the budget after it, and it does not swing up and down. A steady 30 frames a
+/// second (33 ms) is under it.
+pub const FRAME_ROOM: f32 = FRAME_BUDGET / EASE_GROWTH;
+/// How much the speed-up grows by at a time [design].
+pub const EASE_GROWTH: f32 = 1.25;
 /// The least time between two changes of the fast forward's speed-up (real seconds) [design].
 pub const EASE_WAIT: f32 = 0.5;
 /// How often the host offers its scene again when nothing changed (seconds) [design].
@@ -297,8 +304,8 @@ impl Ease {
         let due = t - self.changed >= EASE_WAIT || dt >= EASE_WAIT;
         if due && avg > FRAME_BUDGET && self.scale > 1.0 {
             self.scale = (self.scale / 2.0).max(1.0);
-        } else if due && avg < FRAME_BUDGET / 2.0 && self.scale < FAST_FORWARD {
-            self.scale = (self.scale * 1.25).min(FAST_FORWARD);
+        } else if due && avg < FRAME_ROOM && self.scale < FAST_FORWARD {
+            self.scale = (self.scale * EASE_GROWTH).min(FAST_FORWARD);
         }
         if self.scale != before {
             self.changed = t;
@@ -871,11 +878,66 @@ mod tests {
         t += 0.08;
         assert_eq!(e.frame(0.08, t), None);
         assert_eq!(e.scale, before);
-        // Frames between a quarter and the budget hold the speed-up where it is.
+        // Frames between the room to grow and the budget hold the speed-up where it is.
         let mut e = Ease::start(0.0);
         e.scale = 4.0;
         for i in 1..100 {
-            assert_eq!(e.frame(0.04, i as f32 * 0.04), None);
+            assert_eq!(e.frame(0.045, i as f32 * 0.045), None);
+        }
+    }
+
+    #[test]
+    fn a_steady_30_fps_host_gets_its_full_speed_up_back_after_a_hitch() {
+        const FRAME: f32 = 1.0 / 30.0;
+        let mut e = Ease::start(0.0);
+        let mut t = 0.0;
+        let mut run = |e: &mut Ease, dt: f32, n: u32| {
+            for _ in 0..n {
+                t += dt;
+                e.frame(dt, t);
+            }
+        };
+        run(&mut e, FRAME, 60);
+        assert_eq!(e.scale, FAST_FORWARD, "30 frames a second is within the budget");
+        run(&mut e, 0.1, 1);
+        assert!(e.scale < FAST_FORWARD, "the hitch halves it");
+        run(&mut e, FRAME, 90);
+        assert_eq!(e.scale, FAST_FORWARD, "back within three seconds");
+        // Several hitches in a row, down to the scene's own pace: it still comes back.
+        run(&mut e, 0.6, 5);
+        assert_eq!(e.scale, 1.0);
+        run(&mut e, FRAME, 300);
+        assert_eq!(e.scale, FAST_FORWARD);
+    }
+
+    /// A host whose frames take longer the faster the clock runs settles on a speed-up: once
+    /// it has grown back it is not halved again.
+    #[test]
+    fn a_host_near_the_frame_budget_does_not_swing() {
+        for base in [0.0f32, 0.01, 0.02, 0.03, 0.045, 0.049] {
+            for full in [0.045f32, 0.049, 0.051, 0.055, 0.07, 0.1, 0.2] {
+                let mut e = Ease::start(0.0);
+                let (mut t, mut grown) = (0.0, false);
+                for _ in 0..2000 {
+                    let dt = base + (full - base).max(0.0) * e.scale / FAST_FORWARD;
+                    let before = e.scale;
+                    t += dt;
+                    if e.frame(dt, t).is_some() {
+                        assert!(!(grown && e.scale < before), "base {base}, at full speed {full}: down again to {} after growing", e.scale);
+                        grown |= e.scale > before;
+                    }
+                }
+            }
+        }
+        // Frames about the budget whatever the speed-up: it only ever goes down.
+        let mut e = Ease::start(0.0);
+        let (mut t, mut last) = (0.0, e.scale);
+        for i in 0..2000 {
+            let dt = if i % 2 == 0 { 0.045 } else { 0.056 };
+            t += dt;
+            e.frame(dt, t);
+            assert!(e.scale <= last);
+            last = e.scale;
         }
     }
 
