@@ -1281,8 +1281,8 @@ mod tests {
         assert_eq!(modlist_active(&modlist), vec!["[LATE] Mod (v1.2)", "Good Mod"]);
 
         // Layout::from_ini and Layout::open reject traversal / absolute selected_profile and --profile.
-        let bad_ini = format!("[General]\r\nselected_profile=../../outside_profile\r\n");
-        assert!(Layout::from_ini(&inst, &bad_ini).is_none());
+        let bad_ini = "[General]\r\nselected_profile=../../outside_profile\r\n";
+        assert!(Layout::from_ini(&inst, bad_ini).is_none());
         let abs_ini = format!("[General]\r\nselected_profile={}\r\n", outside_profile.display());
         assert!(Layout::from_ini(&inst, &abs_ini).is_none());
         assert!(Layout::open(&inst, Some("../../outside_profile")).is_err());
