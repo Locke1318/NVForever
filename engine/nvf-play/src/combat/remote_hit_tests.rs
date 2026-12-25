@@ -181,7 +181,7 @@ fn an_ammunitions_fatigue_is_the_bean_bags_and_only_for_a_weapon_that_loads_it()
 }
 
 fn shot(point: V3) -> ImpactFx {
-    ImpactFx { impact: FormId(0x700), shooter: FormId::PLAYER_REF, point, normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: false, no_decal: false, splatter: false, shot: None }
+    ImpactFx { impact: FormId(0x700), shooter: FormId::PLAYER_REF, point, normal: [0.0, 0.0, 1.0], dir: [0.0, 0.0, -1.0], actor: None, no_spray: false, no_decal: false, splatter: false, shot: None, stump: None }
 }
 
 #[test]
