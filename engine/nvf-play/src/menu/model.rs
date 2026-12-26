@@ -3031,14 +3031,10 @@ impl MenuModel {
                 if r.kind == Some(ItemKind::CaravanCard) {
                     return Ok(format!("{} is played at a Caravan table", name(&r)));
                 }
-                // Ammo the weapon in hand fires is loaded into it [documented: GECK wiki
-                // Playable Items, ammo in the Pip-Boy can be equipped; the rest hypothesis,
-                // observer check 10053-ammo-tab-choice]: the type already loaded and a dim row
-                // are left alone.
+                // Ammo the weapon in hand fires is loaded into it, the type already loaded
+                // too; a dim row does nothing [observed: capture p58f_ammo_tab_10053,
+                // 2026-12-26].
                 if let (Some(ItemKind::Ammo), Some(firable)) = (r.kind, self.firable_ammo.as_ref()) {
-                    if self.current_ammo == Some(r.item) {
-                        return Ok(format!("{} is loaded already", name(&r)));
-                    }
                     if !firable.contains(&r.item) {
                         return Ok(format!("{} doesn't fit the weapon in hand", name(&r)));
                     }
@@ -3216,15 +3212,15 @@ pub fn nearest_container(
 /// anything: the game takes off what is worn ([`World::unequip_check`]) and puts on or uses
 /// the rest ([`World::equip_check`], the checks `World::equip_at` runs: a book that teaches
 /// nothing, a broken weapon and misc are refused); a Caravan card is for the table. Ammo is
-/// loaded when the weapon in hand fires it and has another kind in ([`Row::dim`],
-/// [`Row::loaded`]; #10053).
+/// loaded when the weapon in hand fires it, the kind in it too ([`Row::dim`]; #10053)
+/// [hypothesis: the original's hint on the loaded row was not looked at].
 /// The Pip-Boy's equip hint reads it (#1896). `false` for a folder row (Enter opens it).
 pub fn enter_acts(world: &World<'_>, r: &Row) -> bool {
     if r.folder.is_some() || r.kind == Some(ItemKind::CaravanCard) {
         return false;
     }
     if r.kind == Some(ItemKind::Ammo) {
-        return !r.loaded && !r.dim;
+        return !r.dim;
     }
     if r.equipped {
         world.unequip_check(PLAYER, r.item).is_ok()

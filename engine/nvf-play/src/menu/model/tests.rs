@@ -1523,7 +1523,8 @@ fn misc_folders_and_skill_books() {
 }
 
 /// Enter on ammo (#10053): the type the weapon in hand fires is loaded and marked at once;
-/// the loaded one and one it cannot fire are left alone, and the equip hint says so.
+/// the loaded one is loaded again, one it cannot fire is left alone, and the equip hint
+/// says so.
 #[test]
 fn enter_on_ammo_loads_it_into_the_weapon_in_hand() {
     let f = fixture();
@@ -1541,10 +1542,10 @@ fn enter_on_ammo_loads_it_into_the_weapon_in_hand() {
     let a = m.apply(&mut w, Command::One);
     assert_eq!((a.load_ammo, a.used, a.changed), (Some(FormId(BULLETS)), None, true));
     assert_eq!(crate::ui_sounds::menu_event(Command::One, &before, &m, &a), Some(crate::ui_sounds::UiEvent::Equipped { item: FormId(BULLETS), on: true }));
-    assert!(row(&m).loaded && !enter_acts(&w, &row(&m)));
-    // Loaded already.
+    assert!(row(&m).loaded && enter_acts(&w, &row(&m)));
+    // The loaded one again.
     let a = m.apply(&mut w, Command::One);
-    assert_eq!((a.load_ammo, a.changed), (None, false));
+    assert_eq!((a.load_ammo, a.changed), (Some(FormId(BULLETS)), true));
     // Fists or a weapon that does not fire it: dim, refused.
     for firable in [vec![], vec![FormId(0x9F0)]] {
         (m.firable_ammo, m.current_ammo) = (Some(firable), None);

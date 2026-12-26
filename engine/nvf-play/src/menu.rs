@@ -1619,8 +1619,9 @@ fn drop_takes_rounds(cmd: Command, asked: Option<Command>, coop: bool) -> bool {
 }
 
 /// What [`apply_input`] asks of the rest of the game: the weapon in hand (a drop's loaded
-/// rounds, ammo chosen for it), the players present and the Keep Chosen Ammo tweak.
-type InputGame<'w> = (Option<ResMut<'w, crate::combat::Combat>>, Option<Res<'w, crate::lobby::LobbyState>>, Option<Res<'w, crate::tweaks::TweakSettings>>);
+/// rounds, ammo chosen for it) and whether it is out, the players present and the Keep
+/// Chosen Ammo tweak.
+type InputGame<'w> = (Option<ResMut<'w, crate::combat::Combat>>, Option<Res<'w, crate::lobby::LobbyState>>, Option<Res<'w, crate::tweaks::TweakSettings>>, Option<Res<'w, crate::control::PlayerControl>>);
 
 #[allow(clippy::too_many_arguments)]
 fn apply_input(
@@ -1636,7 +1637,7 @@ fn apply_input(
     (mut taken, mut stolen): (MessageWriter<crate::crime::ItemsTaken>, MessageWriter<crate::pickpocket::Pickpocketed>),
     mut held: ResMut<PromptKeys>,
     after: Option<Res<crate::after_combat::AfterCombat>>,
-    (mut combat, coop, tweaks): InputGame,
+    (mut combat, coop, tweaks, control): InputGame,
     (mut mobile_barter, mut normal_barter): (barter_touch::Commits, normal_touch::Commits),
     mut physical_meter:Query<&mut PhysicalMeterPaint>,
     tutorial: Option<Res<crate::tutorial_menu::TutorialView>>,
@@ -1789,7 +1790,8 @@ fn apply_input(
             }
             if let (Some(ammo), Some(c)) = (a.load_ammo, combat.as_deref_mut()) {
                 let keep = tweaks.as_deref().is_some_and(|t| t.keep_chosen_ammo);
-                c.load_chosen(ammo, keep, crate::combat::god_mode(), |a| crate::combat::player_count(&sim, Some(a)) > 0);
+                let out = control.as_deref().is_some_and(|c| c.weapon_out);
+                c.load_chosen(ammo, out, keep, crate::combat::god_mode(), |a| crate::combat::player_count(&sim, Some(a)) > 0);
             }
             let refreshed_rows = a.changed
                 || m.folder != folder_before
