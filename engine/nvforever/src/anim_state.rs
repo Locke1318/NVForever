@@ -33,6 +33,11 @@
 //! (`AnimState::weapon_play`), by its level form: the up and down forms are blended in and
 //! not told [design]. A jump's start (`JumpStart`) is not told: no body plays one [gap left].
 //!
+//! The attack, reload, jam or block clip playing is told too, with its file and time
+//! (`AnimState::weapon_clip`), so scripts see it beside the body's own clip; the player's
+//! draw and holster clips as well. Not told: an NPC's draw and holster and any block's hold
+//! (their groups are read from the action), the aim clips and the hand grip [gap left].
+//!
 //! At exit `anim state summary` counts how often each action began on an actor (the
 //! smoke test `anim-state` reads it).
 //!
@@ -41,7 +46,7 @@
 //! player's throws only.
 
 use fnv_extender::traits::*;
-use crate::attack_anims::CombatPose;
+use crate::attack_anims::{Attack, CombatPose};
 use crate::idles::{ActorIdle, PlayerIdles};
 use crate::limbs::ActorRig;
 use crate::locomotion::{Dying, Flinch, Locomotion};
@@ -155,7 +160,7 @@ fn group(dir: MoveDir, fast: bool) -> &'static str {
 }
 
 /// Strip a leading `meshes\` prefix and normalize slashes for kNVSE sequence paths.
-fn strip_meshes(path: &str) -> String {
+pub(crate) fn strip_meshes(path: &str) -> String {
     let p = path.replace('/', "\\");
     match p.get(..7) {
         Some(head) if head.eq_ignore_ascii_case("meshes\\") => p[7..].to_string(),
@@ -207,6 +212,11 @@ fn tell(
     now.clear();
     updates.clear();
     let mut new_info: Vec<(String, SequenceInfo)> = Vec::new();
+    // A weapon clip's header, the first time it plays, for GetAnimationAttributes.
+    let tell_info = |told_info: &mut HashSet<String>, path: &str, clip: &nvf_assets::anim_play::Clip| {
+        let k = path.to_ascii_lowercase();
+        (!k.is_empty() && told_info.insert(k)).then(|| (path.to_string(), sequence_info_of(clip)))
+    };
     for (rig, vis, lo, hold, pose, idle, flinch, dying) in &actors {
         if rig.reference == FormId::PLAYER_REF.0 || !vis.get() || dying {
             continue;
@@ -257,7 +267,9 @@ fn tell(
             }
             rel
         });
-        let st = AnimState { action, moving, group, jump, weapon_play: pose.and_then(|p| p.attack.as_ref()?.play.clone()), iron_sights: false, throwing: false, mine: false, forced_hit, at: 0.0, clip };
+        let attack = pose.and_then(|p| p.attack.as_ref());
+        new_info.extend(attack.and_then(|a| tell_info(&mut told_info, &a.path, &a.clip.clip)));
+        let st = AnimState { action, moving, group, jump, weapon_play: attack.and_then(|a| a.play.clone()), weapon_clip: attack.map(Attack::told), iron_sights: false, throwing: false, mine: false, forced_hit, at: 0.0, clip };
         if !told.contains(&rig.reference) && stats.actors.contains(&rig.reference) {
             stats.again += 1;
             if stats.again <= LOGGED_CHANGES {
@@ -322,7 +334,11 @@ fn tell(
         }
         rel
     });
-    let st = AnimState { action: weapon_action.or(idle_action).or(landing), moving, group: Some(group(moving, !walk)), jump, weapon_play: body.as_deref().and_then(|b| b.weapon_play()), iron_sights, throwing, mine, forced_hit: false, at: 0.0, clip: player_clip };
+    let weapon_clip = body.as_deref().and_then(|b| b.weapon_clip(first_person)).map(|(told, clip)| {
+        new_info.extend(tell_info(&mut told_info, &told.path, clip));
+        told
+    });
+    let st = AnimState { action: weapon_action.or(idle_action).or(landing), moving, group: Some(group(moving, !walk)), jump, weapon_play: body.as_deref().and_then(|b| b.weapon_play()), weapon_clip, iron_sights, throwing, mine, forced_hit: false, at: 0.0, clip: player_clip };
     stats.note(FormId::PLAYER_REF.0, &st);
     updates.push((FormId::PLAYER_REF, st));
     let gone_list: Vec<u32> = told.difference(now).copied().collect();

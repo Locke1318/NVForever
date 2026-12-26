@@ -3888,6 +3888,7 @@ pub fn bridge_player_anim_state(
         group,
         jump: prev.jump,
         weapon_play: prev.weapon_play,
+        weapon_clip: prev.weapon_clip,
         iron_sights,
         throwing: prev.throwing,
         mine: prev.mine,

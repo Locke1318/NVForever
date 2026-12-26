@@ -196,6 +196,9 @@ pub struct AnimState {
     /// that is another one each time a clip starts, and its group's name
     /// (`fnv_actor::player_clips::weapon_group`).
     pub weapon_play: Option<(u32, Arc<str>)>,
+    /// The weapon clip playing now, until it ends: what the animation getters read beside
+    /// the body's own clip.
+    pub weapon_clip: Option<WeaponClip>,
     /// The player only: aiming down a gun's sights (IsPlayerActionActive 9).
     pub iron_sights: bool,
     /// The player only: within [`THROW_ACTION_SECONDS`] of a throw's start
@@ -211,6 +214,38 @@ pub struct AnimState {
     pub clip: Option<String>,
     /// When ([`Game::time`]) it was told (for traces; it does not expire).
     pub at: f64,
+}
+
+/// A weapon clip playing on an actor (an attack, a reload, a jam, a block's reaction; the
+/// player's draw and holster too).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WeaponClip {
+    /// Its file, a path under meshes, as [`AnimState::clip`].
+    pub path: Arc<str>,
+    /// Its group's name (`fnv_actor::player_clips::weapon_group`), else its sequence's.
+    pub group: Arc<str>,
+    /// Its time now, on its own keys, seconds.
+    pub time: f32,
+}
+
+impl AnimState {
+    /// The group of the weapon's animation: the clip playing, else what the action says
+    /// (drawing, putting away, holding a block, whose clips the engine does not tell).
+    pub fn weapon_group(&self) -> Option<&str> {
+        self.weapon_clip.as_ref().map(|c| &*c.group).or_else(|| match self.action? {
+            AnimAction::Equip => Some("Equip"),
+            AnimAction::Unequip => Some("Unequip"),
+            AnimAction::Block => Some("BlockIdle"),
+            _ => None,
+        })
+    }
+
+    /// Whether the body plays the group spelt `name` (any case): its movement, a jump over
+    /// it, or the weapon's. Several play at once: an actor shooting on the spot plays Idle
+    /// and its attack [documented: GetSequenceAnimGroup's slots, each with its own group].
+    pub fn plays_group(&self, name: &str) -> bool {
+        [self.group, self.jump, self.weapon_group()].into_iter().flatten().any(|g| g.eq_ignore_ascii_case(name))
+    }
 }
 
 /// GetAnimAction of a shot `t` seconds into its clip of `len` seconds, the shot leaving

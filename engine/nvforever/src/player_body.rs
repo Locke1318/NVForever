@@ -2381,6 +2381,19 @@ impl PlayerBody {
         self.motion.weapon_play.clone()
     }
 
+    /// The attack, reload, jam, draw or holster clip playing in that view's rig, the last
+    /// started first, as the animation getters read it (`anim_state`).
+    pub fn weapon_clip(&self, first_person: bool) -> Option<(fnv_game::anim_state::WeaponClip, &Arc<Clip>)> {
+        let b = self.body.as_ref()?;
+        let rig = if first_person { b.first.as_ref().unwrap_or(&b.third) } else { &b.third };
+        let layer = rig.animator.layers.iter().filter(|l| matches!(l.tag, TAG_ATTACK | TAG_RELOAD | TAG_EQUIP) && !l.finished() && !l.is_leaving())
+            .min_by(|a, b| a.time.total_cmp(&b.time))?;
+        let info = rig.clips.values().flatten().find(|c| Arc::ptr_eq(&c.clip, &layer.clip))?;
+        let group = weapon_group(&info.clip.name, &info.path).unwrap_or(&info.clip.name);
+        let told = fnv_game::anim_state::WeaponClip { path: crate::anim_state::strip_meshes(&info.path).into(), group: group.into(), time: info.clip.start + layer.time };
+        Some((told, &info.clip))
+    }
+
     /// The rigs built with their animators and any held weapon's own idle/free material
     /// clip + elapsed clock (`actor_materials::pose_player`) [design].
     pub(crate) fn material_rigs(&self) -> Vec<MaterialRig<'_>> {

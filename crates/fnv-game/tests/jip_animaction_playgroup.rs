@@ -7,7 +7,7 @@ use crate::common;
 
 use common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::anim_state::{jump_group, AnimAction, AnimState, MoveDir};
+use fnv_game::anim_state::{jump_group, AnimAction, AnimState, MoveDir, WeaponClip};
 use fnv_game::game::{Game, GameConfig, RunCtx};
 use fnv_game::GameData;
 use fnv_script::vm::XVal;
@@ -430,4 +430,51 @@ fn playgroup_fires_for_each_attack_reload_and_block_clip() {
         g.set_anim_state(a, block(p));
     }
     assert_eq!((seen(&g, "BlockIdle"), seen(&g, "BlockHit")), ((1.0, 170.0), (1.0, 171.0)));
+}
+
+/// The animation getters read the weapon clip playing beside the body's own: a shot, a
+/// reload, a jam, a block, and a jump.
+#[test]
+fn getters_read_the_weapon_clip_playing() {
+    let f = fixture();
+    let mut g = game(&f);
+    let a = FormId(ACTOR_A);
+    let mut ask = |g: &mut Game<'_>, call: &str| {
+        q(g, &format!("SetUIFloat \"HUDMainMenu/Probe/_got\" (TestActorA.{call})"));
+        ui(g, "got")
+    };
+    let state = |action: Option<AnimAction>, clip: Option<(&str, &str, f32)>| AnimState {
+        group: Some("Idle"),
+        clip: Some(r"characters\_male\locomotion\mtidle.kf".into()),
+        action,
+        weapon_clip: clip.map(|(path, group, time)| WeaponClip { path: path.into(), group: group.into(), time }),
+        ..Default::default()
+    };
+    let shot = r"characters\_male\1hpattackrightis.kf";
+    let rows = |calls: &[(&str, f64)], g: &mut Game<'_>, ask: &mut dyn FnMut(&mut Game<'_>, &str) -> f64, when: &str| {
+        for (call, want) in calls {
+            assert_eq!(ask(g, call), *want, "{when}: {call}");
+        }
+    };
+    g.set_anim_state(a, state(Some(AnimAction::Attack), Some((shot, "AttackRightIS", 0.25))));
+    rows(&[
+        ("IsAnimPlaying AttackRightIS", 1.0), ("IsAnimPlaying Idle", 1.0), ("IsAnimPlaying AttackRight", 0.0),
+        ("IsAnimPlayingAlt \"AttackRightIS\"", 1.0), ("GetSequenceAnimGroup 4", 35.0), ("GetSequenceAnimGroup 0", 0.0),
+        ("IsAnimSequencePlaying \"Characters/_Male/1hpAttackRightIS.kf\"", 1.0), ("GetAnimCurrentTime \"Characters/_Male/1hpAttackRightIS.kf\"", 0.25),
+        ("IsAnimPlayingEx 3", 1.0), ("IsAnimPlayingEx 3 2", 1.0), ("IsAnimPlayingEx 3 1", 0.0), ("IsAnimPlayingEx 3 0 4", 1.0), ("IsAnimPlayingEx 3 0 1", 0.0),
+        ("IsAnimPlayingEx 4", 0.0), ("IsAnimPlayingEx 5", 0.0),
+    ], &mut g, &mut ask, "a sighted shot");
+    // The clip's last frames, once the attack's action is over.
+    g.set_anim_state(a, state(None, Some((shot, "AttackRightIS", 0.6))));
+    rows(&[("IsAnimPlaying AttackRightIS", 1.0), ("GetSequenceAnimGroup 4", 35.0), ("IsAnimPlayingEx 3", 1.0)], &mut g, &mut ask, "a shot's end");
+    g.set_anim_state(a, state(Some(AnimAction::Reload), Some((r"characters\_male\1hpreloada.kf", "ReloadA", 1.0))));
+    rows(&[("IsAnimPlaying ReloadA", 1.0), ("GetSequenceAnimGroup 4", 177.0), ("IsAnimPlayingEx 4", 1.0), ("IsAnimPlayingEx 3", 0.0), ("IsAnimPlaying AttackRightIS", 0.0)], &mut g, &mut ask, "a reload");
+    g.set_anim_state(a, state(Some(AnimAction::Jam), Some((r"characters\_male\1hpjama.kf", "JamA", 0.1))));
+    rows(&[("IsAnimPlayingEx 5", 1.0), ("IsAnimPlayingEx 4", 0.0), ("GetSequenceAnimGroup 4", 200.0)], &mut g, &mut ask, "a jam");
+    g.set_anim_state(a, state(Some(AnimAction::Block), None));
+    rows(&[("IsAnimPlaying BlockIdle", 1.0), ("IsAnimPlayingEx 1 3", 1.0)], &mut g, &mut ask, "a block held");
+    g.set_anim_state(a, AnimState { jump: Some("JumpLoopForward"), ..state(None, None) });
+    rows(&[("IsAnimPlayingEx 2 5", 1.0), ("IsAnimPlaying JumpLoopForward", 1.0)], &mut g, &mut ask, "a jump");
+    g.set_anim_state(a, state(None, None));
+    rows(&[("IsAnimPlayingEx 2 5", 0.0), ("IsAnimPlaying AttackRightIS", 0.0), ("IsAnimPlayingEx 3", 0.0), ("GetSequenceAnimGroup 4", -1.0)], &mut g, &mut ask, "standing");
 }
