@@ -269,7 +269,7 @@ impl Plugin for MenuPlugin {
                     sync_refresh_items_list,
                     publish_menu_picks,
                     sync_jip_barter_overrides,
-                    (sync_script_item_filter_steps, quantity_keys, menu_keys, menu_mouse, quantity_mouse, apply_input).chain().run_if(menu_open),
+                    (sync_script_item_filter_steps, quantity_keys, menu_keys, menu_mouse, quantity_mouse, apply_input.in_set(MenuCommands)).chain().run_if(menu_open),
                     publish_jip_menus,
                     draw,
                 )
@@ -1622,6 +1622,12 @@ fn drop_takes_rounds(cmd: Command, asked: Option<Command>, coop: bool) -> bool {
 /// rounds, ammo chosen for it) and whether it is out, the players present and the Keep
 /// Chosen Ammo tweak.
 type InputGame<'w> = (Option<ResMut<'w, crate::combat::Combat>>, Option<Res<'w, crate::lobby::LobbyState>>, Option<Res<'w, crate::tweaks::TweakSettings>>, Option<Res<'w, crate::control::PlayerControl>>);
+
+/// [`apply_input`]: the menus' commands, applied. The Pip-Boy's Ammo tab writes
+/// [`crate::combat::Combat`] there, so what draws from it in `PlaySet::Ui` runs after this
+/// and shows the ammo chosen in the same frame (tests/play_schedule.rs holds the order).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct MenuCommands;
 
 #[allow(clippy::too_many_arguments)]
 fn apply_input(
