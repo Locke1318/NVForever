@@ -1815,6 +1815,7 @@ pub fn add_script_package(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, St
         e.package_invalidated = false;
     }
     e.script_package = Some(p);
+    e.script_package_before_fight = None;
     // Judged before its begin script runs.
     g.weigh_script_package(r);
     if g.hold_for_talk(r, Some(p)) {
@@ -1883,6 +1884,7 @@ pub fn evaluate_package(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, Str
     if g.walk_up_greets.remove(&r).is_some() {
         tracing::info!("dialogue: {r} EvaluatePackage drops its pending StartConversation walk-up (#4919)");
     }
+    g.no_hold_for_asked_choice(r);
     g.evaluate_package(r);
     none()
 }
