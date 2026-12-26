@@ -1053,8 +1053,8 @@ impl<'a> Game<'a> {
     /// Goodbye flag: the talk goes back to the companion's topics after them [observed:
     /// FalloutNV.esm and the add-ons, `fnvtool dialogue lines --topic FollowersTrade`,
     /// 2026-12-25]. Kept back until the conversation had ended, the menu never came for a
-    /// player who stayed in it (#10060) [design: the order; hypothesis: the original opens it
-    /// there too].
+    /// player who stayed in it (#10060) [design: after the line; the original opens it at once
+    /// with the choice, over the line: docs/design/followers.md §5].
     pub(crate) fn open_held_container(&mut self) {
         let mut held = std::mem::take(&mut self.container_after_line);
         held.retain(|r| !self.is_dead(*r));
