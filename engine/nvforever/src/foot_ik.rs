@@ -20,7 +20,11 @@
 //!   propagated, on top of the animated pose: the clips stand on level ground at the
 //!   actor's root, so each foot is moved up or down by the ground's height under it
 //!   against the root. The body is lowered as far as the lower foot must go
-//!   ([`MAX_DROP`] at most), since a straight leg cannot reach further; then each leg is
+//!   ([`MAX_DROP`] at most), since a straight leg cannot reach further, or raised as far as
+//!   the lower foot stands above the root ([`MAX_RISE`] at most): going up stairs the drawn
+//!   root eases after the feet (`nvf_play::phys::step_lift`) and both feet have their steps
+//!   above it, which folded both knees. Not the player's body in first person, whose eyes
+//!   are held at the view, eased the same way. Then each leg is
 //!   bent by a two-bone solve (thigh and calf, the knee kept in the plane the animation
 //!   bends it in) so its ankle reaches its own ground, the higher foot's knee bending the
 //!   more. Each foot then turns to lie on the slope under it ([`MAX_TILT`] at most),
@@ -53,6 +57,9 @@ pub const ACTIVE_RADIUS: f32 = 2500.0;
 /// The body is lowered at most this far for a foot below the root, skeleton units: about
 /// half a shin, past which a bent stance looks wrong [design].
 pub const MAX_DROP: f32 = 28.0;
+/// The body is raised at most this far when both feet stand above the root, skeleton units
+/// [design: about what the drawn root lies behind at a run up steep stairs].
+pub const MAX_RISE: f32 = 28.0;
 /// A foot is raised at most this far above where the animation puts it [design].
 pub const MAX_RAISE: f32 = 40.0;
 /// A foot turns at most this far to lie on a slope, radians (about 35°) [design].
@@ -97,7 +104,7 @@ struct Legs {
 pub struct FootIk {
     /// `None` when the skeleton has no legs to place.
     legs: Option<Legs>,
-    /// As eased: how far the body is lowered (≤ 0), each foot raised above that (≥ 0),
+    /// As eased: how far the body is moved (down < 0, up > 0), each foot raised above that (≥ 0),
     /// and each foot's turn onto the slope (actor space).
     drop: f32,
     raise: [f32; 2],
@@ -120,6 +127,7 @@ pub struct FootIkStats {
     /// Actors (references) whose feet were moved noticeably (over a unit) at some time.
     pub placed: HashSet<u32>,
     pub largest_drop: f32,
+    pub largest_rise: f32,
     pub largest_raise: f32,
     /// Who had the largest raise.
     pub largest_raise_by: u32,
@@ -207,11 +215,12 @@ pub fn planted(lift: f32) -> f32 {
     1.0 - ((lift - PLANTED) / (LIFTED - PLANTED)).clamp(0.0, 1.0)
 }
 
-/// How far the body is lowered and each foot raised for ground `h` under each foot (game
-/// units against the root, positive up).
-pub fn drop_and_raise(h: [f32; 2]) -> (f32, [f32; 2]) {
+/// How far the body is moved and each foot raised above that for ground `h` under each foot
+/// (game units against the root, positive up). The body goes up, with both feet above the
+/// root, only where it `may_rise`.
+pub fn drop_and_raise(h: [f32; 2], may_rise: bool) -> (f32, [f32; 2]) {
     let h = h.map(|h| h.clamp(-MAX_DROP, MAX_RAISE));
-    let drop = h[0].min(h[1]).min(0.0);
+    let drop = h[0].min(h[1]).min(if may_rise { MAX_RISE } else { 0.0 });
     (drop, h.map(|h| (h - drop).clamp(0.0, MAX_RAISE)))
 }
 
@@ -344,7 +353,7 @@ pub(crate) fn place(
     mut transforms: Query<&mut Transform>,
     mut stats: ResMut<FootIkStats>,
     (mut land, mut todo): (Local<LandCache>, Local<Vec<Todo>>),
-    bridge: Option<Res<nvf_codemods::codemod_p4a::Phase4aBridge>>,
+    (bridge, control): (Option<Res<nvf_codemods::codemod_p4a::Phase4aBridge>>, Option<Res<nvf_play::control::PlayerControl>>),
 ) {
     let t0 = std::time::Instant::now();
     let ease = 1.0 - (-EASE_RATE * time.delta_secs()).exp();
@@ -355,6 +364,8 @@ pub(crate) fn place(
         p.world.update_queries();
     }
 
+    // In first person the player's body is hung from the view (`player_body.rs`).
+    let player_rises = control.as_deref().is_none_or(|c| c.third_person_view());
     // The player's body first, then the NPCs: (root, rig, may stand, the character's key).
     // Kept across frames; drained below, so it starts empty.
     todo.clear();
@@ -466,7 +477,7 @@ pub(crate) fn place(
                 want_tilt[s] = tilt_onto(n_actor, planted(ankle.z - legs.ankle_bind[s]));
             }
         }
-        let (want_drop, want_raise) = drop_and_raise(want_h);
+        let (want_drop, want_raise) = drop_and_raise(want_h, rig.reference != FormId::PLAYER_REF.0 || player_rises);
         st.drop += (want_drop - st.drop) * ease;
         for s in 0..2 {
             st.raise[s] += (want_raise[s] - st.raise[s]) * ease;
@@ -493,7 +504,7 @@ pub(crate) fn place(
             continue;
         }
 
-        // Lower the body.
+        // Lower or raise the body.
         let lower = Vec3::Z * st.drop;
         let body_t = body_local.translation + body_parent.matrix3.inverse() * lower;
         if let Ok(mut t) = transforms.get_mut(rig.nodes[legs.body]) {
@@ -527,10 +538,11 @@ pub(crate) fn place(
 
         let raise = st.raise[0].max(st.raise[1]);
         let tilt = st.tilt.iter().map(|t| t.angle_between(Quat::IDENTITY)).fold(0.0, f32::max);
-        if -st.drop > 1.0 || raise > 1.0 {
+        if st.drop.abs() > 1.0 || raise > 1.0 {
             stats.placed.insert(rig.reference);
         }
         stats.largest_drop = stats.largest_drop.max(-st.drop);
+        stats.largest_rise = stats.largest_rise.max(st.drop);
         if raise > stats.largest_raise {
             (stats.largest_raise, stats.largest_raise_by) = (raise, rig.reference);
         }
@@ -547,11 +559,12 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<FootIkStats>) {
     }
     let player = stats.placed.contains(&FormId::PLAYER_REF.0);
     info!(
-        "foot ik: {} actors with legs, {} actors stood on uneven ground ({}the player), largest body drop {:.1} units, foot raise {:.1} units ({:08X}), foot tilt {:.0}°; ground found under {} of {} feet looked at ({} too high to stand on); {} actor-frames placed, left out {} hidden or dead, {} seated, {} off the ground, {} far; {:.3} ms a frame",
+        "foot ik: {} actors with legs, {} actors stood on uneven ground ({}the player), largest body drop {:.1} units, body rise {:.1} units, foot raise {:.1} units ({:08X}), foot tilt {:.0}°; ground found under {} of {} feet looked at ({} too high to stand on); {} actor-frames placed, left out {} hidden or dead, {} seated, {} off the ground, {} far; {:.3} ms a frame",
         stats.rigged,
         stats.placed.len(),
         if player { "" } else { "not " },
         stats.largest_drop,
+        stats.largest_rise,
         stats.largest_raise,
         stats.largest_raise_by,
         stats.largest_tilt.to_degrees(),
@@ -635,14 +648,27 @@ mod tests {
 
     #[test]
     fn the_lower_foot_lowers_the_body() {
-        let (drop, raise) = drop_and_raise([8.0, -6.0]);
-        assert_eq!(drop, -6.0);
-        assert_eq!(raise, [14.0, 0.0]);
-        let (drop, raise) = drop_and_raise([3.0, 2.0]);
-        assert_eq!(drop, 0.0);
-        assert_eq!(raise, [3.0, 2.0]);
-        let (drop, _) = drop_and_raise([-100.0, 0.0]);
-        assert_eq!(drop, -MAX_DROP);
+        for rises in [false, true] {
+            let (drop, raise) = drop_and_raise([8.0, -6.0], rises);
+            assert_eq!(drop, -6.0);
+            assert_eq!(raise, [14.0, 0.0]);
+            let (drop, _) = drop_and_raise([-100.0, 0.0], rises);
+            assert_eq!(drop, -MAX_DROP);
+            // One foot on the root's level, the other on a step: the knee bends, as before.
+            assert_eq!(drop_and_raise([0.0, 12.0], rises), (0.0, [0.0, 12.0]));
+        }
+    }
+
+    #[test]
+    fn both_feet_above_the_root_raise_the_body_not_the_knees() {
+        // Up stairs, the drawn root behind: the lower foot's leg keeps the animation's bend.
+        let (body, raise) = drop_and_raise([18.0, 10.0], true);
+        assert_eq!((body, raise), (10.0, [8.0, 0.0]));
+        // No further than its limit; the legs take the rest.
+        let (body, raise) = drop_and_raise([38.0, 36.0], true);
+        assert_eq!((body, raise), (MAX_RISE, [38.0 - MAX_RISE, 36.0 - MAX_RISE]));
+        // The body hung from the first-person view stays under it.
+        assert_eq!(drop_and_raise([18.0, 10.0], false), (0.0, [18.0, 10.0]));
     }
 
     #[test]

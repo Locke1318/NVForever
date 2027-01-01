@@ -3718,9 +3718,12 @@ tests are in the same file).
   from them. Ground more than 40 units above the root is not stood on (the foot is
   inside a rock or a crate): that foot keeps the animation.
 - **Body and legs**: with `h` the ground's height under a foot against the root, the
-  body (`Bip01 NonAccum`) is lowered by the lower of the two when it is below the root
-  (28 units at most), and each foot is then raised by its own `h` less that drop (40
-  units at most). A two-bone solve turns the thigh and the calf so the ankle reaches
+  body (`Bip01 NonAccum`) is moved by the lower of the two, down when it is below the root
+  or up when both are above it (28 units at most either way), and each foot is then raised
+  by its own `h` less that (40 units at most). Up matters on stairs: the drawn root eases
+  after the feet (physics.md §6.11) and lies some 20 units under them all the way up, so
+  both feet had their steps above the root and both knees folded. The player's body in
+  first person is not raised: its eyes are held at the view, which eases the same way. A two-bone solve turns the thigh and the calf so the ankle reaches
   that point, the knee staying in the plane the animation bends it in (a straight leg
   bends forward); the bone lengths do not change.
 - **Foot on the slope**: each foot is turned from level to the ground's normal under
