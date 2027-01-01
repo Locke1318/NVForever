@@ -275,6 +275,34 @@ fn folder_overrides_follow_the_weapon_and_the_condition() {
     assert!(g.anim_folders.entries.iter().filter(|e| e.forms.contains(&FormId(WEAPON))).all(|e| e.forms.contains(&FormId(OTHER_GUN))));
 }
 
+/// The player's sets with a condition are given to the engine to read before the condition
+/// holds: once, and again when the weapon brings others. An unconditioned set is not (it
+/// applies at once), nor another weapon's.
+#[test]
+fn files_of_a_set_with_a_condition_are_read_ahead() {
+    files();
+    let f = fixture();
+    let world = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig::default());
+    g.player_entered(Some(FormId(ROOM)));
+    g.tick();
+    g.refresh_anim_folders();
+    let took = |g: &mut Game| std::mem::take(&mut g.anim_folders.ahead).into_iter().map(|p| p.replace(char::from(92), "/")).collect::<Vec<_>>();
+    let first = took(&mut g);
+    assert!(first.iter().any(|p| p.ends_with("Polled/_1stPerson/mtfastforward.kf")), "a polled set, its condition false: {first:?}");
+    assert!(!first.iter().any(|p| p.contains("Gun/Flag")), "no gun in hand: {first:?}");
+    q(&mut g, "player.AddItem TestGun 1\nplayer.EquipItem TestGun");
+    g.refresh_anim_folders();
+    let gun = took(&mut g);
+    assert!(gun.iter().any(|p| p.ends_with("Gun/Flag/_1stperson/2hrAttack3.kf")), "the gun's set, TestFlag 0: {gun:?}");
+    assert!(g.anim_overrides(FormId::PLAYER_REF, true).iter().all(|p| !p.contains("Flag")), "read, not played");
+    // The condition turning true asks for nothing more.
+    q(&mut g, "set TestFlag to 1");
+    g.refresh_anim_folders();
+    assert!(took(&mut g).is_empty());
+    assert!(g.anim_overrides(FormId::PLAYER_REF, true).iter().any(|p| p.contains("Flag")));
+}
+
 /// The folders read ahead on their own thread are the folders read at the first use: the
 /// same entries, in the same order, with the same files.
 #[test]

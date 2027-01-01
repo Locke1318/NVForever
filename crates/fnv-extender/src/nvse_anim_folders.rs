@@ -762,6 +762,11 @@ impl NvseAnimFoldersGame for Game<'_> {
     }
 }
 
+/// The most files read ahead for the player's entries with a condition
+/// (`note_conditional_files`): a bound for a pack that gives every actor hundreds of
+/// conditioned sets; the rest is read when its condition turns true, as before [design].
+const AHEAD_LIMIT: usize = 512;
+
 /// The `Game` methods of this module that only this crate uses.
 pub(crate) trait NvseAnimFoldersOwn {
     fn weapon_overrides(&self, actor: FormId, first: bool) -> Vec<String>;
@@ -785,6 +790,7 @@ pub(crate) trait NvseAnimFoldersOwn {
         cached_non_polled: &mut HashMap<FormId, Vec<usize>>,
         active: &mut HashMap<(FormId, bool), Vec<String>>,
     );
+    fn note_conditional_files(&mut self, entries: &[FolderEntry], conditional: Vec<usize>, weapon_mods: u8);
     fn eval_polled_folders_for(
         &mut self,
         entries: &[FolderEntry],
@@ -974,8 +980,12 @@ impl NvseAnimFoldersOwn for Game<'_> {
         let forms = self.entry_forms_of(a, base, weapon);
         let mut non_polled_ids = Vec::new();
         let mut hold: Vec<&FolderEntry> = Vec::new();
+        let mut conditional = Vec::new();
         let mut evaluate = |idx: usize| {
             let e = &entries[idx];
+            if a == FormId::PLAYER_REF && e.condition.is_some() && folder_entry_names(e, &forms) {
+                conditional.push(idx);
+            }
             if !self.folder_entry_holds(e, a, &forms) {
                 return;
             }
@@ -995,6 +1005,23 @@ impl NvseAnimFoldersOwn for Game<'_> {
         }
         cached_non_polled.insert(a, non_polled_ids);
         self.write_active_for(a, weapon, weapon_mods, hold, active);
+        if a == FormId::PLAYER_REF {
+            self.note_conditional_files(entries, conditional, weapon_mods);
+        }
+    }
+
+    /// The player's entries with a condition (`conditional`, holding or not) changed: their
+    /// files, up to [`AHEAD_LIMIT`], are for the engine to read ahead (`AnimFolders::ahead`),
+    /// so that a set is played the moment its condition turns true. Read only then, the old
+    /// stance stayed until the last file of the set was in [observed: 0.2-1.4 s the first
+    /// time a mod's crouched or prone set came on].
+    fn note_conditional_files(&mut self, entries: &[FolderEntry], conditional: Vec<usize>, weapon_mods: u8) {
+        let now = (conditional, weapon_mods);
+        if self.anim_folders.conditional == now {
+            return;
+        }
+        self.anim_folders.ahead = now.0.iter().filter_map(|&i| entries.get(i)).flat_map(|e| e.files_with(weapon_mods)).take(AHEAD_LIMIT).cloned().collect();
+        self.anim_folders.conditional = now;
     }
 
     /// Evaluate strictly `pollCondition: true` entries for one actor `a`, combining them

@@ -98,6 +98,12 @@ A file is a list of entries, or one entry; 59 files are empty. An entry's keys:
   (`Game::prefetch_anim_folders`); the first use takes it, or reads the folders itself
   when the roots changed since [design: read at the first use, the first play frame's
   RefreshAnimData, it took 0.61-0.74 s of that frame with a 250-plugin list, #9440].
+- **Sets with a condition are read ahead** for the player: whenever the entries with a
+  condition that name the player or the weapon in hand change, their files (up to 512) go to
+  the read pool, whether the condition holds or not (`AnimFolders::ahead`,
+  `apply_anim_overrides`), so a set plays the moment its condition turns true. Read only
+  then, the stance before it stayed until the set's last file was in, 0.2-1.4 s the first
+  time [observed, a mod's crouched and prone sets; design: the reading ahead].
 - **Sets in an archive:** a set's `.kf` files and `chances.txt` are read from the loaded
   archives as from disk, and a loose file hides the archived one of the same path
   (`mod_files::files_under_with_archives`). So are the folders by plugin and form, and a
