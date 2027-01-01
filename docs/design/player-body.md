@@ -1047,7 +1047,9 @@ by eye]), the wiring `player_body.rs` [design throughout]:
   `nif_mirror::ScriptHeldNode`, on a node for as long as its hold lives) on `Bip01 Spine`,
   `Spine1`, `Spine2`, `Neck`, `Neck1` or `Head` or on a node of the rig above them (the
   spine- and head-tracking nodes some skeletons carry). Only the nodes from those bones up
-  are looked at.
+  are looked at. A script's own node standing at its rest (no turn, no place) moves nothing and
+  does not count, held or not (`script_node_rests`): a leaning mod holds its nodes at 0 0 0
+  between two leans [observed: B42 True Leaning].
 - **Placements.** The game putting the player somewhere (a door, a load, a script's move: a
   new `Player::placed`, or a step over 500 units in a frame) starts the motion from rest,
   and that frame's step and turn are not counted in the body's ground speed, velocity and
