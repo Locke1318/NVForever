@@ -1,0 +1,30 @@
+# Builds and checks for this fork only, never part of a pull request: runs on each push to
+# the ci-build branch. The Windows game is kept for one day to run the smoke scenes with.
+name: ci-build
+on:
+  push:
+    branches: [ci-night-base]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-night-base
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with: { toolchain: stable }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { workspaces: "engine -> target", cache-on-failure: true }
+      - run: cargo quick --locked -p nvforever
+        working-directory: engine
+      - uses: actions/upload-artifact@v7
+        with: { name: nvforever-exe, path: engine/target/release-quick/nvforever.exe, if-no-files-found: error, retention-days: 1 }
