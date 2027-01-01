@@ -1,0 +1,16 @@
+[[scenario]]
+name = "first-person-skeleton-setting"
+source = "engine/nvforever/src/player_body.rs `first_skeleton`: the game setting sFirstPersonSkeleton names the first-person rig's skeleton file, and a script changing it rebuilds the rig. Enhanced Movement gives the view its own nodes this way; no file of a mod is used here, so the scene asks for one that is not there: the setting is taken, the log says so and the game's own skeleton stays"
+areas = ["player-body", "scripts"]
+paths = ["engine/nvforever/src/player_body.rs", "crates/fnv-sim/src/settings.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "3:SetStringSetting \"sFirstPersonSkeleton\" \"characters\\_1stperson\\nosuchskeleton.nif\";3.5:PrintC \"skeleton %z\", (GetStringSetting \"sFirstPersonSkeleton\");3.8:close", NVF_PLAY_TEST_SHOTS = "6:first_person_skeleton.png", NVF_PLAY_TEST_CONTROL = "4.5:weapon" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 7
+expect = [
+  { re = 'script: print "skeleton characters\\_1stperson\\nosuchskeleton.nif"', label = "the setting is taken" },
+  { re = 'sFirstPersonSkeleton meshes\\characters\\_1stperson\\nosuchskeleton.nif: .*the game.s own skeleton is used', count = 1, label = "the missing file is said once" },
+  { re = 'player body: third-person rig \d+ nodes .*first-person rig \d+ nodes', label = "the first-person rig is there" },
+]
+forbid = [
+  { re = 'panicked', label = "nothing panics" },
+]

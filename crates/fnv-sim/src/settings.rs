@@ -330,6 +330,10 @@ pub fn builtin_default(edid: &str) -> Option<&'static Setting> {
             // FalloutNV.esm + BSAs, 1280x720 windowed, isolated staging copy, zero
             // GetStringSetting/memory reads]; EditorID mapping [hypothesis].
             ("sSneakDetected", Setting::Str("[DETECTED]".into())),
+            // The first-person skeleton's file under `meshes`. The name [observed: Enhanced
+            // Movement's start script sets it to a skeleton of its own]; that the original's
+            // default is the one skeleton file it ships in that folder [hypothesis].
+            ("sFirstPersonSkeleton", Setting::Str(r"Characters\_1stPerson\Skeleton.nif".into())),
         ]
     });
 

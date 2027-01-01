@@ -164,6 +164,15 @@ fn onscreen_builtin_string_gmsts_resolve_when_omitted_and_accept_overrides() {
     assert_eq!(value(&mut g_plugin, "GetStringSetting \"sSneakDetected\""), XVal::Str("[SEEN]".into()));
     assert_eq!(value(&mut g_plugin, "GetStringSetting \"sTargetTypeOpen\""), XVal::Str("Open".into()));
 }
+/// A mod gives the first-person view a skeleton of its own by this setting.
+#[test]
+fn the_first_person_skeleton_setting_can_be_changed() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(value(&mut g, "GetStringSetting \"sFirstPersonSkeleton\""), XVal::Str(r"Characters\_1stPerson\Skeleton.nif".into()));
+    query(&mut g, r#"SetStringSetting "sFirstPersonSkeleton" "characters\_1stperson\other.nif""#).unwrap();
+    assert_eq!(value(&mut g, "GetStringSetting \"sFirstPersonSkeleton\""), XVal::Str(r"characters\_1stperson\other.nif".into()));
+}
 #[test]
 fn source_driver_and_local_values_preserve_case_empty_and_percent_strings() {
     let f = fixture();
