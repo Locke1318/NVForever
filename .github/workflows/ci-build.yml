@@ -1,0 +1,63 @@
+# Builds and checks for this fork only, never part of a pull request: runs on each push to
+# the ci-build branch. The Windows game is kept for one day to run the smoke scenes with.
+name: ci-build
+on:
+  push:
+    branches: [ci-night]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-night
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with: { toolchain: stable }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { workspaces: "engine -> target", cache-on-failure: true }
+      - run: cargo quick --locked -p nvforever
+        working-directory: engine
+      - uses: actions/upload-artifact@v7
+        with: { name: nvforever-exe, path: engine/target/release-quick/nvforever.exe, if-no-files-found: error, retention-days: 1 }
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: compiles, dir: engine, run: "cargo check --locked -p nvforever --tests" }
+          - { name: crates-tests, dir: ., run: "cargo test --locked -p fnv-sim -p fnv-extender && cargo test --locked -p fnv-game --test anim_folders && cargo test --locked -p fnv-game --test integration string_settings" }
+          - { name: crates-clippy, dir: ., run: "cargo clippy --locked -p fnv-sim -p fnv-extender -p fnv-game --all-targets -- -D warnings" }
+          - { name: play-tests, dir: engine, run: "cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support" }
+          - { name: game-tests, dir: engine, run: "cargo test --release --locked -p nvforever --lib" }
+          - { name: engine-clippy, dir: engine, run: "cargo clippy --release --locked -p nvf-play -p nvforever --all-targets -- -D warnings" }
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup > /dev/null 2>&1 &
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with: { toolchain: stable, components: clippy }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { workspaces: "${{ matrix.dir }} -> target", key: "${{ matrix.name }}", cache-on-failure: true }
+      - run: bash .github/scripts/linux-libs.sh
+      - run: ${{ matrix.run }}
+        working-directory: ${{ matrix.dir }}
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      # The self-tests compare with upstream's main; the fork's own may be old.
+      - run: git fetch -q https://github.com/LootJunkieAzza/NVForever main:refs/remotes/origin/main --force
+      - run: python3 tools/smoke verify && python3 -m unittest discover -s tools/smoke/tests
