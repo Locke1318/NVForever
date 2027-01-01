@@ -1,0 +1,14 @@
+[[scenario]]
+name = "foot-ik-stairs"
+source = "engine/nvforever/src/foot_ik.rs `drop_and_raise` (docs/spec-notes/actors.md §13.2): going up stairs the drawn root eases after the feet, so both feet stand on steps above it; the body is raised with them instead of both knees folding"
+note = "third person at 4 s, seen from the side; walking east up the REPCONN catwalk's 312-448 flight (24-unit risers and treads, as `repconn-catwalk-stairs`) from 10 s. Shots: foot_ik_stairs_1.png and _2.png on the flight"
+areas = ["actors", "animation", "player-body"]
+paths = ["engine/nvforever/src/foot_ik.rs", "engine/nvf-play/src/phys/step_lift.rs"]
+env = { NVF_PLAY_TEST_MOVE = "10:1:0:walk,14:0:0", NVF_PLAY_TEST_CONTROL = "4:view,6:orbit=90:0", NVF_PLAY_TEST_SHOTS = "12:foot_ik_stairs_1.png,12.6:foot_ik_stairs_2.png" }
+args = ["--cell", "RocketLabMid", "--play", "--pos=1030,3840,330", "--heading", "90", "--no-actors", "--no-voice", "--no-messages"]
+run_seconds = 16
+expect = [
+  { re = 'physics: the player stepped up [1-9]\d* times', label = "the player went up the steps" },
+  { re = 'foot ik: .*body rise (?P<n>[\d.]+) units', range = [8.0, 28.0], label = "the body rose with both feet on the steps above the root" },
+]
+manual = "foot_ik_stairs_1.png / _2.png: the player upright on the stairs, the rear leg nearly straight, not squatting"

@@ -3718,15 +3718,26 @@ tests are in the same file).
   from them. Ground more than 40 units above the root is not stood on (the foot is
   inside a rock or a crate): that foot keeps the animation.
 - **Body and legs**: with `h` the ground's height under a foot against the root, the
-  body (`Bip01 NonAccum`) is lowered by the lower of the two when it is below the root
-  (28 units at most), and each foot is then raised by its own `h` less that drop (40
-  units at most). A two-bone solve turns the thigh and the calf so the ankle reaches
+  body (`Bip01 NonAccum`) is moved by the lower of the two, down when it is below the root
+  or up when both are above it (28 units at most either way), and each foot is then raised
+  by its own `h` less that (40 units at most). Up matters on stairs: the drawn root eases
+  after the feet (physics.md §6.11) and lies some 20 units under them all the way up, so
+  both feet had their steps above the root and both knees folded. The player's body in
+  first person is not raised: its eyes are held at the view, which eases the same way. A two-bone solve turns the thigh and the calf so the ankle reaches
   that point, the knee staying in the plane the animation bends it in (a straight leg
   bends forward); the bone lengths do not change.
 - **Foot on the slope**: each foot is turned from level to the ground's normal under
   it, 35° at most, fully while the animation holds the ankle within 3 units of its bind
   height and not at all from 14 units up, so a stepping foot swings as animated.
-- **Easing**: the drop, the raises and the foot turns follow their targets at a rate of
+- **Lying**: a body its animation lays down (the hips under 45 % of their height in the
+  bind pose and the trunk rising less than half its length: a mod's prone stance, an idle on
+  the floor) is not placed by its feet, which put it into the hill by what they lay lower.
+  The ground is looked for past the chest, past the hips, at both sides and in the middle;
+  the whole body turns onto the plane through them about the root, resting on the middle
+  over a crest, and the legs keep the animation. It stays level where the ground ahead or
+  behind is missing or rises more than 1 in 1 between them (a ledge, a wall), and on the
+  player in first person.
+- **Easing**: the drop, the raises, the body's turn and the foot turns follow their targets at a rate of
   12 a second (exponential), in and out.
 - **Switch**: `--no-foot-ik`, and the settings page's "Feet follow the ground".
 
