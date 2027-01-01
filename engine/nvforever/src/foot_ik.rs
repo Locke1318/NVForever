@@ -30,6 +30,11 @@
 //!   more. Each foot then turns to lie on the slope under it ([`MAX_TILT`] at most),
 //!   fully while it is planted and not at all once the animation lifts it
 //!   [`LIFTED`] above where it stands. Every change eases in and out ([`EASE_RATE`]).
+//! - **Lying.** A body its animation lays down (the hips low, the trunk level:
+//!   [`lies`]; a mod's prone stance, an idle on the floor) does not stand on its feet:
+//!   placed by them it went into the hill by what its feet lay lower. It is turned onto the
+//!   slope whole instead ([`lie_on`], the ground looked for under the chest, the shins and
+//!   both sides), and its legs keep the animation.
 //!
 //! Log, starting `foot ik:`: one line per skeleton saying which bones are moved; at the
 //! end of a run how many actors stood on uneven ground, and the largest drop and raise.
@@ -69,6 +74,21 @@ pub const MAX_TILT: f32 = 0.61;
 /// a walk lifts the ankle about 15 units, floating-actors.md].
 pub const PLANTED: f32 = 3.0;
 pub const LIFTED: f32 = 14.0;
+/// A body lies when its hips are under this share of their height in the bind pose, and its
+/// trunk rises less than `LYING_TRUNK` of its length from the hips to the chest [design: a
+/// crouch keeps the hips at about half and the trunk upright; someone sitting on the floor
+/// has low hips and an upright trunk].
+pub const LYING_HIPS: f32 = 0.45;
+pub const LYING_TRUNK: f32 = 0.5;
+/// The steepest ground a body is laid along, rise over run: steeper from the chest to the
+/// shins is a ledge or a wall, and the animation is kept [design].
+pub const LYING_SLOPE: f32 = 1.0;
+/// Where the ground under a lying body is looked for, skeleton units: past the chest, past
+/// the hips towards the feet, and to each side of its middle [design: about a body's own
+/// reach].
+const LYING_AHEAD: f32 = 10.0;
+const LYING_BEHIND: f32 = 40.0;
+const LYING_SIDE: f32 = 18.0;
 /// How fast the changes follow the ground, per second (exponential ease) [design].
 pub const EASE_RATE: f32 = 12.0;
 /// The ground is looked for from this far above the actor's root to this far below it,
@@ -97,6 +117,9 @@ struct Legs {
     legs: [[usize; 3]; 2],
     /// The ankles' height above the root in the bind pose.
     ankle_bind: [f32; 2],
+    /// The chest (`Bip01 Spine2`, else `Bip01 Neck`), and the hips' height in the bind pose.
+    chest: Option<usize>,
+    hip_bind: f32,
 }
 
 /// The feet of one actor (on its root entity).
@@ -109,15 +132,19 @@ pub struct FootIk {
     drop: f32,
     raise: [f32; 2],
     tilt: [Quat; 2],
-    /// The animated translation of the body node and what was written over it.
+    /// The whole body's turn onto the slope while it lies (actor space, about the root).
+    lie: Quat,
+    /// The animated translation of the body node and what was written over it, and its
+    /// rotation while it lies on a slope.
     written_body: Option<(Vec3, Vec3)>,
+    written_turn: Option<(Quat, Quat)>,
     /// Per side, per bone (thigh, calf, foot): animated rotation and what was written.
     written: [[Option<(Quat, Quat)>; 3]; 2],
 }
 
 impl FootIk {
     fn at_rest(&self) -> bool {
-        self.drop.abs() < REST && self.raise.iter().all(|r| r.abs() < REST) && self.tilt.iter().all(|t| t.angle_between(Quat::IDENTITY) < 0.002)
+        self.drop.abs() < REST && self.raise.iter().all(|r| r.abs() < REST) && self.tilt.iter().chain([&self.lie]).all(|t| t.angle_between(Quat::IDENTITY) < 0.002)
     }
 }
 
@@ -132,6 +159,9 @@ pub struct FootIkStats {
     /// Who had the largest raise.
     pub largest_raise_by: u32,
     pub largest_tilt: f32,
+    /// Actors laid along a slope, and the largest turn that took (radians).
+    pub lain: HashSet<u32>,
+    pub largest_lie: f32,
     /// Feet looked for, and found ground under.
     pub probes: u64,
     /// Actor-frames worked on, and those left out: hidden or dead, on furniture, not on
@@ -224,6 +254,47 @@ pub fn drop_and_raise(h: [f32; 2], may_rise: bool) -> (f32, [f32; 2]) {
     (drop, h.map(|h| (h - drop).clamp(0.0, MAX_RAISE)))
 }
 
+/// Whether a body lies: its hips at `hips` (actor space, `bind` high in the bind pose) and
+/// its chest at `chest` ([`LYING_HIPS`], [`LYING_TRUNK`]).
+pub fn lies(hips: Vec3, chest: Vec3, bind: f32) -> bool {
+    let trunk = chest - hips;
+    bind > 0.0 && hips.z < bind * LYING_HIPS && trunk.z.abs() < trunk.length() * LYING_TRUNK
+}
+
+/// Where the ground is looked for under a body lying from `hips` to `chest` (actor space):
+/// ahead of the chest, behind the hips, left and right of its middle, and the middle.
+fn lying_probes(hips: Vec3, chest: Vec3) -> [Vec2; 5] {
+    let (h, c) = (hips.truncate(), chest.truncate());
+    let along = (c - h).normalize_or(Vec2::Y);
+    let left = along.perp();
+    let mid = (h + c) * 0.5;
+    [c + along * LYING_AHEAD, h - along * LYING_BEHIND, mid + left * LYING_SIDE, mid - left * LYING_SIDE, mid]
+}
+
+/// How a lying body goes onto the ground: the turn about the root and how far the root's
+/// height moves, for the ground found at [`lying_probes`]' points (height over the root,
+/// `None`: none there). Level where the ground ahead or behind is missing or steeper than
+/// [`LYING_SLOPE`]; the sides turn it only when both are there and no steeper.
+pub fn lie_on(at: [Vec2; 5], ground: [Option<f32>; 5]) -> (Quat, f32) {
+    let [Some(ahead), Some(behind), ..] = ground else { return (Quat::IDENTITY, 0.0) };
+    let (run, across) = (at[0] - at[1], at[2] - at[3]);
+    let along = (ahead - behind) / run.length().max(1.0);
+    if along.is_nan() || along.abs() > LYING_SLOPE {
+        return (Quat::IDENTITY, 0.0);
+    }
+    let side = match (ground[2], ground[3]) {
+        (Some(l), Some(r)) => Some((l - r) / across.length().max(1.0)).filter(|s| s.abs() <= LYING_SLOPE).unwrap_or(0.0),
+        _ => 0.0,
+    };
+    // The plane through the ground ahead and behind, leaning with the sides; on a crest it
+    // rests on the middle.
+    let grade = run.normalize_or_zero() * along + across.normalize_or_zero() * side;
+    let plane = |p: Vec2| (ahead + behind) * 0.5 + grade.dot(p - (at[0] + at[1]) * 0.5);
+    let crest = ground[4].map_or(0.0, |g| (g - plane(at[4])).clamp(0.0, MAX_DROP * 0.5));
+    let turn = Quat::from_rotation_arc(Vec3::Z, Vec3::new(-grade.x, -grade.y, 1.0).normalize());
+    (turn, (plane(Vec2::ZERO) + crest).clamp(-MAX_DROP, MAX_RAISE))
+}
+
 /// The local translation the animation gave a node that now has `now` (as
 /// [`animated_rotation`]).
 pub fn animated_translation(now: Vec3, written: Option<(Vec3, Vec3)>) -> Vec3 {
@@ -274,7 +345,8 @@ fn legs_of(rig: &ActorRig) -> Result<Legs, String> {
             return Err(format!("four-legged: the hands stand {hand:.0} units up, the hips {hip:.0}"));
         }
     }
-    Ok(Legs { body, legs, ankle_bind })
+    let chest = ["Bip01 Spine2", "Bip01 Neck"].iter().find_map(|n| find(rig, n)).filter(|&c| above(body, c));
+    Ok(Legs { body, legs, ankle_bind, chest, hip_bind: hip })
 }
 
 /// Give every actor root a state, matching its skeleton once.
@@ -301,7 +373,7 @@ fn attach(mut commands: Commands, mut stats: ResMut<FootIkStats>, new: Query<(En
                 None
             }
         };
-        ec.try_insert(FootIk { legs, tilt: [Quat::IDENTITY; 2], ..default() });
+        ec.try_insert(FootIk { legs, tilt: [Quat::IDENTITY; 2], lie: Quat::IDENTITY, ..default() });
     }
 }
 
@@ -411,6 +483,7 @@ pub(crate) fn place(
             let mut t = *transforms.get(rig.nodes[i]).ok()?;
             if i == legs.body {
                 t.translation = animated_translation(t.translation, st.written_body);
+                t.rotation = animated_rotation(t.rotation, st.written_turn);
             }
             for (s, leg) in legs.legs.iter().enumerate() {
                 if let Some(b) = leg.iter().position(|&n| n == i) {
@@ -446,10 +519,34 @@ pub(crate) fn place(
             continue;
         }
 
+        let may_rise = rig.reference != FormId::PLAYER_REF.0 || player_rises;
+        // A body the animation lays down goes onto the slope whole, its legs as animated.
+        let hips = Vec3::from(joints[0][0].translation + joints[1][0].translation) * 0.5;
+        let chest = legs.chest.and_then(|c| actor_space(c, st)).map(|m| Vec3::from(m.translation));
+        let lying = chest.filter(|&c| active && may_rise && lies(hips, c, legs.hip_bind));
+        let (mut want_lie, mut lie_height) = (Quat::IDENTITY, 0.0);
+        if let Some(chest) = lying {
+            let at = lying_probes(hips, chest);
+            let from_world = to_world.inverse();
+            let root_game = space::to_game(to_world.translation.into());
+            let filter = Filter { exclude: key.into_iter().collect(), exclude_layers: layers::object_ignores().union(layers::actor_volumes()), ..Default::default() };
+            let ground = at.map(|p| {
+                let g = space::to_game(to_world.transform_point3(p.extend(0.0)));
+                let z = if let Some(p) = phys.as_deref_mut() {
+                    let hit = p.world.queries().ray([g[0], g[1], root_game[2] + PROBE_DOWN], [0.0, 0.0, -1.0], 2.0 * PROBE_DOWN, &filter);
+                    hit.map(|hit| p.drawn_over(&hit))
+                } else {
+                    world.as_deref().and_then(|w| land.ground(w, Vec3::from(g))).map(|(z, _)| z)
+                }?;
+                Some(from_world.transform_point3(space::to_bevy([g[0], g[1], z])).z)
+            });
+            (want_lie, lie_height) = lie_on(at, ground);
+        }
+
         // The ground under each ankle, against the root.
         let mut want_h = [0.0; 2];
         let mut want_tilt = [Quat::IDENTITY; 2];
-        if active {
+        if active && lying.is_none() {
             let from_world = to_world.inverse();
             let root_game = space::to_game(to_world.translation.into());
             for s in 0..2 {
@@ -477,7 +574,8 @@ pub(crate) fn place(
                 want_tilt[s] = tilt_onto(n_actor, planted(ankle.z - legs.ankle_bind[s]));
             }
         }
-        let (want_drop, want_raise) = drop_and_raise(want_h, rig.reference != FormId::PLAYER_REF.0 || player_rises);
+        let (want_drop, want_raise) = if lying.is_some() { (lie_height, [0.0; 2]) } else { drop_and_raise(want_h, may_rise) };
+        st.lie = st.lie.slerp(want_lie, ease).normalize();
         st.drop += (want_drop - st.drop) * ease;
         for s in 0..2 {
             st.raise[s] += (want_raise[s] - st.raise[s]) * ease;
@@ -490,6 +588,9 @@ pub(crate) fn place(
                 if t.translation != body_local.translation {
                     t.translation = body_local.translation;
                 }
+                if st.written_turn.is_some() && t.rotation != body_local.rotation {
+                    t.rotation = body_local.rotation;
+                }
             }
             for s in 0..2 {
                 for b in 0..3 {
@@ -500,30 +601,45 @@ pub(crate) fn place(
                     }
                 }
             }
-            *st = FootIk { legs: Some(legs), tilt: [Quat::IDENTITY; 2], ..default() };
+            *st = FootIk { legs: Some(legs), tilt: [Quat::IDENTITY; 2], lie: Quat::IDENTITY, ..default() };
             continue;
         }
 
-        // Lower or raise the body.
+        // Lower or raise the body, and turn it onto the slope it lies on.
         let lower = Vec3::Z * st.drop;
-        let body_t = body_local.translation + body_parent.matrix3.inverse() * lower;
+        let turned = st.lie.angle_between(Quat::IDENTITY) >= 0.002;
+        let placed = |p: Vec3| if turned { st.lie * p + lower } else { p + lower };
+        let (body_t, body_r) = if turned {
+            let parent_r = body_parent.to_scale_rotation_translation().1;
+            let at = placed(body_parent.transform_point3(body_local.translation));
+            (body_parent.inverse().transform_point3(at), (parent_r.inverse() * st.lie * parent_r * body_local.rotation).normalize())
+        } else {
+            (body_local.translation + body_parent.matrix3.inverse() * lower, body_local.rotation)
+        };
         if let Ok(mut t) = transforms.get_mut(rig.nodes[legs.body]) {
             if t.translation != body_t {
                 t.translation = body_t;
             }
             st.written_body = Some((body_local.translation, body_t));
+            if turned || st.written_turn.is_some() {
+                if t.rotation != body_r {
+                    t.rotation = body_r;
+                }
+                st.written_turn = turned.then_some((body_local.rotation, body_r));
+            }
         }
+        let lie = if turned { st.lie } else { Quat::IDENTITY };
         // Bend each leg and lay its foot on the slope.
         for s in 0..2 {
             let [thigh, calf, foot] = joints[s];
-            let rot = |m: &Affine3A| m.to_scale_rotation_translation().1;
-            let (h, k, a) = (Vec3::from(thigh.translation) + lower, Vec3::from(calf.translation) + lower, Vec3::from(foot.translation) + lower);
+            let rot = |m: &Affine3A| lie * m.to_scale_rotation_translation().1;
+            let (h, k, a) = (placed(thigh.translation.into()), placed(calf.translation.into()), placed(foot.translation.into()));
             let target = a + Vec3::Z * st.raise[s];
             let (leg_turn, calf_turn) = two_bone(h, k, a, target, Vec3::Y);
             let thigh_r = (leg_turn * rot(&thigh)).normalize();
             let calf_r = (leg_turn * calf_turn * rot(&calf)).normalize();
             let foot_r = (st.tilt[s] * rot(&foot)).normalize();
-            // The thigh's parent as animated (the body's lowering does not turn it).
+            // The thigh's parent as animated, turned with a lying body.
             let thigh_parent = rot(&thigh) * animated[s][0].inverse();
             let new = [(thigh_parent.inverse() * thigh_r).normalize(), (thigh_r.inverse() * calf_r).normalize(), (calf_r.inverse() * foot_r).normalize()];
             for b in 0..3 {
@@ -547,6 +663,10 @@ pub(crate) fn place(
             (stats.largest_raise, stats.largest_raise_by) = (raise, rig.reference);
         }
         stats.largest_tilt = stats.largest_tilt.max(tilt);
+        if turned {
+            stats.lain.insert(rig.reference);
+            stats.largest_lie = stats.largest_lie.max(lie.angle_between(Quat::IDENTITY));
+        }
     }
     stats.total += t0.elapsed();
     stats.frames += 1;
@@ -559,7 +679,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<FootIkStats>) {
     }
     let player = stats.placed.contains(&FormId::PLAYER_REF.0);
     info!(
-        "foot ik: {} actors with legs, {} actors stood on uneven ground ({}the player), largest body drop {:.1} units, body rise {:.1} units, foot raise {:.1} units ({:08X}), foot tilt {:.0}°; ground found under {} of {} feet looked at ({} too high to stand on); {} actor-frames placed, left out {} hidden or dead, {} seated, {} off the ground, {} far; {:.3} ms a frame",
+        "foot ik: {} actors with legs, {} actors stood on uneven ground ({}the player), largest body drop {:.1} units, body rise {:.1} units, foot raise {:.1} units ({:08X}), foot tilt {:.0}°; {} actors laid along a slope, {:.0}° at most; ground found under {} of {} feet looked at ({} too high to stand on); {} actor-frames placed, left out {} hidden or dead, {} seated, {} off the ground, {} far; {:.3} ms a frame",
         stats.rigged,
         stats.placed.len(),
         if player { "" } else { "not " },
@@ -568,6 +688,8 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<FootIkStats>) {
         stats.largest_raise,
         stats.largest_raise_by,
         stats.largest_tilt.to_degrees(),
+        stats.lain.len(),
+        stats.largest_lie.to_degrees(),
         stats.found,
         stats.probes,
         stats.inside,
@@ -669,6 +791,59 @@ mod tests {
         assert_eq!((body, raise), (MAX_RISE, [38.0 - MAX_RISE, 36.0 - MAX_RISE]));
         // The body hung from the first-person view stays under it.
         assert_eq!(drop_and_raise([18.0, 10.0], false), (0.0, [18.0, 10.0]));
+    }
+
+    #[test]
+    fn a_body_lies_with_its_hips_low_and_its_trunk_level() {
+        let bind = 67.0;
+        // Prone, and prone on the elbows to aim.
+        assert!(lies(Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 40.0, 12.0), bind));
+        assert!(lies(Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 36.0, 26.0), bind));
+        // Standing, crouched, sitting on the floor.
+        assert!(!lies(Vec3::new(0.0, 0.0, 67.0), Vec3::new(0.0, 5.0, 105.0), bind));
+        assert!(!lies(Vec3::new(0.0, 0.0, 38.0), Vec3::new(0.0, 22.0, 68.0), bind));
+        assert!(!lies(Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, -8.0, 48.0), bind));
+    }
+
+    /// The ground of a plane rising `x` and `y` per unit, `z` high at the root, under a body
+    /// lying towards +y.
+    fn on_plane(x: f32, y: f32, z: f32) -> ([Vec2; 5], [Option<f32>; 5]) {
+        let at = lying_probes(Vec3::new(0.0, -5.0, 10.0), Vec3::new(0.0, 35.0, 12.0));
+        (at, at.map(|p| Some(z + x * p.x + y * p.y)))
+    }
+
+    #[test]
+    fn a_lying_body_goes_along_the_slope() {
+        for (x, y, z) in [(0.0, 0.5, 0.0), (0.0, -0.7, 4.0), (0.3, 0.0, 0.0), (0.2, 0.4, -6.0)] {
+            let (at, ground) = on_plane(x, y, z);
+            let (turn, height) = lie_on(at, ground);
+            // Every point of the body's floor comes to lie on the plane.
+            for p in [Vec3::ZERO, Vec3::new(0.0, 50.0, 0.0), Vec3::new(15.0, -45.0, 0.0)] {
+                let q = turn * p + Vec3::Z * height;
+                assert!((q.z - (z + x * q.x + y * q.y)).abs() < 1e-2, "{p} comes to {q} on ({x}, {y}, {z})");
+            }
+        }
+        let (at, ground) = on_plane(0.0, 0.0, 0.0);
+        let (turn, height) = lie_on(at, ground);
+        assert!(turn.angle_between(Quat::IDENTITY) < 1e-3 && height.abs() < 1e-3);
+    }
+
+    #[test]
+    fn ledges_and_missing_ground_leave_a_lying_body_level() {
+        let (at, mut ground) = on_plane(0.0, 1.4, 0.0);
+        assert_eq!(lie_on(at, ground), (Quat::IDENTITY, 0.0));
+        (_, ground) = on_plane(0.0, 0.3, 0.0);
+        ground[1] = None;
+        assert_eq!(lie_on(at, ground), (Quat::IDENTITY, 0.0));
+        // A wall at one side only: along the slope, not rolled.
+        (_, ground) = on_plane(0.0, 0.3, 0.0);
+        let along = lie_on(at, ground).0;
+        ground[2] = Some(60.0);
+        assert!(lie_on(at, ground).0.angle_between(along) < 1e-3);
+        // Over a crest it rests on the middle.
+        let (_, mut ground) = on_plane(0.0, 0.0, 0.0);
+        ground[4] = Some(6.0);
+        assert!((lie_on(at, ground).1 - 6.0).abs() < 1e-3);
     }
 
     #[test]

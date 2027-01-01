@@ -1,0 +1,14 @@
+[[scenario]]
+name = "foot-ik-lying-on-a-slope"
+source = "engine/nvforever/src/foot_ik.rs `lies`, `lie_on` (docs/spec-notes/actors.md §13.2): a body its animation lays down is turned onto the slope whole, not lowered into the hill by what its feet lie lower. A mod's prone stance does this to the player; the scene plays the game's own sleeping-on-the-floor clip"
+note = "the 20 degree hillside of `foot-ik-goodsprings` at 10 s, third person at 12 s, the clip held on the body from 13 s, turned to four sides. Shots: foot_ik_lying_1.png to _3.png"
+areas = ["actors", "animation", "player-body"]
+paths = ["engine/nvforever/src/foot_ik.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_GOTO = "10:-62336:4352:8700", NVF_PLAY_TEST_CONTROL = "12:view,15:orbit=90:0", NVF_PLAY_TEST_CONSOLE = "13:Player.ActivateAnim \"characters\\_male\\idleanims\\floorsleepdynamicidle.kf\" 0 10 1 1 0.1;13.2:close;18:Player.SetAngle Z 90;18.2:close;21:Player.SetAngle Z 180;21.2:close", NVF_PLAY_TEST_SHOTS = "17:foot_ik_lying_1.png,20:foot_ik_lying_2.png,23:foot_ik_lying_3.png" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--hour", "12", "--no-voice"]
+run_seconds = 25
+expect = [
+  { re = 'foot ik: .*; (?P<n>\d+) actors laid along a slope', range = [1, 1e9], label = "the lying player turned onto the slope" },
+  { re = 'foot ik: .*laid along a slope, (?P<n>\d+)° at most', range = [10, 45], label = "by about the hillside's slope" },
+]
+manual = "foot_ik_lying_1.png to _3.png: the body lies on the hillside, head and feet both on the ground, neither in it nor over it"

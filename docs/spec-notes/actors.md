@@ -3729,7 +3729,15 @@ tests are in the same file).
 - **Foot on the slope**: each foot is turned from level to the ground's normal under
   it, 35° at most, fully while the animation holds the ankle within 3 units of its bind
   height and not at all from 14 units up, so a stepping foot swings as animated.
-- **Easing**: the drop, the raises and the foot turns follow their targets at a rate of
+- **Lying**: a body its animation lays down (the hips under 45 % of their height in the
+  bind pose and the trunk rising less than half its length: a mod's prone stance, an idle on
+  the floor) is not placed by its feet, which put it into the hill by what they lay lower.
+  The ground is looked for past the chest, past the hips, at both sides and in the middle;
+  the whole body turns onto the plane through them about the root, resting on the middle
+  over a crest, and the legs keep the animation. It stays level where the ground ahead or
+  behind is missing or rises more than 1 in 1 between them (a ledge, a wall), and on the
+  player in first person.
+- **Easing**: the drop, the raises, the body's turn and the foot turns follow their targets at a rate of
   12 a second (exponential), in and out.
 - **Switch**: `--no-foot-ik`, and the settings page's "Feet follow the ground".
 
