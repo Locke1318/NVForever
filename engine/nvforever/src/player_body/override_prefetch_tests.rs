@@ -9,6 +9,7 @@ fn only_the_latest_complete_override_set_reaches_the_rig() {
         paths: vec!["stale/idle.kf".into()],
         active: previous.clone(),
         pending: Some(stale),
+        asked: None,
     };
     view.activate_ready(|_| false);
     assert!(Arc::ptr_eq(&view.active, &previous));

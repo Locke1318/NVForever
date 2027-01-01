@@ -1177,6 +1177,8 @@ struct PlayerOverrides {
     paths: Vec<String>,
     active: Overrides,
     pending: Option<Overrides>,
+    /// When the pending files were asked for, for the log.
+    asked: Option<std::time::Instant>,
 }
 
 impl PlayerOverrides {
@@ -1185,6 +1187,9 @@ impl PlayerOverrides {
             if self.paths.iter().all(|path| ready(path)) {
                 self.active = pending.clone();
                 self.pending = None;
+                if let Some(asked) = self.asked.take() {
+                    info!("player rig: {} kNVSE replacement file(s) in use {} ms after they applied", self.paths.len(), asked.elapsed().as_millis());
+                }
             }
         }
     }
@@ -7173,6 +7178,15 @@ fn apply_anim_overrides(
 ) {
     let (Some(rt), Some(mut sim)) = (script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim) else { return };
     let forced = rt.game.take_player_anim_refresh() || std::mem::take(&mut state.force_anim_refresh);
+    // The files of the player's sets with a condition, read before it turns true: read only
+    // then, the old stance stayed until the last of them was in [design].
+    if let (Some(parts), Some(data), false) = (parts.as_deref_mut(), data.as_deref(), rt.game.anim_folders.ahead.is_empty()) {
+        let ahead = std::mem::take(&mut rt.game.anim_folders.ahead);
+        info!("player rigs: {} kNVSE file(s) with a condition read ahead", ahead.len());
+        for p in &ahead {
+            parts.prefetch_clip(data, &format!("meshes\\{p}"));
+        }
+    }
     let empty = rt.game.anim_paths.actor.is_empty() && rt.game.anim_paths.weapon.is_empty() && rt.game.anim_folders.active.is_empty() && current.iter().all(|c| c.paths.is_empty());
     if empty && !forced {
         return;
@@ -7198,6 +7212,7 @@ fn apply_anim_overrides(
             info!("player {} rig: {} kNVSE replacement file(s){}", if i == 1 { "First" } else { "Third" }, paths.len(), if paths.is_empty() { String::new() } else { format!(": {}", paths.join(", ")) });
             current.paths = paths;
             current.pending = Some(Arc::new(map));
+            current.asked = Some(std::time::Instant::now());
         }
         current.activate_ready(|path| {
             parts.as_deref_mut().is_none_or(|parts| data.is_none() || parts.prefetched_clip_ready(&format!("meshes\\{path}")))

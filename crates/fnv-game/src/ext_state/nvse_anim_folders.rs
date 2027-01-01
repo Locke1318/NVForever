@@ -36,6 +36,13 @@ pub struct AnimFolders {
     /// `[design]` 1-arg `ref.HasKeyword "keyword"` compatibility form is scoped to kNVSE
     /// JSON conditions and never accepted in ordinary scripts (`nvse_jip2.rs`) [design].
     pub evaluating_condition: bool,
+    /// The player's entries with a condition (by index) and the weapon mods, as
+    /// [`AnimFolders::ahead`] was last filled for them.
+    pub conditional: (Vec<usize>, u8),
+    /// The files of the player's entries with a condition, whether it holds or not, for the
+    /// engine to read before the condition turns true. Filled when the entries change, taken
+    /// by the engine [design].
+    pub ahead: Vec<String>,
 }
 
 /// The authored entries and their lazily built form index. Mutable access to
@@ -144,6 +151,18 @@ pub struct ModFilesBucket {
 }
 
 impl FolderEntry {
+    /// Every file this entry can give with the weapon mods `mods` on, in both views: each
+    /// file a `chances.txt` may pick among them.
+    pub fn files_with(&self, mods: u8) -> impl Iterator<Item = &String> {
+        let buckets = self.third_mods.iter().chain(&self.first_mods).filter(move |b| b.mask != 0 && mods & b.mask == b.mask);
+        let pools = self.third_weighted.iter().chain(&self.first_weighted);
+        self.third
+            .iter()
+            .chain(&self.first)
+            .chain(pools.flat_map(|w| w.candidates.iter().map(|(p, _)| p)))
+            .chain(buckets.flat_map(|b| b.files.iter().chain(b.weighted.iter().flat_map(|w| w.candidates.iter().map(|(p, _)| p)))))
+    }
+
     pub fn has_any_files(&self) -> bool {
         !self.third.is_empty()
             || !self.first.is_empty()
@@ -230,6 +249,8 @@ impl AnimFolders {
             rng: ChaCha8Rng::seed_from_u64(seed ^ CHANCES_RNG_MIX),
             picks: HashMap::new(),
             evaluating_condition: false,
+            conditional: Default::default(),
+            ahead: Vec::new(),
         }
     }
 }
