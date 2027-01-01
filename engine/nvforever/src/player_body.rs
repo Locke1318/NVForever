@@ -2277,6 +2277,8 @@ struct Body {
     /// (`PlayerBody::first_person_body`), so toggling the setting rebuilds the body cleanly
     /// without splitting meshes for default players [design, #3227].
     first_person_body: bool,
+    /// The skeleton file the first-person rig was asked for ([`first_skeleton`]).
+    first_skeleton: String,
     female: bool,
     scale: f32,
     third: Rig,
@@ -2888,7 +2890,7 @@ impl PlayerBody {
         Self {
             body: Some(Body {
                 worn: Vec::new(), biped_models: Default::default(), look: None, change: fnv_actor::Change::default(),
-                first_person_body: false, female: false, scale: 1.0,
+                first_person_body: false, first_skeleton: fnv_actor::first_person::SKELETON.to_string(), female: false, scale: 1.0,
                 third: make_rig(third_root, View::Third, Some(!first_drawn)),
                 first: Some(make_rig(first_root, View::First, Some(first_drawn))),
                 first_addons: Vec::new(),
@@ -3023,7 +3025,7 @@ impl PlayerBody {
         Self {
             body: Some(Body {
                 worn: Vec::new(), biped_models: Default::default(), look: None, change: fnv_actor::Change::default(),
-                first_person_body: false, female: false, scale: 1.0, third: rig(third, View::Third),
+                first_person_body: false, first_skeleton: fnv_actor::first_person::SKELETON.to_string(), female: false, scale: 1.0, third: rig(third, View::Third),
                 first: first.map(|r| rig(r, View::First)),
                 first_addons: Vec::new(),
             }),
@@ -3047,7 +3049,7 @@ impl PlayerBody {
         commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut ActorCtx,
         worn: &[FormId], look: Option<&fnv_actor::Look>,
     ) -> Result<Self, String> {
-        Ok(Self { body: Some(build(commands, parent, world, ctx, worn, look, Default::default(), false)?), ..Self::default() })
+        Ok(Self { body: Some(build(commands, parent, world, ctx, worn, look, Default::default(), false, first_person::SKELETON)?), ..Self::default() })
     }
 
     /// The clips heard (`anim_sounds.rs`): the animator of the rig in view (the
@@ -3819,10 +3821,11 @@ fn ensure_body(
     // bypasses the slider throttle so scripted 3D/equipment reloads apply immediately.
     // AgeRace and SexChange before the creator gave a look (`crate::appearance`).
     let change = world.change(FormId::PLAYER_REF.0);
+    let first_skeleton = first_skeleton(&sim.world);
     let look_changed = state.body.as_ref().is_some_and(|b| b.look != look || b.change != change);
     let look_due = look_changed && real.elapsed_secs() - rebuild.last_look >= LOOK_REBUILD;
     let fp_body = state.first_person_body;
-    if state.body.as_ref().is_none_or(|b| b.worn != worn || b.biped_models != biped_models || b.first_person_body != fp_body) || look_due || force_body {
+    if state.body.as_ref().is_none_or(|b| b.worn != worn || b.biped_models != biped_models || b.first_person_body != fp_body || b.first_skeleton != first_skeleton) || look_due || force_body {
         if look_due {
             rebuild.last_look = real.elapsed_secs();
             debug!("player body: the look changed; rebuilt");
@@ -3840,7 +3843,7 @@ fn ensure_body(
             }
         }
         let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
-        match build(&mut commands, world_root, &world, &mut ctx, &worn, look.as_ref(), biped_models, fp_body) {
+        match build(&mut commands, world_root, &world, &mut ctx, &worn, look.as_ref(), biped_models, fp_body, &first_skeleton) {
             Ok(mut b) => {
                 // The new body goes on with the old one's clips and pose: no T-pose while
                 // its clips would fade in [owner 2026-10-17: "a few frames where the model
@@ -4145,8 +4148,21 @@ fn weapon_zero_shapes_warning(view: View, path: &str, shapes: usize) -> Option<S
 /// The least time between two body rebuilds for a changed look, seconds.
 const LOOK_REBUILD: f32 = 0.1;
 
+/// The first-person skeleton's file: the game setting `sFirstPersonSkeleton`, a path under
+/// `meshes`, which a mod changes to give the arms and the view nodes of its own [observed:
+/// Enhanced Movement's start script]; an empty one is the game's own.
+fn first_skeleton(world: &fnv_sim::World) -> String {
+    match world.setting_value("sFirstPersonSkeleton") {
+        Some(fnv_sim::settings::Setting::Str(p)) if !p.trim().is_empty() => {
+            let p = fnv_vfs::normalize(p.trim());
+            if p.starts_with("meshes\\") { p } else { format!("meshes\\{p}") }
+        }
+        _ => first_person::SKELETON.to_string(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut ActorCtx, worn: &[FormId], look: Option<&fnv_actor::Look>, biped_models: fnv_actor::resolve::BipedModels, first_person_body: bool) -> Result<Body, String> {
+fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut ActorCtx, worn: &[FormId], look: Option<&fnv_actor::Look>, biped_models: fnv_actor::resolve::BipedModels, first_person_body: bool, first_skeleton: &str) -> Result<Body, String> {
     let resolve = |worn: &[FormId]| world.resolve_as_with_biped_models(FormId::PLAYER_BASE.0, FormId::PLAYER_REF.0, Some(worn), look, &biped_models);
     let a = resolve(worn)?;
     // The armour pieces drawn (an addon in the Backpack slot is left out while a weapon
@@ -4170,8 +4186,32 @@ fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut 
     // is one of their addons, are worn (#5859).
     let first_worn = first_person::first_person_worn(&world.actors, worn);
     let first_a = if first_worn.len() == worn.len() { None } else { Some(resolve(&first_worn)?) };
-    let (fa, shows) = first_person::appearance(&world.actors, first_a.as_ref().unwrap_or(&a), |p| vfs.exists(p));
-    let first = match build_rig(commands, parent, world, ctx, &fa, View::First, Some(&shows), false) {
+    let (mut fa, shows) = first_person::appearance(&world.actors, first_a.as_ref().unwrap_or(&a), |p| vfs.exists(p));
+    let mut first = Err(String::new());
+    if !first_skeleton.eq_ignore_ascii_case(first_person::SKELETON) {
+        // A mod's file that is missing or unusable leaves the game's own (the broken-files rule).
+        let own = std::mem::replace(&mut fa.skeleton, first_skeleton.to_string());
+        first = match ctx.skeleton(first_skeleton) {
+            Some(s) if s.by_name.contains_key("Camera1st") => build_rig(commands, parent, world, ctx, &fa, View::First, Some(&shows), false),
+            Some(_) => Err("no Camera1st node".to_string()),
+            None => Err("not loaded".to_string()),
+        };
+        // The clips stay the first-person folder's, wherever the skeleton lies.
+        if let Ok(r) = &mut first {
+            r.folder = first_person::SKELETON.trim_end_matches("skeleton.nif").to_string();
+        }
+        match &first {
+            Ok(_) => info!("player body: the first-person rig on {first_skeleton} (sFirstPersonSkeleton)"),
+            Err(e) => warn!("player body: sFirstPersonSkeleton {first_skeleton}: {e}; the game's own skeleton is used"),
+        }
+        if first.is_err() {
+            fa.skeleton = own;
+        }
+    }
+    if first.is_err() {
+        first = build_rig(commands, parent, world, ctx, &fa, View::First, Some(&shows), false);
+    }
+    let first = match first {
         Ok(r) => Some(r),
         Err(e) => {
             warn!("player body: no first-person rig ({e}); the third-person body's head gives the view");
@@ -4186,7 +4226,7 @@ fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut 
             .map(|x| world.actors.armors.get(&x).and_then(|x| x.edid.clone()).unwrap_or_else(|| x.to_string()))
             .collect()
     });
-    Ok(Body { worn: worn.to_vec(), biped_models, look: look.cloned(), change: world.change(FormId::PLAYER_REF.0), first_person_body, female: a.female, scale, third, first, first_addons })
+    Ok(Body { worn: worn.to_vec(), biped_models, look: look.cloned(), change: world.change(FormId::PLAYER_REF.0), first_person_body, first_skeleton: first_skeleton.to_string(), female: a.female, scale, third, first, first_addons })
 }
 
 /// Select how an upper-body part's first-person arms are found (`by name`, `by partition`,
@@ -10372,7 +10412,7 @@ mod tests {
         let pb = PlayerBody {
             body: Some(Body {
                 worn: Vec::new(), biped_models: Default::default(), look: None, change: fnv_actor::Change::default(),
-                first_person_body: false, female: false, scale: 1.0, third: third_rig, first: Some(first_rig), first_addons: Vec::new(),
+                first_person_body: false, first_skeleton: fnv_actor::first_person::SKELETON.to_string(), female: false, scale: 1.0, third: third_rig, first: Some(first_rig), first_addons: Vec::new(),
             }),
             ..Default::default()
         };
@@ -10468,7 +10508,7 @@ mod tests {
         let pb = PlayerBody {
             body: Some(Body {
                 worn: Vec::new(), biped_models: Default::default(), look: None, change: fnv_actor::Change::default(),
-                first_person_body: false, female: false, scale: 1.0,
+                first_person_body: false, first_skeleton: fnv_actor::first_person::SKELETON.to_string(), female: false, scale: 1.0,
                 third: make_rig(third_root, View::Third, None),
                 // Cached as shown == Some(true), yet ECS Visibility was externally hidden.
                 first: Some(make_rig(first_root, View::First, Some(true))),
@@ -12025,7 +12065,7 @@ mod tests {
         let pb = PlayerBody {
             body: Some(Body {
                 worn: Vec::new(), biped_models: Default::default(), look: None, change: fnv_actor::Change::default(),
-                first_person_body: false, female: false, scale: 1.0,
+                first_person_body: false, first_skeleton: fnv_actor::first_person::SKELETON.to_string(), female: false, scale: 1.0,
                 third: make_rig(third_root, View::Third, None),
                 first: Some(make_rig(first_root, View::First, Some(true))),
                 first_addons: Vec::new(),
